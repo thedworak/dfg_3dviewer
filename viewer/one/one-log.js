@@ -1,66 +1,80 @@
-// The One (.one4d): what the viewer does with the file, live - a small
-// window over the viewer while a .one4d loads (off with ?oneLog=0):
+// The One (.one4d): what the viewer does with the file, live - a thin bar
+// at the top of the viewer while a .one4d loads (off with ?oneLog=0):
 //
-// - a race: the .one4d (measured: its reads, the moment the model is usable,
-//   the moment every part has the level the view calls for) against the
-//   same content as ordinary files (a GLB of each part's finest level, the
-//   scan, the scene's files), estimated from this connection's speed as
-//   measured on the .one4d's own reads;
-// - a log: every read (range or whole file), each level built, the scene
-//   applied, the background prefetch, the camera's level decisions.
+// - the race, in one line: the .one4d (measured: the moment the model is
+//   usable) against the same content as ordinary files (a GLB of each
+//   part's finest level, the scan, the scene's files), estimated from this
+//   connection's speed as the browser's Resource Timing measured it on the
+//   .one4d's own requests;
+// - the log, folded under the bar (a tap opens it): every read (range or
+//   whole file), each level built, the scene applied, the background
+//   prefetch, the camera's level decisions.
+//
+// The bar takes no more room than a toolbar row, so on a phone it does not
+// cover the model; it can be closed.
 //
 // one-viewer.js and loaders.js report to it (log.event / log.read /
-// log.mark); it renders itself into core.container.
+// log.shown / log.levelsDone); it renders itself into core.container.
 
 import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 
 const STYLE_ID = "one-log-style";
 const STYLE = `
-.one-log { position: absolute; left: 12px; top: 64px; z-index: 30; width: min(360px, calc(100% - 24px)); max-height: min(60%, 520px); display: flex; flex-direction: column; background: color-mix(in srgb, var(--viewer-panel-bg, #111a27) 94%, transparent); color: var(--viewer-text, #e6ecf4); border: 1px solid var(--viewer-panel-border, #223047); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.35); font: 12px/1.4 var(--viewer-font-mono, ui-monospace, Menlo, monospace); backdrop-filter: blur(6px); }
-.one-log header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--viewer-panel-border, #223047); font: 600 12.5px/1.2 var(--viewer-font, system-ui, sans-serif); }
-.one-log header img { height: 18px; width: auto; }
-.one-log header span { flex: 1; }
-.one-log header button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 4px; opacity: 0.75; }
-.one-log header button:hover { opacity: 1; }
-.one-log.is-min .one-log-body { display: none; }
-.one-log-body { display: flex; flex-direction: column; min-height: 0; }
-.one-log-race { display: grid; gap: 7px; padding: 9px 10px; border-bottom: 1px solid var(--viewer-panel-border, #223047); }
-.one-log-lane { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; }
-.one-log-lane b { font-weight: 600; }
-.one-log-bar { position: relative; height: 7px; border-radius: 999px; background: rgb(128 140 160 / 0.22); overflow: hidden; }
-.one-log-bar i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: #7db6de; transition: width 0.25s linear; }
-.one-log-lane[data-state="usable"] .one-log-bar i { background: #2e9d6a; }
-.one-log-lane[data-lane="files"] .one-log-bar i { background: repeating-linear-gradient(135deg, #93a0b4 0 4px, #6f7d93 4px 8px); }
-.one-log-lane[data-lane="files"][data-state="usable"] .one-log-bar i { background: #93a0b4; }
-.one-log-lane em { font-style: normal; color: var(--viewer-text-muted, #93a0b4); white-space: nowrap; }
-.one-log-note { color: var(--viewer-text-muted, #93a0b4); font-size: 11px; }
-.one-log-won { color: #f5a524; font-weight: 600; }
-.one-log ol { margin: 0; padding: 6px 10px 8px; list-style: none; overflow: auto; min-height: 60px; }
-.one-log li { display: grid; grid-template-columns: 46px 1fr; gap: 6px; padding: 1px 0; }
-.one-log li time { color: var(--viewer-text-muted, #93a0b4); text-align: right; }
-.one-log li[data-kind="read"] span { color: #9fc7e6; }
-.one-log li[data-kind="level"] span { color: #8fd3b2; }
-.one-log li[data-kind="mark"] span { color: #f5a524; font-weight: 600; }
-.one-log li[data-kind="camera"] span { color: #d6b6f5; }
+.one-bar { position: absolute; z-index: 30; transition: top 0.2s ease; top: 10px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 132px)); color: var(--viewer-text, #e6ecf4); font: 12px/1.3 var(--viewer-font, system-ui, sans-serif); }
+.one-bar-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--viewer-panel-bg, #111a27) 88%, transparent); border: 1px solid var(--viewer-panel-border, #223047); box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); backdrop-filter: blur(6px); }
+.one-bar-row img { height: 20px; width: auto; flex: none; }
+.one-bar-lane { display: grid; grid-template-rows: auto 3px; gap: 2px; flex: 1; min-width: 0; }
+.one-bar-lane span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.one-bar-lane span b { font-weight: 600; }
+.one-bar-lane i { display: block; height: 3px; border-radius: 999px; background: rgb(128 140 160 / 0.25); overflow: hidden; }
+.one-bar-lane i::after { content: ""; display: block; height: 100%; width: var(--share, 0%); background: #7db6de; border-radius: inherit; transition: width 0.25s linear; }
+.one-bar-lane[data-state="usable"] i::after { background: #2e9d6a; }
+.one-bar-lane[data-lane="files"] i::after { background: #93a0b4; }
+.one-bar-won { flex: none; color: #f5a524; font-weight: 600; white-space: nowrap; }
+.one-bar-row button { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; opacity: 0.8; font-size: 14px; }
+.one-bar-row button:hover { opacity: 1; background: rgb(255 255 255 / 0.08); }
+.one-bar-row button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.one-bar-row button svg { width: 14px; height: 14px; }
+.one-bar-log { display: none; margin-top: 6px; max-height: min(40vh, 320px); overflow: auto; padding: 6px 10px; list-style: none; border-radius: 10px; background: color-mix(in srgb, var(--viewer-panel-bg, #111a27) 94%, transparent); border: 1px solid var(--viewer-panel-border, #223047); font: 11px/1.4 var(--viewer-font-mono, ui-monospace, Menlo, monospace); }
+.one-bar.is-open .one-bar-log { display: block; }
+.one-bar-log li { display: grid; grid-template-columns: 40px 1fr; gap: 6px; padding: 1px 0; }
+.one-bar-log time { color: var(--viewer-text-muted, #93a0b4); text-align: right; }
+.one-bar-log li[data-kind="read"] span { color: #9fc7e6; }
+.one-bar-log li[data-kind="level"] span { color: #8fd3b2; }
+.one-bar-log li[data-kind="mark"] span { color: #f5a524; font-weight: 600; }
+.one-bar-log li[data-kind="camera"] span { color: #d6b6f5; }
+.one-bar-note { color: var(--viewer-text-muted, #93a0b4); padding: 4px 0 6px; border-bottom: 1px solid var(--viewer-panel-border, #223047); margin-bottom: 4px; font-family: var(--viewer-font, system-ui, sans-serif); }
+/* A phone: the two lanes as text only, the bar under the viewer's own top
+   buttons, the log a little lower. */
+@media (max-width: 600px) {
+  .one-bar { top: 58px; width: calc(100% - 24px); }
+  .one-bar-row { height: 30px; gap: 6px; }
+  .one-bar-lane { grid-template-rows: auto; }
+  .one-bar-lane i { display: none; }
+  .one-bar-lane[data-lane="files"] { display: none; }
+}
 `;
 
 const kb = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
 export function oneLogEnabled() {
   const value = new URLSearchParams(window.location.search).get("oneLog");
   return value !== "0" && value !== "false";
 }
 
-// A log for one opening of a .one4d. `name`: the file's name.
+// A log for one opening of a .one4d. `name`: the file's name; `url`: its
+// address (for Resource Timing), null for a file from the device.
 export function createOneLog(name, url = null) {
   const start = performance.now();
   const reads = [];
   let el = null;
   let list = null;
   let timer = 0;
-  // The comparison: bytes the ordinary files would be, the .one4d's marks.
+  let closed = false;
+  let noticeWatch = null;
   // coarseBytes / fineBytes: what the .one4d reads before the model is
   // usable (one.json and the first levels) and after (the finer levels).
   const race = { filesBytes: 0, coarseBytes: 0, fineBytes: 0, shownAt: null, shownBytes: 0, levelsAt: null, oneBytes: 0 };
@@ -69,7 +83,7 @@ export function createOneLog(name, url = null) {
   const now = () => performance.now() - start;
 
   function ensureElement() {
-    if (el || !oneLogEnabled() || !core.container) return el;
+    if (el || closed || !oneLogEnabled() || !core.container) return el;
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement("style");
       style.id = STYLE_ID;
@@ -77,29 +91,54 @@ export function createOneLog(name, url = null) {
       document.head.appendChild(style);
     }
     el = document.createElement("section");
-    el.className = "one-log";
+    el.className = "one-bar";
     el.setAttribute("aria-label", t("oneLog.title", "The One - live log"));
+    const logLabel = t("oneLog.showLog", "What happens in the background");
     el.innerHTML = `
-      <header>
-        <img src="${new URL("examples/one/the-one-mark.png", window.location.href).href}" alt="">
-        <span>${t("oneLog.title", "The One - live log")}</span>
-        <button type="button" data-action="min" title="${t("oneLog.minimize", "Fold")}" aria-label="${t("oneLog.minimize", "Fold")}">–</button>
+      <div class="one-bar-row">
+        <img src="${new URL("examples/one/the-one-mark.png", window.location.href).href}" alt="The One">
+        <div class="one-bar-lane" data-lane="one"><span><b>.one4d</b> <em data-out="one">…</em></span><i></i></div>
+        <div class="one-bar-lane" data-lane="files"><span>${t("oneLog.files", "GLB etc.")} <em data-out="files">…</em></span><i></i></div>
+        <span class="one-bar-won" data-out="won"></span>
+        <button type="button" data-action="log" aria-expanded="false" title="${logLabel}" aria-label="${logLabel}">${CHEVRON}</button>
         <button type="button" data-action="close" title="${t("oneLog.close", "Close")}" aria-label="${t("oneLog.close", "Close")}">×</button>
-      </header>
-      <div class="one-log-body">
-        <div class="one-log-race">
-          <div class="one-log-lane" data-lane="one"><b>.one4d</b><span class="one-log-bar"><i></i></span><em data-out="one">…</em></div>
-          <div class="one-log-lane" data-lane="files"><b>${t("oneLog.files", "GLB etc.")}</b><span class="one-log-bar"><i></i></span><em data-out="files">…</em></div>
-          <div class="one-log-note" data-out="note">${t("oneLog.noteMeasuring", "The ordinary files' time is estimated from this connection's speed, measured on the .one4d's own reads.")}</div>
-        </div>
-        <ol aria-live="polite"></ol>
-      </div>`;
-    el.querySelector('[data-action="close"]').addEventListener("click", () => dispose());
-    el.querySelector('[data-action="min"]').addEventListener("click", () => el.classList.toggle("is-min"));
-    // The image goes if the logo is missing.
-    el.querySelector("header img").addEventListener("error", (event) => event.target.remove(), { once: true });
-    list = el.querySelector("ol");
+      </div>
+      <ol class="one-bar-log" aria-live="polite"><li class="one-bar-note" data-out="note">${t("oneLog.noteMeasuring", "The ordinary files' time is estimated from this connection's speed, measured on the .one4d's own reads.")}</li></ol>`;
+    el.querySelector('[data-action="close"]').addEventListener("click", () => {
+      closed = true;
+      dispose();
+    });
+    const toggle = el.querySelector('[data-action="log"]');
+    toggle.addEventListener("click", () => {
+      const open = el.classList.toggle("is-open");
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) list.scrollTop = list.scrollHeight;
+    });
+    el.querySelector(".one-bar-row img").addEventListener("error", (event) => event.target.remove(), { once: true });
+    list = el.querySelector(".one-bar-log");
     core.container.appendChild(el);
+    // The viewer's notices ("Model loaded", hints) show at the top on a
+    // phone: while one is there the bar steps under it.
+    const notices = document.getElementById("viewerNoticeContainer");
+    if (notices) {
+      const place = () => {
+        if (!el) return;
+        el.style.top = "";
+        const host = core.container.getBoundingClientRect();
+        const bar = el.getBoundingClientRect();
+        // The notices shown (each placed on its own: the container may have
+        // no height) that cover the bar.
+        const bottom = [...notices.querySelectorAll(".viewer-notice")]
+          .filter((notice) => notice.classList.contains("is-visible") || getComputedStyle(notice).opacity !== "0")
+          .map((notice) => notice.getBoundingClientRect())
+          .filter((box) => box.height > 0 && box.top < bar.bottom && box.bottom > bar.top)
+          .reduce((max, box) => Math.max(max, box.bottom), 0);
+        if (bottom) el.style.top = `${Math.round(bottom - host.top + 6)}px`;
+      };
+      noticeWatch = new MutationObserver(place);
+      noticeWatch.observe(notices, { childList: true, subtree: true, attributes: true });
+      place();
+    }
     lines.forEach(render);
     timer = setInterval(updateRace, 250);
     return el;
@@ -112,14 +151,14 @@ export function createOneLog(name, url = null) {
     item.innerHTML = `<time>+${(line.at / 1000).toFixed(1)}</time><span></span>`;
     item.querySelector("span").textContent = line.text;
     list.appendChild(item);
-    list.scrollTop = list.scrollHeight;
+    if (el?.classList.contains("is-open")) list.scrollTop = list.scrollHeight;
   }
 
   function event(text, kind = "info") {
     const line = { at: now(), text, kind };
     lines.push(line);
     console.info(`[one] +${(line.at / 1000).toFixed(1)} s ${text}`);
-    // A window made now draws every line so far, this one included.
+    // A bar made now draws every line so far, this one included.
     if (el) render(line);
     else ensureElement();
   }
@@ -141,9 +180,9 @@ export function createOneLog(name, url = null) {
     return unionSpeed(reads);
   }
 
-  function unionSpeed(list) {
-    if (!list.length) return 0;
-    const spans = list.map((r) => [r.start, r.end]).sort((a, b) => a[0] - b[0]);
+  function unionSpeed(items) {
+    if (!items.length) return 0;
+    const spans = items.map((r) => [r.start, r.end]).sort((a, b) => a[0] - b[0]);
     let busy = 0;
     let [from, to] = spans[0];
     for (const [a, b] of spans.slice(1)) {
@@ -153,7 +192,7 @@ export function createOneLog(name, url = null) {
       } else to = Math.max(to, b);
     }
     busy += to - from;
-    const bytes = list.reduce((sum, r) => sum + r.bytes, 0);
+    const bytes = items.reduce((sum, r) => sum + r.bytes, 0);
     return busy > 0 ? bytes / busy : 0;
   }
 
@@ -163,35 +202,35 @@ export function createOneLog(name, url = null) {
     const bps = speed();
     const one = el.querySelector('[data-lane="one"]');
     const files = el.querySelector('[data-lane="files"]');
-    // .one4d: up to "usable" the bar is the first levels' share, then fills
-    // to the end as the finer levels come.
-    // Half the bar to "usable" (the first levels' bytes), the other half
+    // Half the line to "usable" (the first levels' bytes), the other half
     // the finer levels' bytes.
     const oneShare = race.levelsAt != null ? 1
       : race.shownAt != null ? 0.5 + 0.5 * Math.min(1, (race.oneBytes - race.shownBytes) / Math.max(1, race.fineBytes))
       : 0.5 * Math.min(1, race.oneBytes / Math.max(1, race.coarseBytes));
-    one.querySelector("i").style.width = `${Math.round(oneShare * 100)}%`;
+    one.style.setProperty("--share", `${Math.round(oneShare * 100)}%`);
     one.dataset.state = race.shownAt != null ? "usable" : "loading";
     one.querySelector("em").textContent = race.shownAt != null
       ? t("oneLog.usableAt", { time: secs(race.shownAt) }, "usable {time}")
       : t("oneLog.loading", { bytes: kb(race.oneBytes) }, "{bytes}…");
     // The ordinary files: their bytes at the measured speed.
     const filesNeeded = bps > 0 && race.filesBytes > 0 ? race.filesBytes / bps : null;
+    const won = el.querySelector('[data-out="won"]');
     if (filesNeeded == null) {
       files.querySelector("em").textContent = "…";
     } else {
       const share = Math.min(1, at / filesNeeded);
-      files.querySelector("i").style.width = `${Math.round(share * 100)}%`;
+      files.style.setProperty("--share", `${Math.round(share * 100)}%`);
       files.dataset.state = share >= 1 ? "usable" : "loading";
-      files.querySelector("em").textContent = share >= 1
-        ? t("oneLog.usableAt", { time: secs(filesNeeded) }, "usable {time}")
-        : t("oneLog.estimate", { time: secs(filesNeeded), bytes: kb(race.filesBytes) }, "≈ {time} for {bytes}");
+      files.querySelector("em").textContent = `≈ ${secs(filesNeeded)}`;
+      const speedText = `${((bps * 8000) / 1e6).toFixed(1)} Mb/s`;
       const note = el.querySelector('[data-out="note"]');
       if (race.shownAt != null) {
-        const won = filesNeeded - race.shownAt;
-        note.innerHTML = won > 0
-          ? `<span class="one-log-won">${t("oneLog.won", { time: secs(won) }, "{time} sooner in your hands")}</span> · ${t("oneLog.noteEstimate", { speed: `${((bps * 8000) / 1e6).toFixed(1)} Mb/s` }, "the ordinary files estimated at the speed measured here, {speed}")}`
-          : t("oneLog.noteFast", { speed: `${((bps * 8000) / 1e6).toFixed(1)} Mb/s` }, "At {speed} the whole files would come as fast; the .one4d gains on slower connections.");
+        const gain = filesNeeded - race.shownAt;
+        won.textContent = gain > 0.05 * filesNeeded ? `−${secs(gain)}` : "";
+        won.title = gain > 0 ? t("oneLog.won", { time: secs(gain) }, "{time} sooner in your hands") : "";
+        note.textContent = gain > 0.05 * filesNeeded
+          ? `${t("oneLog.won", { time: secs(gain) }, "{time} sooner in your hands")} · ${t("oneLog.noteEstimate", { speed: speedText }, "the ordinary files estimated at the speed measured here, {speed}")}`
+          : t("oneLog.noteFast", { speed: speedText }, "At {speed} the whole files would come as fast; the .one4d gains on slower connections.");
       }
     }
     if (race.levelsAt != null && filesNeeded != null && at > Math.max(filesNeeded, race.levelsAt) + 1000) {
@@ -202,6 +241,8 @@ export function createOneLog(name, url = null) {
 
   function dispose() {
     clearInterval(timer);
+    noticeWatch?.disconnect();
+    noticeWatch = null;
     el?.remove();
     el = null;
     list = null;
@@ -210,6 +251,7 @@ export function createOneLog(name, url = null) {
   return {
     name,
     event,
+    visible: () => Boolean(el),
     // A read of the file: offset, length, start and end (performance.now()).
     read({ offset, length, started, ended, whole = false }) {
       reads.push({ start: started - start, end: ended - start, bytes: length });

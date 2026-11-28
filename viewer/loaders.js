@@ -883,18 +883,19 @@ export async function loadModel() {
       return [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.zoom, camera.fov, core.renderer?.domElement?.clientHeight]
         .map((value) => Number(value || 0).toFixed(3)).join(",") + `|${lod.visibleKey()}`;
     };
+    // The "Preview · loading full quality" badge goes in any case (a
+    // manifest's own steps may have cleared progressiveLoad meanwhile).
     const finishFirst = () => {
       if (!first) return;
       first = false;
-      if (core.progressiveLoad) {
-        core.progressiveLoad = null;
-        hideProgressiveBadge();
-      }
+      core.progressiveLoad = null;
+      hideProgressiveBadge();
       window.viewer.fullModelLoaded = true;
     };
     const step = async () => {
       if (core.oneContainer !== one || !core.mainObject.includes(shownRoot)) {
         clearInterval(timer);
+        if (first) hideProgressiveBadge();
         return;
       }
       if (busy || core.cameraTween?.isPlaying?.()) return;
@@ -918,7 +919,8 @@ export async function loadModel() {
       }
       one.log?.event(`${first ? "Camera in place" : "Camera still"}: ${lod.explain(core.camera, viewHeight, wanted)}`, "camera");
       busy = true;
-      if (first) showProgressiveBadge(NaN);
+      // The .one4d's own bar (one/one-log.js) says it already.
+      if (first && !one.log?.visible()) showProgressiveBadge(NaN);
       try {
         const next = await lod.rootFor(wanted);
         if (core.oneContainer !== one || !(await swapInFullModel(shownRoot, next))) {

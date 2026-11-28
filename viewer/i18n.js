@@ -1152,6 +1152,7 @@ export const VIEWER_I18N = {
     },
     oneLog: {
       title: "The One - live log",
+      showLog: "What happens in the background",
       minimize: "Fold",
       close: "Close",
       files: "GLB etc.",
@@ -3821,6 +3822,7 @@ export const VIEWER_I18N = {
     },
     oneLog: {
       title: "The One - log na żywo",
+      showLog: "Co się dzieje w tle",
       minimize: "Zwiń",
       close: "Zamknij",
       files: "GLB itd.",
@@ -6489,6 +6491,7 @@ export const VIEWER_I18N = {
     },
     oneLog: {
       title: "The One - Live-Protokoll",
+      showLog: "Was im Hintergrund geschieht",
       minimize: "Einklappen",
       close: "Schließen",
       files: "GLB usw.",

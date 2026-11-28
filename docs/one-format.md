@@ -271,9 +271,13 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
   tour; the bell and the room's acoustics; the monitoring table; the
   measurements; the place and the sun - and their files in `res/`.
 
-The example list offers it as "The One" in the Pagoda's group
-(`manifests/pagoda-aim3d-local-one.json`, a manifest naming the file;
-the scene inside the file is applied after it). Logo files:
+`viewer/examples/pagoda/Pagoda_4D.one4d` (2.7 MB,
+`node scripts/build-pagoda-one.mjs --4d`) is the 4D model alone: its two
+levels and its timeline - the quick look, on a phone too.
+
+The example list offers both as "The One" in the Pagoda's group
+(`manifests/pagoda-aim3d-local-one.json` and `-one-4d.json`, manifests
+naming the files; the scene inside a file is applied after its manifest). Logo files:
 `viewer/examples/one/`.
 
 A point cloud part keeps the file's coordinates: the viewer's LAS reader
@@ -282,12 +286,14 @@ file says.
 
 ## The live log
 
-While a `.one4d` loads, the viewer shows what it does in a small window
-(`viewer/one/one-log.js`; `?oneLog=0` hides it): every read of the file
+While a `.one4d` loads, a thin bar at the top of the viewer shows the race
+in one line (`viewer/one/one-log.js`; `?oneLog=0` hides it, × closes it;
+on a phone it steps under the viewer's notices). Its arrow unfolds the log
+of what happens in the background: every read of the file
 (range or whole), each level built, the scene and the files it reads from
 the container, the prefetch, and each level decision with its reason ("pagoda
 84% of the view → level 1 (in memory)", "pagoda-4d hidden → stays at level
-0"). Above it, a race: the `.one4d` (measured: when the model is usable,
+0"). The race: the `.one4d` (measured: when the model is usable,
 when every part has its level) against the same content as ordinary files
 (each part's finest level, the scan, the scene's files), estimated from
 this connection's speed as the browser's Resource Timing measured it on the

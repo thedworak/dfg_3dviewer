@@ -21,6 +21,12 @@
 //   and the provenance of each part.
 //
 //   node scripts/build-pagoda-one.mjs [out.one4d]
+//
+// With --4d, the 4D model alone (viewer/examples/pagoda/Pagoda_4D.one4d):
+// its two levels and its timeline 1615-2025, nothing else - the smallest
+// .one4d of the Pagoda, for a quick look on a phone.
+//
+//   node scripts/build-pagoda-one.mjs --4d [out.one4d]
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,7 +40,9 @@ import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer
 import sharp from "sharp";
 import { writeOneContainer } from "../viewer/one/one-container.js";
 
-const OUT = process.argv[2] || "viewer/examples/pagoda/Pagoda.one4d";
+const ONLY_4D = process.argv.includes("--4d");
+const OUT = process.argv.slice(2).find((arg) => !arg.startsWith("--"))
+  || (ONLY_4D ? "viewer/examples/pagoda/Pagoda_4D.one4d" : "viewer/examples/pagoda/Pagoda.one4d");
 const EXAMPLES = "viewer/manifesto/examples";
 const MODEL = "./examples/pagoda/Pagoda-progressive.glb";
 const MODEL_4D = "./examples/pagoda/4D/Pagoda_4D.glb";
@@ -303,7 +311,58 @@ async function main() {
   });
 }
 
-main().catch((error) => {
+// The 4D model alone: its levels, its timeline, the metadata.
+async function main4D() {
+  const files = {
+    "mesh/Pagoda_4D.coarse.glb": await coarse4D(),
+    "mesh/Pagoda_4D.glb": read(viewerPath(MODEL_4D)),
+    "meta/preview.png": read("viewer/examples/gallery/pagoda/Pagoda_side45.png"),
+  };
+  const base = manifest("4d");
+  base.label = {
+    en: ["Pagoda 4D - The One: the history in one .one4d file"],
+    pl: ["Pagoda 4D - The One: historia w jednym pliku .one4d"],
+    de: ["Pagode 4D - The One: die Geschichte in einer .one4d-Datei"],
+  };
+  delete base.AIM3DViewer.thumbnails;
+  files["meta/scene.json"] = new TextEncoder().encode(JSON.stringify(embed(base, files), null, 2));
+  const one = {
+    format: "one",
+    version: "0.1",
+    generator: "build-pagoda-one.mjs --4d",
+    created: new Date().toISOString(),
+    title: "Pagoda 4D - The One",
+    units: "m",
+    upAxis: "Y",
+    preview: "meta/preview.png",
+    scene: "meta/scene.json",
+    metadata: {
+      creator: "ExPlora4D",
+      rights: "https://creativecommons.org/publicdomain/zero/1.0/",
+      description: "Synthetic example: the pagoda is the project's own model; its history is invented to show the viewer's timeline.",
+      record: "res/metadata.json",
+      provenance: [
+        { activity: "4D stages", method: "eleven textured stages 1615-2025 in one glTF", source: MODEL_4D },
+        { activity: "decimation", software: "meshoptimizer (glTF-Transform simplify)", parameters: { ratio: SIMPLIFY_RATIO, textures: `${COARSE_TEXTURE} px WebP` }, target: "mesh/Pagoda_4D.coarse.glb" },
+        { activity: "packing", software: "scripts/build-pagoda-one.mjs --4d" },
+      ],
+    },
+    parts: [{
+      id: "pagoda-4d",
+      kind: "mesh",
+      role: "primary",
+      label: "History 1615-2025 (4D)",
+      lods: [{ path: "mesh/Pagoda_4D.coarse.glb" }, { path: "mesh/Pagoda_4D.glb" }],
+    }],
+  };
+  const { bytes, manifest: written } = await writeOneContainer(one, files, {
+    deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })),
+  });
+  writeFileSync(OUT, bytes);
+  console.log(`${OUT}: ${(bytes.byteLength / 1024 / 1024).toFixed(2)} MB, ${Object.keys(written.files).length} files`);
+}
+
+(ONLY_4D ? main4D : main)().catch((error) => {
   console.error(error);
   process.exit(1);
 });

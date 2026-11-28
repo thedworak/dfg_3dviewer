@@ -11179,6 +11179,12 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
   expect(validateAIM3DManifest(scene).errors).toEqual([]);
   expect(scene.AIM3DViewer.timeline.stages.at(-1)).toMatchObject({ year: 2026, nodes: ['one-pagoda', 'one-scan'] });
   for (const path of ['res/bell.ogg', 'res/monitoring.csv', 'res/metadata.json']) expect(one.has(path), path).toBe(true);
+  // The 4D model alone: one part, two levels, its timeline.
+  const only4d = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda_4D.one4d'))));
+  expect(only4d.manifest.parts.map((part) => part.lods.length)).toEqual([2]);
+  const scene4d = await only4d.readJSON(only4d.manifest.scene);
+  expect(validateAIM3DManifest(scene4d).errors).toEqual([]);
+  expect(scene4d.AIM3DViewer.timeline.stages).toHaveLength(11);
 
   // Opened from the list's entry (a manifest naming the file): the file's
   // scene wins over the manifest's, the history hidden at 2026 stays at its
@@ -11198,9 +11204,9 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
     return { parts, stages: window.Viewer.timelineState?.visualStages?.length, year: window.Viewer.timelineState?.targetYear };
   });
   await expect.poll(state, { timeout: 60_000 }).toEqual({ parts: { 'one-pagoda': 1, 'one-pagoda-4d': 0, 'one-scan': 0 }, stages: 12, year: 2026 });
-  const log = await page.locator('.one-log li').allInnerTexts();
+  const log = await page.locator('.one-bar-log li').allInnerTexts();
   expect(log.some((line) => /usable after/.test(line))).toBe(true);
   expect(log.some((line) => /Scene meta\/scene\.json: 9 annotations/.test(line))).toBe(true);
   expect(log.some((line) => /pagoda-4d hidden/.test(line))).toBe(true);
-  expect(await page.locator('.one-log [data-lane="files"] em').innerText()).toMatch(/\d/);
+  await expect(page.locator('.one-bar [data-lane="files"] em')).toHaveText(/\d/);
 });
