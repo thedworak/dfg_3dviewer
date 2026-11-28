@@ -23,6 +23,9 @@ import {
   ONE_PART_KINDS,
 } from "./one-container.js";
 import { chooseLevel, screenMeasure } from "./one-lod.js";
+import { createOneLog } from "./one-log.js";
+
+const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 // Object URLs of the files of the container shown (parts read by URL,
 // files its scene manifest names), released with the next container.
@@ -36,19 +39,70 @@ function releaseContainerUrls() {
 async function containerUrl(one, path, type = "") {
   one.objectUrls ??= new Map();
   if (!one.objectUrls.has(path)) {
-    const url = URL.createObjectURL(new Blob([await one.readFile(path)], { type: type || one.manifest.files?.[path]?.mediaType || "" }));
+    // The same bytes as a level of a part read before (readCached): a scan
+    // handed to its worker by URL is not downloaded twice.
+    const data = await readCached(one, path);
+    one.log?.event(`${path}: ${sizeText(data.byteLength)} from the container`);
+    const url = URL.createObjectURL(new Blob([data], { type: type || one.manifest.files?.[path]?.mediaType || "" }));
     one.objectUrls.set(path, url);
     containerUrls.push(url);
   }
   return one.objectUrls.get(path);
 }
 
+let currentLog = null;
+
 export async function openOneForViewer(modelPath, file = null) {
   releaseContainerUrls();
-  const source = file
-    ? blobSource(file)
-    : await urlSource(new URL(modelPath, window.location.href).href);
-  return openOneContainer(source);
+  currentLog?.dispose();
+  const name = file?.name || String(modelPath).split(/[?#]/)[0].split("/").pop();
+  const absolute = file ? null : new URL(modelPath, window.location.href).href;
+  const log = createOneLog(name, absolute);
+  currentLog = log;
+  log.event(file ? `Opening ${name} from this device` : `Opening ${name}`);
+  let source;
+  if (file) {
+    source = blobSource(file);
+    const read = source.read.bind(source);
+    source.read = async (offset, length) => {
+      const started = performance.now();
+      const bytes = await read(offset, length);
+      log.read({ offset, length: bytes.byteLength, started, ended: performance.now() });
+      return bytes;
+    };
+  } else {
+    source = await urlSource(absolute, { onRead: (info) => log.read(info) });
+  }
+  const one = await openOneContainer(source);
+  one.log = log;
+  describeContainer(one, source);
+  return one;
+}
+
+// What the file holds, and what the same would be as ordinary files: each
+// part's finest level, the scene and its files - not the coarser levels or
+// the preview, which only the .one4d has.
+function describeContainer(one, source) {
+  const { manifest, log } = one;
+  const files = manifest.files || {};
+  const parts = shownParts(manifest);
+  log.event(`one.json: ${parts.length} part(s), ${Object.keys(files).length} files, ${sizeText(source.size)} in all${source.rangeRequests === false ? "" : "; every part's place known: read by range"}`);
+  parts.forEach((part) => {
+    const lods = partLods(part);
+    const sizes = lods.map((lod) => sizeText(files[lod.path]?.length ?? files[lod.path]?.size ?? 0));
+    log.event(`  ${part.id} (${part.kind})${lods.length > 1 ? `: ${lods.length} levels, ${sizes.join(" / ")}` : `: ${sizes[0]}`}`);
+  });
+  const coarser = new Set(parts.flatMap((part) => partLods(part).slice(0, -1).map((lod) => lod.path)));
+  const ordinary = Object.entries(files)
+    .filter(([path]) => !coarser.has(path) && path !== manifest.preview)
+    .reduce((sum, [, info]) => sum + (info.size || 0), 0);
+  log.setFilesBytes(ordinary);
+  const stored = (path) => files[path]?.length ?? files[path]?.size ?? 0;
+  log.setOneBytes(
+    parts.reduce((sum, part) => sum + stored(partLods(part)[0].path), 0),
+    parts.reduce((sum, part) => sum + partLods(part).slice(1).reduce((n, lod) => n + stored(lod.path), 0), 0),
+  );
+  log.event(`As ordinary files (a GLB per part, the scan, the scene's files): ${sizeText(ordinary)} to download before the model can be used`);
 }
 
 // A level's bytes are kept once read (up to BYTE_CACHE_LIMIT for the
@@ -60,6 +114,7 @@ function readCached(one, path) {
   one.byteCache ??= new Map();
   if (!one.byteCache.has(path)) {
     const pending = one.readFile(path).then((data) => {
+      (one.bytesReady ??= new Set()).add(path);
       one.cachedBytes = (one.cachedBytes || 0) + data.byteLength;
       if (one.cachedBytes > BYTE_CACHE_LIMIT) {
         one.byteCache.delete(path);
@@ -107,6 +162,12 @@ async function buildLevel(one, part, level, loaders) {
     // (it streams in batches after this returns).
     const url = await containerUrl(one, lod.path);
     ({ object } = await loaders.las(url, { name: part.label || part.id, compressed: ext === "laz" }));
+    // The loader centres a scan on itself; in a .one4d the parts share the
+    // file's coordinates, so the cloud goes back to where it was measured
+    // (its centre, Z-up in the file, turned Y-up as the points are).
+    const cloud = object.children.find((child) => child.userData?.pointCloud);
+    const centre = cloud?.userData.pointCloud.originOffset;
+    if (Array.isArray(centre) && centre.length === 3) cloud.position.set(centre[0], centre[2], -centre[1]);
   } else if (part.kind === "splats") {
     // `lighting`: the splats' lighting volume (worker/splat_volume.py).
     const volumeUrl = part.lighting && one.has(part.lighting) ? await containerUrl(one, part.lighting) : null;
@@ -122,6 +183,7 @@ async function buildLevel(one, part, level, loaders) {
   }
   object.name = name;
   object.userData.onePart = { id: part.id, kind: part.kind, level, path: lod.path };
+  one.log?.event(`${part.id}: level ${level} built (${lod.path}, ${sizeText(data.byteLength)})`, "level");
   if (part.certainty != null) object.userData.certainty = part.certainty;
   if (part.metadata) object.userData.oneMetadata = part.metadata;
   return object;
@@ -138,6 +200,18 @@ function assemble(objects, manifest) {
 
 // ---------------------------------------------------------------------------
 // Levels of detail chosen by the camera
+
+// Whether anything of `object` is drawn (the timeline hides stages and
+// parts by their visibility).
+function isShown(object) {
+  if (!object) return true;
+  for (let node = object; node; node = node.parent) if (!node.visible) return false;
+  let drawn = false;
+  object.traverseVisible((child) => {
+    if (child.isMesh || child.isPoints) drawn = true;
+  });
+  return drawn;
+}
 
 // The parts and the levels they show, and roots built for other levels.
 // `loaders` as for buildLevel.
@@ -182,18 +256,46 @@ export function createOneLod(one, loaders) {
     // The bytes of the next finer level of every part, fetched now in the
     // background (readCached): the download overlaps the camera's intro
     // flight, and the level is ready once the camera calls for it.
-    prefetchNext() {
+    // `only`: these parts (the primary one at once, the rest once the
+    // scene - its timeline - says which are shown); parts hidden now are
+    // left until they show.
+    prefetchNext({ only = null } = {}) {
       return Promise.all(parts.map((part) => {
+        if (only && !only.includes(part.id)) return null;
+        if (!isShown(shown.get(part.id)?.object)) return null;
         const lods = partLods(part);
         const next = (shown.get(part.id)?.level ?? 0) + 1;
-        return next < lods.length ? readCached(one, lods[next].path).catch(() => null) : null;
+        if (next >= lods.length || one.byteCache?.has(lods[next].path)) return null;
+        const info = one.manifest.files?.[lods[next].path];
+        one.log?.event(`${part.id}: level ${next} prefetching in the background (${sizeText(info?.length ?? info?.size ?? 0)})`);
+        return readCached(one, lods[next].path).catch(() => null);
       }));
     },
-    // The levels the camera calls for now.
+    // Why each part wants its level now: for the log.
+    explain(camera, viewHeight, levels) {
+      return parts.map((part, index) => {
+        const sphere = sphereOf.get(part.id);
+        if (!sphere) return `${part.id} → ${levels[index]}`;
+        const measure = screenMeasure(camera, sphere, viewHeight);
+        const path = partLods(part)[levels[index]].path;
+        const where = one.bytesReady?.has(path) ? " (in memory)" : one.byteCache?.has(path) ? " (downloading)" : "";
+        return isShown(shown.get(part.id)?.object)
+          ? `${part.id} ${Math.round(measure.share * 100)}% of the view → level ${levels[index]}${where}`
+          : `${part.id} hidden → stays at level ${levels[index]}`;
+      }).join("; ");
+    },
+    // Which parts are shown now (the timeline hides some): part of the
+    // view the levels follow.
+    visibleKey() {
+      return parts.map((part) => (isShown(shown.get(part.id)?.object) ? 1 : 0)).join("");
+    },
+    // The levels the camera calls for now. A part the timeline hides keeps
+    // its level until it shows.
     wanted(camera, viewHeight) {
       return parts.map((part) => {
         const lods = partLods(part);
         const current = shown.get(part.id);
+        if (current && !isShown(current.object)) return current.level;
         const sphere = sphereOf.get(part.id);
         if (!current || !sphere || sphere.isEmpty() || !Number.isFinite(sphere.radius)) return current?.level ?? 0;
         const worldScale = current.object.getWorldScale(new THREE.Vector3()).x;
@@ -215,6 +317,17 @@ export async function applyOneScene(one, Viewer) {
   if (manifest.scene) {
     try {
       const scene = await embedContainerUrls(await one.readJSON(manifest.scene), one, manifest.scene);
+      const aim = scene.AIM3DViewer || {};
+      const annotations = (scene.items || []).flatMap((item) => (item.annotations || []).flatMap((page) => page.items || [])).length;
+      one.log?.event(`Scene ${manifest.scene}: ${[
+        annotations && `${annotations} annotations`,
+        aim.timeline?.stages?.length && `timeline ${aim.timeline.stages.length} stages`,
+        aim.certainty && "certainty scale",
+        aim.sounds?.sources?.length && `${aim.sounds.sources.length} sound(s)`,
+        aim.data && "data table",
+        aim.measurements?.length && `${aim.measurements.length} measurements`,
+        aim.location && "place and sun",
+      ].filter(Boolean).join(", ")}`);
       if (Viewer.import3IFManifest?.(scene, { quiet: true })) return;
       console.warn(`[one] ${manifest.scene}: not imported (invalid or newer AIM3D manifest)`);
     } catch (error) {
@@ -230,15 +343,19 @@ export async function applyOneScene(one, Viewer) {
 // ("res/bell.mp3", "./res/bell.mp3") turned into that file's object URL:
 // sounds, photos, data tables, maps, thumbnails, the environment map...
 // are read from the container like from a server.
-export async function embedContainerUrls(value, one, scenePath = null) {
+// The parts' own files (their levels) are left as they are: the scene names
+// them only as IIIF identifiers, and reading them here would download a
+// model nobody asked for yet.
+export async function embedContainerUrls(value, one, scenePath = null, skip = null) {
+  skip ??= new Set(shownParts(one.manifest).flatMap((part) => partLods(part).map((lod) => lod.path)));
   if (typeof value === "string") {
     const path = value.replace(/^\.\//, "");
-    if (path && path !== scenePath && path !== "one.json" && one.has(path)) return containerUrl(one, path);
+    if (path && path !== scenePath && path !== "one.json" && !skip.has(path) && one.has(path)) return containerUrl(one, path);
     return value;
   }
-  if (Array.isArray(value)) return Promise.all(value.map((item) => embedContainerUrls(item, one, scenePath)));
+  if (Array.isArray(value)) return Promise.all(value.map((item) => embedContainerUrls(item, one, scenePath, skip)));
   if (value && typeof value === "object") {
-    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await embedContainerUrls(item, one, scenePath)]));
+    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await embedContainerUrls(item, one, scenePath, skip)]));
     return Object.fromEntries(entries);
   }
   return value;

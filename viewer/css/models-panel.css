@@ -981,3 +981,18 @@ body[data-viewer-theme="dark"] #planButton {
   padding: 2px 8px;
   cursor: pointer;
 }
+
+/* An example with its own logo (manifests/index.json "logo"), and one that
+   stands out ("featured"). */
+.examples-panel-logo {
+  height: 1.35em;
+  width: auto;
+  max-width: 4.5em;
+  margin-right: 0.45em;
+  vertical-align: -0.3em;
+  object-fit: contain;
+}
+.models-panel-row.is-featured > .models-panel-item {
+  border: 1px solid var(--viewer-brand-accent, #f5a524);
+  background: color-mix(in srgb, var(--viewer-brand-accent, #f5a524) 12%, transparent);
+}

@@ -80,18 +80,24 @@ export function blobSource(blob, name = blob?.name || "") {
 
 // A file on a server, read with Range requests. A server that answers a
 // Range request with the whole file (200) is read whole, once.
-export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {} } = {}) {
+// `onRead({ offset, length, started, ended, whole })`, when given, hears of
+// every request (performance.now() times): what a log shows.
+export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {}, onRead = null } = {}) {
   let whole = null;
+  const clock = () => (globalThis.performance ? performance.now() : Date.now());
   const fetchWhole = async () => {
     if (!whole) {
+      const started = clock();
       const response = await fetchImpl(url, { headers });
       if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
       whole = new Uint8Array(await response.arrayBuffer());
+      onRead?.({ offset: 0, length: whole.byteLength, started, ended: clock(), whole: true });
     }
     return whole;
   };
 
   // The size and whether ranges work: the first bytes, asked as a range.
+  const firstStarted = clock();
   const first = await fetchImpl(url, { headers: { ...headers, Range: `bytes=0-${HEAD_READ - 1}` } });
   if (!first.ok) throw new Error(`${url}: HTTP ${first.status}`);
   let size;
@@ -100,6 +106,7 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
     const range = first.headers.get("content-range") || "";
     size = Number(range.split("/").pop());
     head = new Uint8Array(await first.arrayBuffer());
+    onRead?.({ offset: 0, length: head.byteLength, started: firstStarted, ended: clock() });
     if (!Number.isFinite(size)) {
       whole = null;
       size = (await fetchWhole()).byteLength;
@@ -108,6 +115,7 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
   } else {
     whole = new Uint8Array(await first.arrayBuffer());
     size = whole.byteLength;
+    onRead?.({ offset: 0, length: size, started: firstStarted, ended: clock(), whole: true });
   }
 
   return {
@@ -117,12 +125,18 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
     async read(offset, length) {
       if (whole) return whole.subarray(offset, offset + length);
       if (head && offset + length <= head.byteLength) return head.subarray(offset, offset + length);
+      const started = clock();
       const response = await fetchImpl(url, {
         headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` },
       });
-      if (response.status === 206) return new Uint8Array(await response.arrayBuffer());
+      if (response.status === 206) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        onRead?.({ offset, length: bytes.byteLength, started, ended: clock() });
+        return bytes;
+      }
       if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
       whole = new Uint8Array(await response.arrayBuffer());
+      onRead?.({ offset: 0, length: whole.byteLength, started, ended: clock(), whole: true });
       return whole.subarray(offset, offset + length);
     },
   };

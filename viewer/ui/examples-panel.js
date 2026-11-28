@@ -179,8 +179,8 @@ export function attachExamplesPanel(Viewer) {
         groupExampleOptions(examples[key].map(exampleManifestOption)).forEach(({ group, items }) => {
           const list = document.createElement("ul");
           list.className = "models-panel-list";
-          items.forEach(({ url, name, baseUrl }) => {
-            const row = this.renderExampleRow({ url, name, baseUrl, type, online });
+          items.forEach(({ url, name, baseUrl, logo, featured }) => {
+            const row = this.renderExampleRow({ url, name, baseUrl, type, online, logo, featured });
             row.dataset.search = normalize(`${displayName(name)} ${group?.name || ""}`);
             list.appendChild(row);
           });
@@ -306,9 +306,10 @@ export function attachExamplesPanel(Viewer) {
       }
     },
 
-    renderExampleRow({ url, name, baseUrl, type, online }) {
+    renderExampleRow({ url, name, baseUrl, type, online, logo, featured }) {
       const item = document.createElement("li");
       item.className = "models-panel-row";
+      if (featured) item.classList.add("is-featured");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "models-panel-item";
@@ -317,6 +318,16 @@ export function attachExamplesPanel(Viewer) {
       const title = document.createElement("span");
       title.className = "models-panel-item-name";
       title.textContent = displayName(name);
+      // The entry's own logo before its name (a broken image is left out).
+      if (logo) {
+        const image = document.createElement("img");
+        image.className = "examples-panel-logo";
+        image.alt = "";
+        image.decoding = "async";
+        image.src = new URL(logo, baseUrl || window.location.href).href;
+        image.addEventListener("error", () => image.remove(), { once: true });
+        title.prepend(image);
+      }
       text.appendChild(title);
       // An icon instead of a caption: a phone for the bundled ones, a
       // globe for those fetched from the internet.

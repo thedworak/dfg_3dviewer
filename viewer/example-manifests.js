@@ -11,7 +11,7 @@ import DEFAULT_LIST from "./manifesto/examples/index.json";
 //
 // Format: { "groups"?: { id: { name } }, "iiif": [entry], "aim3d": [entry] },
 // entry = { url, i18n?, fallback?, name?, group?, variant?,
-// excludeFromMobile?, inIIIFSelect? }. "name" may be a string or
+// excludeFromMobile?, inIIIFSelect?, logo?, featured? }. "name" may be a string or
 // { en, de, pl }; "./manifests/..." URLs are served with the viewer.
 // group + variant: the lists show the entry under its group's name (the
 // model), by the variant alone ("Golden hour, ACES"). The full name stays
@@ -76,12 +76,15 @@ export function refreshExampleManifests() {
 
 // { url, i18n, name, baseUrl, group } with the names in the current
 // language. In a group: name is the variant, group { id, name } the model.
-export function exampleManifestOption({ url, i18n, fallback, name, baseUrl, group, variant }) {
+export function exampleManifestOption({ url, i18n, fallback, name, baseUrl, group, variant, logo, featured }) {
   const fallbackName = localizedName(name) || fallback || url;
   const groupName = group ? localizedName(list.get()?.groups?.[group]?.name) : "";
   const variantName = localizedName(variant);
-  if (groupName && variantName) return { url, name: variantName, baseUrl, group: { id: group, name: groupName } };
-  return { url, i18n, name: i18n ? t(i18n, fallbackName) : fallbackName, baseUrl, group: null };
+  // logo: an image shown before the name (relative URLs: to the viewer);
+  // featured: the entry stands out in the list.
+  const marks = { ...(typeof logo === "string" && logo ? { logo } : {}), ...(featured === true ? { featured: true } : {}) };
+  if (groupName && variantName) return { url, name: variantName, baseUrl, group: { id: group, name: groupName }, ...marks };
+  return { url, i18n, name: i18n ? t(i18n, fallbackName) : fallbackName, baseUrl, group: null, ...marks };
 }
 
 // Splits options into runs: [{ group, items }], group null for the

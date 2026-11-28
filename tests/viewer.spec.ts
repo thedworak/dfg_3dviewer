@@ -11168,3 +11168,39 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
   expect(await page2.evaluate(() => window.Viewer.timelineState?.visualStages?.length)).toBe(exported.stages);
   expect(fetched).toEqual([]);
 });
+
+test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from the example list, with its live log', async ({ page }) => {
+  test.setTimeout(180_000);
+  // The file: three parts, its scene valid, every file it names inside.
+  const bytes = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda.one4d'));
+  const one = await openOneContainer(bufferSource(bytes));
+  expect(one.manifest.parts.map((part) => `${part.id}:${part.kind}`)).toEqual(['pagoda:mesh', 'pagoda-4d:mesh', 'scan:points']);
+  const scene = await one.readJSON(one.manifest.scene);
+  expect(validateAIM3DManifest(scene).errors).toEqual([]);
+  expect(scene.AIM3DViewer.timeline.stages.at(-1)).toMatchObject({ year: 2026, nodes: ['one-pagoda', 'one-scan'] });
+  for (const path of ['res/bell.ogg', 'res/monitoring.csv', 'res/metadata.json']) expect(one.has(path), path).toBe(true);
+
+  // Opened from the list's entry (a manifest naming the file): the file's
+  // scene wins over the manifest's, the history hidden at 2026 stays at its
+  // coarse level, the log tells what happened.
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await page.evaluate(async () => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.setupManifesto('./manifests/pagoda-aim3d-local-one.json', 'url');
+  });
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 120_000 });
+  const state = () => page.evaluate(() => {
+    const parts = {};
+    window.viewer.scene.traverse((object) => {
+      if (object.userData.onePart && !(object.name in parts)) parts[object.name] = object.userData.onePart.level;
+    });
+    return { parts, stages: window.Viewer.timelineState?.visualStages?.length, year: window.Viewer.timelineState?.targetYear };
+  });
+  await expect.poll(state, { timeout: 60_000 }).toEqual({ parts: { 'one-pagoda': 1, 'one-pagoda-4d': 0, 'one-scan': 0 }, stages: 12, year: 2026 });
+  const log = await page.locator('.one-log li').allInnerTexts();
+  expect(log.some((line) => /usable after/.test(line))).toBe(true);
+  expect(log.some((line) => /Scene meta\/scene\.json: 9 annotations/.test(line))).toBe(true);
+  expect(log.some((line) => /pagoda-4d hidden/.test(line))).toBe(true);
+  expect(await page.locator('.one-log [data-lane="files"] em').innerText()).toMatch(/\d/);
+});

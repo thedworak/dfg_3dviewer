@@ -3649,6 +3649,13 @@ export const Viewer = {
 
       if (isAim3ifManifest && i === loadedManifest.modelUrls.length - 1) {
         Viewer.import3IFManifest?.(loadedManifest.manifest);
+        // A manifest naming a .one4d: the scene inside the file (its
+        // timeline, annotations, certainty...) again, over this manifest,
+        // which says less (one/one-viewer.js; its files are in memory).
+        if (core.oneContainer && ["one4d", "one"].includes(Viewer._ext)) {
+          const { applyOneScene } = await import("./one/one-viewer.js");
+          await applyOneScene(core.oneContainer, Viewer);
+        }
       }
     }
     applyIIIFCanvases(loadedManifest.placements?.canvases || []);

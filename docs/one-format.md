@@ -1,5 +1,7 @@
 # The One (`.one4d`) — draft 0.1
 
+<img src="../viewer/examples/one/the-one-logo-light.png" alt="The One - one file, the model sooner - .one4d" height="120">
+
 One file for a 3D object as a repository keeps it: its meshes at several
 levels of detail (LoD), point clouds, Gaussian splats, textures, its
 history in time (4D), the Level of Certainty (LoC) of a reconstruction, and
@@ -252,6 +254,45 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
   shared textures, levels that refine one another instead of replacing
   one another.
 - ZIP64 (files over 4 GB), signatures.
+
+## The example: the Pagoda in one file
+
+`viewer/examples/pagoda/Pagoda.one4d` (7.2 MB), built by
+`node scripts/build-pagoda-one.mjs`, holds:
+
+- `pagoda` - today's model, two levels (the conversion's preview, the full
+  Meshopt + KTX2 model);
+- `pagoda-4d` - the 4D model (eleven stages 1615-2025), with a coarse level
+  made by the script (simplified, deduplicated, Meshopt, 256 px textures);
+- `scan` - a laser scan of today's pagoda, synthetic (150,000 points
+  sampled from the model with its texture colours), LAS 1.2;
+- the scene: the 4D timeline with a last stage, 2026, showing today's model
+  and the scan; the certainty scale and assessed annotations; the night
+  tour; the bell and the room's acoustics; the monitoring table; the
+  measurements; the place and the sun - and their files in `res/`.
+
+The example list offers it as "The One" in the Pagoda's group
+(`manifests/pagoda-aim3d-local-one.json`, a manifest naming the file;
+the scene inside the file is applied after it). Logo files:
+`viewer/examples/one/`.
+
+A point cloud part keeps the file's coordinates: the viewer's LAS reader
+centres a cloud on itself, and the `.one4d` loader puts it back where the
+file says.
+
+## The live log
+
+While a `.one4d` loads, the viewer shows what it does in a small window
+(`viewer/one/one-log.js`; `?oneLog=0` hides it): every read of the file
+(range or whole), each level built, the scene and the files it reads from
+the container, the prefetch, and each level decision with its reason ("pagoda
+84% of the view → level 1 (in memory)", "pagoda-4d hidden → stays at level
+0"). Above it, a race: the `.one4d` (measured: when the model is usable,
+when every part has its level) against the same content as ordinary files
+(each part's finest level, the scan, the scene's files), estimated from
+this connection's speed as the browser's Resource Timing measured it on the
+`.one4d`'s own requests. Parts the timeline hides keep their level until
+they show.
 
 ## Saving from the viewer
 

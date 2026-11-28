@@ -881,7 +881,7 @@ export async function loadModel() {
       const camera = core.camera;
       if (!camera) return "";
       return [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.zoom, camera.fov, core.renderer?.domElement?.clientHeight]
-        .map((value) => Number(value || 0).toFixed(3)).join(",");
+        .map((value) => Number(value || 0).toFixed(3)).join(",") + `|${lod.visibleKey()}`;
     };
     const finishFirst = () => {
       if (!first) return;
@@ -909,11 +909,14 @@ export async function loadModel() {
       }
       lastSample = key;
       lastView = key;
-      const wanted = lod.wanted(core.camera, core.renderer?.domElement?.clientHeight || window.innerHeight);
+      const viewHeight = core.renderer?.domElement?.clientHeight || window.innerHeight;
+      const wanted = lod.wanted(core.camera, viewHeight);
       if (!lod.differs(wanted)) {
+        if (first) one.log?.levelsDone();
         finishFirst();
         return;
       }
+      one.log?.event(`${first ? "Camera in place" : "Camera still"}: ${lod.explain(core.camera, viewHeight, wanted)}`, "camera");
       busy = true;
       if (first) showProgressiveBadge(NaN);
       try {
@@ -925,7 +928,11 @@ export async function loadModel() {
         }
         shownRoot = next;
         lod.commit(next);
-        if (first) toastHelper("fullModelLoaded", "success");
+        one.log?.event(`Levels now: ${lod.parts.map((part, index) => `${part.id} ${lod.levels()[index]}`).join(", ")}`, "level");
+        if (first) {
+          one.log?.levelsDone();
+          toastHelper("fullModelLoaded", "success");
+        }
       } catch (error) {
         reportLoadError(error, `Failed to load a level of detail of ${core.fileObject.filename}`);
         clearInterval(timer);
@@ -1382,10 +1389,17 @@ export async function loadModel() {
         }
         await afterLoad({ object: root });
         lod.commit(root);
+        one.log?.shown();
+        // The primary part's finer level starts now; the others once the
+        // scene (its timeline) has said which are shown.
+        lod.prefetchNext({ only: [lod.parts[0].id] });
         await applyOneScene(one, window.Viewer);
         // Not awaited: the viewer is usable on the coarse levels meanwhile.
         if (lod.refinable) startOneLevels(one, lod, root);
-        else window.viewer.fullModelLoaded = true;
+        else {
+          window.viewer.fullModelLoaded = true;
+          one.log?.levelsDone();
+        }
         break;
       }
 
