@@ -102,7 +102,7 @@ function describeContainer(one, source) {
     parts.reduce((sum, part) => sum + stored(partLods(part)[0].path), 0),
     parts.reduce((sum, part) => sum + partLods(part).slice(1).reduce((n, lod) => n + stored(lod.path), 0), 0),
   );
-  log.event(`As ordinary files (a GLB per part, the scan, the scene's files): ${sizeText(ordinary)} to download before the model can be used`);
+  log.event(`As ordinary files (each part's full file and the scene's files): ${sizeText(ordinary)} to download before the model can be used`);
 }
 
 // A level's bytes are kept once read (up to BYTE_CACHE_LIMIT for the

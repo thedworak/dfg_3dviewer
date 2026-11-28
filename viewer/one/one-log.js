@@ -44,6 +44,8 @@ const STYLE = `
 .one-bar-log li[data-kind="level"] span { color: #8fd3b2; }
 .one-bar-log li[data-kind="mark"] span { color: #f5a524; font-weight: 600; }
 .one-bar-log li[data-kind="camera"] span { color: #d6b6f5; }
+/* The note above the lines spans the whole width (not the time column). */
+.one-bar-log li.one-bar-note { display: block; }
 .one-bar-note { color: var(--viewer-text-muted, #93a0b4); padding: 4px 0 6px; border-bottom: 1px solid var(--viewer-panel-border, #223047); margin-bottom: 4px; font-family: var(--viewer-font, system-ui, sans-serif); }
 /* A phone: the two lanes as text only, the bar under the viewer's own top
    buttons, the log a little lower. */
