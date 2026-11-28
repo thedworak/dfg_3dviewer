@@ -10,8 +10,8 @@
 //   whole file), each level built, the scene applied, the background
 //   prefetch, the camera's level decisions.
 //
-// The bar takes no more room than a toolbar row, so on a phone it does not
-// cover the model; it can be closed.
+// The bar takes no more room than a toolbar row, under the viewer's logo,
+// so it does not cover the model; it can be closed.
 //
 // one-viewer.js and loaders.js report to it (log.event / log.read /
 // log.shown / log.levelsDone); it renders itself into core.container.
@@ -21,7 +21,7 @@ import { t } from "../i18n-utils.js";
 
 const STYLE_ID = "one-log-style";
 const STYLE = `
-.one-bar { position: absolute; z-index: 30; transition: top 0.2s ease; top: 10px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 132px)); color: var(--viewer-text, #e6ecf4); font: 12px/1.3 var(--viewer-font, system-ui, sans-serif); }
+.one-bar { position: absolute; z-index: 30; transition: top 0.2s ease; top: 96px; left: 50%; transform: translateX(-50%); width: min(500px, calc(100% - 132px)); color: var(--viewer-text, #e6ecf4); font: 12px/1.3 var(--viewer-font, system-ui, sans-serif); }
 .one-bar-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--viewer-panel-bg, #111a27) 88%, transparent); border: 1px solid var(--viewer-panel-border, #223047); box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); backdrop-filter: blur(6px); }
 .one-bar-row img { height: 20px; width: auto; flex: none; }
 .one-bar-lane { display: grid; grid-template-rows: auto 3px; gap: 2px; flex: 1; min-width: 0; }
@@ -227,11 +227,15 @@ export function createOneLog(name, url = null) {
       const speedText = `${((bps * 8000) / 1e6).toFixed(1)} Mb/s`;
       const note = el.querySelector('[data-out="note"]');
       if (race.shownAt != null) {
+        // The gain as a share of the wait: "−58%" says more than "−3.5 s".
         const gain = filesNeeded - race.shownAt;
-        won.textContent = gain > 0.05 * filesNeeded ? `−${secs(gain)}` : "";
-        won.title = gain > 0 ? t("oneLog.won", { time: secs(gain) }, "{time} sooner in your hands") : "";
-        note.textContent = gain > 0.05 * filesNeeded
-          ? `${t("oneLog.won", { time: secs(gain) }, "{time} sooner in your hands")} · ${t("oneLog.noteEstimate", { speed: speedText }, "the ordinary files estimated at the speed measured here, {speed}")}`
+        const percent = Math.round((gain / filesNeeded) * 100);
+        const less = t("oneLog.lessWaiting", { percent }, "{percent}% less waiting");
+        const sooner = t("oneLog.won", { time: secs(gain) }, "{time} sooner in your hands");
+        won.textContent = percent >= 5 ? `−${percent}%` : "";
+        won.title = percent >= 5 ? `${less} (${sooner})` : "";
+        note.textContent = percent >= 5
+          ? `${less}: ${sooner} · ${t("oneLog.noteEstimate", { speed: speedText }, "the ordinary files estimated at the speed measured here, {speed}")}`
           : t("oneLog.noteFast", { speed: speedText }, "At {speed} the whole files would come as fast; the .one4d gains on slower connections.");
       }
     }

@@ -40,6 +40,11 @@ const DIST = resolve(args.dist || "dist/test");
 const RUNS = Number(args.runs || 3);
 const MODEL = resolve(args.model || "viewer/examples/pagoda/Pagoda-progressive.glb");
 const PREVIEW = MODEL.replace(/\.glb$/i, ".preview.glb");
+// --full <glb>: a bigger file of the same model (an uncompressed original):
+// the plain GLB (and the ZIP) is then that file, and the .one4d has three
+// levels - the preview, the model, the full file - so its finest level is
+// the very file the GLB delivery sends.
+const FULL = args.full ? resolve(args.full) : null;
 const PORT = Number(args.port || 4199);
 const PROFILES = {
   fast: { label: "fast (50 Mb/s, 20 ms)", latency: 20, mbps: 50 },
@@ -67,9 +72,10 @@ async function prepare() {
   rmSync(BENCH_DIR, { recursive: true, force: true });
   mkdirSync(join(BENCH_DIR, "plain"), { recursive: true });
   mkdirSync(join(BENCH_DIR, "progressive"), { recursive: true });
-  const full = new Uint8Array(readFileSync(MODEL));
+  const model = new Uint8Array(readFileSync(MODEL));
+  const full = FULL ? new Uint8Array(readFileSync(FULL)) : model;
   const preview = new Uint8Array(readFileSync(PREVIEW));
-  copyFileSync(MODEL, join(BENCH_DIR, "plain", `${name}.glb`));
+  copyFileSync(FULL || MODEL, join(BENCH_DIR, "plain", `${name}.glb`));
   copyFileSync(MODEL, join(BENCH_DIR, "progressive", `${name}.glb`));
   copyFileSync(PREVIEW, join(BENCH_DIR, "progressive", `${name}.preview.glb`));
   writeFileSync(join(BENCH_DIR, `${name}.zip`), zipSync({ [`${name}.glb`]: [full, { level: 6 }] }));
@@ -77,9 +83,14 @@ async function prepare() {
     format: "one",
     version: "0.1",
     title: name,
-    parts: [{ id: "model", kind: "mesh", role: "primary", lods: [`mesh/${name}.preview.glb`, `mesh/${name}.glb`] }],
+    parts: [{
+      id: "model",
+      kind: "mesh",
+      role: "primary",
+      lods: [`mesh/${name}.preview.glb`, `mesh/${name}.glb`, ...(FULL ? [`mesh/${name}.full.glb`] : [])],
+    }],
   };
-  const parts = { [`mesh/${name}.preview.glb`]: preview, [`mesh/${name}.glb`]: full };
+  const parts = { [`mesh/${name}.preview.glb`]: preview, [`mesh/${name}.glb`]: model, ...(FULL ? { [`mesh/${name}.full.glb`]: full } : {}) };
   const { bytes } = await writeOneContainer(oneManifest, parts);
   writeFileSync(join(BENCH_DIR, `${name}.one4d`), bytes);
   const { bytes: deflated } = await writeOneContainer(oneManifest, parts, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
@@ -91,8 +102,8 @@ const ALL_SCENARIOS = [
   { id: "glb", label: "GLB", model: `/examples/one-bench/plain/${name}.glb`, query: "&preview=0" },
   { id: "glb+prev", label: "GLB + preview.glb", model: `/examples/one-bench/progressive/${name}.glb`, query: "&preview=1" },
   { id: "zip", label: "ZIP (deflated)", model: `/examples/one-bench/${name}.zip`, query: "" },
-  { id: "one4d", label: ".one4d, 2 LoD, stored", model: `/examples/one-bench/${name}.one4d`, query: "" },
-  { id: "one4d-deflate", label: ".one4d, 2 LoD, deflated", model: `/examples/one-bench/${name}-deflated.one4d`, query: "" },
+  { id: "one4d", label: `.one4d, ${FULL ? 3 : 2} LoD, stored`, model: `/examples/one-bench/${name}.one4d`, query: "" },
+  { id: "one4d-deflate", label: `.one4d, ${FULL ? 3 : 2} LoD, deflated`, model: `/examples/one-bench/${name}-deflated.one4d`, query: "" },
 ];
 // --scenarios glb,one4d-deflate: only these (all by default).
 const SCENARIOS = args.scenarios
@@ -131,13 +142,18 @@ async function measure(browser, scenario, profile) {
     if (received.has(requestId)) received.set(requestId, encodedDataLength);
   });
   await page.addInitScript(() => { window.__E2E__ = true; });
-  const timeout = 600_000;
+  const timeout = 3_600_000;
   // The viewer's own scripts load throttled too: only "commit" is waited for.
   await page.goto(`http://127.0.0.1:${PORT}/?e2eModel=${encodeURIComponent(scenario.model)}&ui=classic${scenario.query}`, { waitUntil: "commit", timeout });
   await page.waitForFunction(() => window.viewer?.modelLoaded === true, null, { timeout, polling: 50 });
   const first = { ms: Date.now() - firstRequestAt, bytes: bytesNow(), requests };
   await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout, polling: 50 });
   const full = { ms: Date.now() - firstRequestAt, bytes: bytesNow(), requests };
+  full.level = await page.evaluate(() => {
+    let level = null;
+    window.viewer?.scene?.traverse((object) => { if (object.userData?.onePart) level = object.userData.onePart.level; });
+    return level;
+  });
   const errors = await page.evaluate(() => window.viewer?.errors || []);
   await context.close();
   return { first, full, errors };
@@ -202,6 +218,7 @@ async function main() {
           firstBytes: median(runs.map((r) => r.first.bytes)),
           fullBytes: median(runs.map((r) => r.full.bytes)),
           requests: median(runs.map((r) => r.full.requests)),
+          level: runs.map((r) => r.full.level).find((level) => level != null) ?? null,
           errors: runs.flatMap((r) => r.errors),
         };
       }
@@ -214,14 +231,16 @@ async function main() {
   process.stderr.write("\n");
 
   const lines = [];
-  lines.push(`Model: ${basename(MODEL)} (${mb(data.full.byteLength)}), preview ${mb(data.preview.byteLength)}; median of ${RUNS} run(s); times from the first request for the model.`, "");
+  lines.push(FULL
+    ? `GLB: ${basename(FULL)} (${mb(data.full.byteLength)}); .one4d: ${basename(PREVIEW)}, ${basename(MODEL)} and ${basename(FULL)} as three levels; median of ${RUNS} run(s); times from the first request for the model.`
+    : `Model: ${basename(MODEL)} (${mb(data.full.byteLength)}), preview ${mb(data.preview.byteLength)}; median of ${RUNS} run(s); times from the first request for the model.`, "");
   for (const profileId of profiles) {
     lines.push(`### ${PROFILES[profileId].label}`, "");
     lines.push("| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |");
     lines.push("|---|---:|---:|---:|---:|---:|");
     for (const scenario of SCENARIOS) {
       const r = results[profileId][scenario.id];
-      lines.push(`| ${scenario.label} | ${r.requests} | ${sec(r.firstMs)} | ${mb(r.firstBytes)} | ${sec(r.fullMs)} | ${mb(r.fullBytes)} |${r.errors.length ? ` errors: ${r.errors.join("; ")}` : ""}`);
+      lines.push(`| ${scenario.label}${r.level != null ? ` (level ${r.level} at the end)` : ""} | ${r.requests} | ${sec(r.firstMs)} | ${mb(r.firstBytes)} | ${sec(r.fullMs)} | ${mb(r.fullBytes)} |${r.errors.length ? ` errors: ${r.errors.join("; ")}` : ""}`);
     }
     lines.push("");
   }

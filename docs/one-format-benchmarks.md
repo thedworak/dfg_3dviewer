@@ -110,6 +110,128 @@ the `.one4d` 1.9-2.4 times sooner on every network, 47.6 s sooner on Slow
 3G. The finest level comes 1.2-6.4 s after the GLB's, while the model is
 already in use.
 
+## A large model: the Wołpa synagogue, 38.7 MB
+
+The same race with a file worth streaming: `viewer/examples/WolpaSynagogue.glb`
+(38.7 MB, uncompressed) against a `.one4d` with three levels - the
+preview (1.25 MB), the compressed model (6.7 MB) and that same 38.7 MB file
+as the finest level. Measured on 2026-11-28, one run per network (Slow 3G
+alone takes a quarter of an hour), with
+`node scripts/one-bench.mjs --model viewer/examples/WolpaSynagogue-progressive.glb --full viewer/examples/WolpaSynagogue.glb --scenarios glb,one4d-deflate`.
+
+#### fast (50 Mb/s, 20 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 9.0 s | 38.72 MB | 11.1 s | 38.72 MB |
+| .one4d, 3 LoD, deflated (level 2 at the end) | 4 | 1.9 s | 1.26 MB | 15.7 s | 46.42 MB |
+
+#### 10 Mb/s, 40 ms
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 35.1 s | 38.72 MB | 37.0 s | 38.72 MB |
+| .one4d, 3 LoD, deflated (level 2 at the end) | 4 | 3.3 s | 1.26 MB | 46.0 s | 46.42 MB |
+
+#### 4G (9 Mb/s, 85 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 38.4 s | 38.72 MB | 40.4 s | 38.72 MB |
+| .one4d, 3 LoD, deflated (level 2 at the end) | 4 | 3.7 s | 1.26 MB | 50.7 s | 46.42 MB |
+
+#### 3G (1.6 Mb/s, 300 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 205.2 s | 38.72 MB | 207.7 s | 38.72 MB |
+| .one4d, 3 LoD, deflated (level 2 at the end) | 4 | 14.5 s | 1.26 MB | 256.8 s | 46.42 MB |
+
+#### Slow 3G (0.4 Mb/s, 400 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 814.3 s | 38.72 MB | 818.4 s | 38.72 MB |
+| .one4d, 3 LoD, deflated (level 2 at the end) | 4 | 48.5 s | 1.26 MB | 1004.1 s | 46.42 MB |
+
+| Network | Usable: GLB | Usable: `.one4d` | Less waiting |
+|---|---:|---:|---:|
+| 50 Mb/s | 9.0 s | 1.9 s | **79%** |
+| 10 Mb/s | 35.1 s | 3.3 s | **91%** |
+| 4G | 38.4 s | 3.7 s | **90%** |
+| 3G | 205.2 s | 14.5 s | **93%** |
+| Slow 3G | 814.3 s | 48.5 s | **94%** |
+
+The bigger the file, the more the lighter level gains: the model is in
+your hands after 1.26 MB whatever the full file weighs - on Slow 3G after
+48.5 s instead of 13.6 minutes. The cost grows too: the `.one4d` downloads
+all three levels (46.4 MB against 38.7 MB), and the finest level comes
+later than the GLB (Slow 3G: 16.7 against 13.6 minutes) - while the model
+has been in use for a quarter of an hour.
+
+## A very large model: Malbork Castle, 89 MB
+
+A photogrammetric model from the project's repository: Malbork Castle and
+its grounds, 3.3 million vertices and six 8192 px textures. The GLB the
+repository serves (89 MB, Meshopt + KTX2) against a `.one4d` with a coarse
+level made from the original (`node scripts/one-coarse.mjs original.glb
+coarse.glb --ratio 0.04 --error 0.02 --texture 512 --sloppy`: 4% of the
+triangles, 512 px textures, 2.6 MB) and that same 89 MB file. One run per
+network, measured on 2026-11-28 (Slow 3G alone takes over an hour).
+
+#### fast (50 Mb/s, 20 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 32.3 s | 89.01 MB | 37.4 s | 89.01 MB |
+| .one4d, 2 LoD, deflated (level 1 at the end) | 3 | 1.7 s | 2.66 MB | 38.6 s | 91.67 MB |
+
+#### 10 Mb/s, 40 ms
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 92.5 s | 89.01 MB | 97.8 s | 89.01 MB |
+| .one4d, 2 LoD, deflated (level 1 at the end) | 3 | 3.8 s | 2.66 MB | 99.3 s | 91.67 MB |
+
+#### 4G (9 Mb/s, 85 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 99.3 s | 89.01 MB | 104.3 s | 89.01 MB |
+| .one4d, 2 LoD, deflated (level 1 at the end) | 3 | 4.3 s | 2.66 MB | 108.5 s | 91.67 MB |
+
+#### 3G (1.6 Mb/s, 300 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 488.9 s | 89.01 MB | 494.6 s | 89.01 MB |
+| .one4d, 2 LoD, deflated (level 1 at the end) | 3 | 18.5 s | 2.66 MB | 511.9 s | 91.67 MB |
+
+#### Slow 3G (0.4 Mb/s, 400 ms)
+
+| Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---:|---:|---:|---:|---:|
+| GLB | 1 | 1896.1 s | 89.01 MB | 1902.3 s | 89.01 MB |
+| .one4d, 2 LoD, deflated (level 1 at the end) | 3 | 65.7 s | 2.66 MB | 1971.8 s | 91.67 MB |
+
+| Network | Usable: GLB | Usable: `.one4d` | Less waiting |
+|---|---:|---:|---:|
+| 50 Mb/s | 32.3 s | 1.7 s | **95%** |
+| 10 Mb/s | 1 min 33 s | 3.8 s | **96%** |
+| 4G | 1 min 39 s | 4.3 s | **96%** |
+| 3G | 8 min 9 s | 18.5 s | **96%** |
+| Slow 3G | 31 min 36 s | 1 min 6 s | **97%** |
+
+Here the cost almost disappears: the coarse level is 3% of the file, so
+the full model comes 1-4% later than the GLB (Slow 3G: 32 min 52 s against
+31 min 42 s), while the castle has been in use since the first minute.
+Even on a fast connection the GLB keeps the visitor waiting half a minute -
+most of it the browser parsing 89 MB - against under two seconds. The
+coarse level of a photogrammetric model is made with the sloppy simplifier
+(the ordinary one stops at the texture atlas's seams, at 530,000
+vertices); its textures stretch at the edges of the atlas's islands, which
+a preview can afford.
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The
