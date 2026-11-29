@@ -187,6 +187,18 @@ downloading in the background, while the camera's intro flight runs; a
 level asked for while it is still downloading waits for that download
 instead of starting another.
 
+**Keep level 0 light.** The model can be used once its coarsest level
+has arrived, so that level's size is the wait: a few hundred KB (a few
+percent of the triangles, 128-256 px textures) is enough to turn, zoom
+and annotate the model while the finer levels come. For the Wołpa
+synagogue a 0.32 MB level 0 before the 1.25 MB preview brings the model
+on screen three times sooner on 3G (5.1 s against 14.3 s); see
+docs/one-format-benchmarks.md. `scripts/one-coarse.mjs` makes one:
+
+```sh
+node scripts/one-coarse.mjs model.glb model.tiny.glb --ratio 0.02 --texture 128 --sloppy
+```
+
 Textures are kept inside each level's GLB in 0.1. Sharing them between
 levels (one KTX2 file referenced by several GLBs) is planned for 0.2, as
 glTF already allows external images.
@@ -215,12 +227,36 @@ measured, which were reconstructed).
 
 ## Reading a file over the network
 
+The viewer reads a `.one4d` as one stream (`streamSource` in
+`one-container.js`):
+
+1. `GET` with `Range: bytes=0-`: the file from its start, in order. The
+   parts lie in the order they are needed, so `one.json` (with the place
+   of every part) and the coarsest level come in this one request, with no
+   round trip between them.
+2. Once `one.json` is read, the viewer tells the stream how far to go:
+   to the end of the coarsest level of every part shown (`want(end)`).
+   There it stops, so the finer levels do not take the line from what the
+   page still needs to show the model. A level asked for later goes on
+   from where it stopped (`Range: bytes=<n>-`) and the stream stops again
+   once it is in; a part much further on (over 8 MB past the stream) is a
+   range of its own.
+3. A `200` reply instead of `206` means the server does not do ranges: the
+   whole file comes in that one stream, and every part is read from it as
+   it arrives.
+
+Read by ranges instead (`?oneRead=ranges` in the viewer's address,
+`urlSource(url)` without `stream`):
+
 1. `GET` with `Range: bytes=0-65535`: the local header of `one.json` and,
    usually, all of it - with the place of every part (`files[…].offset`).
-   A `200` reply instead of `206` means the server does not do ranges: the
-   whole file is used.
 2. A range per part, as it is needed: the coarsest level is the second
    request.
+
+The stream saves that second round trip: 0.1-1.6 s sooner on screen
+in the measurements (docs/one-format-benchmarks.md), whatever the size of
+the file. A lighter coarsest level saves far more - the time to show is
+the time its bytes take.
 
 A file from another ZIP writer (no offsets in `one.json`) costs one more
 read: the central directory at the end of the file (`Range: bytes=-65536`),

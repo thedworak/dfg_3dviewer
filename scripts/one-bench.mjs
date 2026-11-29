@@ -9,6 +9,10 @@
 //   zip        the model in a deflated .zip (downloaded whole, unpacked)
 //   one4d      a .one4d with the preview and the model as two levels,
 //              read with Range requests, parts stored - and deflated
+//   one4d-stream   the deflated .one4d read by one request, in order
+//              (?oneRead=stream)
+//   one4d-tiny, one4d-tiny-stream   with --tiny <glb>: the same with a
+//              much lighter level before the preview
 //
 // For each: requests, bytes received, the time until something is shown
 // (viewer.modelLoaded) and until the full model is (fullModelLoaded),
@@ -20,6 +24,9 @@
 //   node scripts/one-bench.mjs [--dist dist/test] [--runs 3]
 //     [--model viewer/examples/pagoda/Pagoda-progressive.glb]
 //     [--profiles fast,10m,4g,3g,slow3g] [--scenarios glb,one4d-deflate] [--json out.json]
+//     [--tiny model.tiny.glb] [--until shown]
+//   --until shown: each run ends once the model is shown (the full model's
+//   time is not measured): for big models on slow networks.
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -45,6 +52,10 @@ const PREVIEW = MODEL.replace(/\.glb$/i, ".preview.glb");
 // levels - the preview, the model, the full file - so its finest level is
 // the very file the GLB delivery sends.
 const FULL = args.full ? resolve(args.full) : null;
+// --tiny <glb>: a level lighter than the preview (scripts/one-coarse.mjs),
+// first in the .one4d of the one4d-tiny scenarios.
+const TINY = args.tiny ? resolve(args.tiny) : null;
+const LEVELS = FULL ? 3 : 2;
 const PORT = Number(args.port || 4199);
 const PROFILES = {
   fast: { label: "fast (50 Mb/s, 20 ms)", latency: 20, mbps: 50 },
@@ -95,6 +106,11 @@ async function prepare() {
   writeFileSync(join(BENCH_DIR, `${name}.one4d`), bytes);
   const { bytes: deflated } = await writeOneContainer(oneManifest, parts, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
   writeFileSync(join(BENCH_DIR, `${name}-deflated.one4d`), deflated);
+  if (TINY) {
+    const tinyManifest = { ...oneManifest, parts: [{ ...oneManifest.parts[0], lods: [`mesh/${name}.tiny.glb`, ...oneManifest.parts[0].lods] }] };
+    const { bytes: tiny } = await writeOneContainer(tinyManifest, { [`mesh/${name}.tiny.glb`]: new Uint8Array(readFileSync(TINY)), ...parts }, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
+    writeFileSync(join(BENCH_DIR, `${name}-tiny.one4d`), tiny);
+  }
   return { full, preview, one: bytes, oneDeflated: deflated, zip: readFileSync(join(BENCH_DIR, `${name}.zip`)) };
 }
 
@@ -102,8 +118,13 @@ const ALL_SCENARIOS = [
   { id: "glb", label: "GLB", model: `/examples/one-bench/plain/${name}.glb`, query: "&preview=0" },
   { id: "glb+prev", label: "GLB + preview.glb", model: `/examples/one-bench/progressive/${name}.glb`, query: "&preview=1" },
   { id: "zip", label: "ZIP (deflated)", model: `/examples/one-bench/${name}.zip`, query: "" },
-  { id: "one4d", label: `.one4d, ${FULL ? 3 : 2} LoD, stored`, model: `/examples/one-bench/${name}.one4d`, query: "" },
-  { id: "one4d-deflate", label: `.one4d, ${FULL ? 3 : 2} LoD, deflated`, model: `/examples/one-bench/${name}-deflated.one4d`, query: "" },
+  { id: "one4d", label: `.one4d, ${LEVELS} LoD, stored`, model: `/examples/one-bench/${name}.one4d`, query: "&oneRead=ranges" },
+  { id: "one4d-deflate", label: `.one4d, ${LEVELS} LoD, deflated`, model: `/examples/one-bench/${name}-deflated.one4d`, query: "&oneRead=ranges" },
+  { id: "one4d-stream", label: `.one4d, ${LEVELS} LoD, deflated, one stream`, model: `/examples/one-bench/${name}-deflated.one4d`, query: "&oneRead=stream" },
+  ...(TINY ? [
+    { id: "one4d-tiny", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), deflated`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=ranges" },
+    { id: "one4d-tiny-stream", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), one stream`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=stream" },
+  ] : []),
 ];
 // --scenarios glb,one4d-deflate: only these (all by default).
 const SCENARIOS = args.scenarios
@@ -147,6 +168,10 @@ async function measure(browser, scenario, profile) {
   await page.goto(`http://127.0.0.1:${PORT}/?e2eModel=${encodeURIComponent(scenario.model)}&ui=classic${scenario.query}`, { waitUntil: "commit", timeout });
   await page.waitForFunction(() => window.viewer?.modelLoaded === true, null, { timeout, polling: 50 });
   const first = { ms: Date.now() - firstRequestAt, bytes: bytesNow(), requests };
+  if (args.until === "shown") {
+    await context.close();
+    return { first, full: { ms: NaN, bytes: NaN, requests, level: null }, errors: [] };
+  }
   await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout, polling: 50 });
   const full = { ms: Date.now() - firstRequestAt, bytes: bytesNow(), requests };
   full.level = await page.evaluate(() => {
@@ -164,8 +189,8 @@ const median = (values) => {
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
-const mb = (value) => `${(value / 1024 / 1024).toFixed(2)} MB`;
-const sec = (value) => `${(value / 1000).toFixed(1)} s`;
+const mb = (value) => (Number.isFinite(value) ? `${(value / 1024 / 1024).toFixed(2)} MB` : "–");
+const sec = (value) => (Number.isFinite(value) ? `${(value / 1000).toFixed(1)} s` : "–");
 
 // What the files offer, whatever the network.
 async function fileFacts(data) {

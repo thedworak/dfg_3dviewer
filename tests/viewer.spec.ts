@@ -18,7 +18,7 @@ import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterial
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
-import { blobSource, bufferSource, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, timelineForViewer, writeOneContainer } from '../viewer/one/one-container.js';
+import { blobSource, bufferSource, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, writeOneContainer } from '../viewer/one/one-container.js';
 import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId, normalizeSessionBackground, normalizeSessionCamera, sameSessionCamera, sessionLook, SESSION_ID_PATTERN } from '../viewer/live-link-rules.js';
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
 
@@ -11065,6 +11065,55 @@ test('.one4d container: manifest first, parts aligned and in loading order, hash
   // A part the manifest names must be in the file.
   await expect(writeOneContainer({ format: 'one', version: '0.1', parts: [{ id: 'a', kind: 'mesh', path: 'a.glb' }] }, {}))
     .rejects.toThrow(/a\.glb is not in the container/);
+});
+
+test('.one4d read as one stream: one.json and the coarsest level in one request, stopped there, then on from where it stopped', async () => {
+  const bytes = fs.readFileSync('viewer/examples/pagoda/Pagoda.one4d');
+  const asked: string[] = [];
+  // A server that takes open ranges ("bytes=n-") and closed ones, and sends
+  // slowly: the stream must stop where it is told.
+  const http = await import('node:http');
+  const server = http.createServer((req, res) => {
+    asked.push(req.headers.range || 'whole');
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '') || [];
+    const start = Number(from || 0);
+    const end = to ? Number(to) : bytes.length - 1;
+    res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${bytes.length}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+    let at = start;
+    const send = () => {
+      if (res.destroyed) return;
+      if (at > end) return res.end();
+      res.write(bytes.subarray(at, Math.min(at + 65536, end + 1)));
+      at += 65536;
+      setTimeout(send, 5);
+    };
+    send();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/Pagoda.one4d`;
+  try {
+    const reads: { stream?: boolean }[] = [];
+    const source = await streamSource(url, { onRead: (read) => reads.push(read) });
+    const one = await openOneContainer(source);
+    const coarse = one.manifest.files['mesh/Pagoda-progressive.preview.glb'];
+    source.want(coarse.offset + (coarse.length ?? coarse.size));
+    const reference = await openOneContainer(bufferSource(new Uint8Array(bytes)));
+    expect(Buffer.from(await one.readFile('mesh/Pagoda-progressive.preview.glb'))).toEqual(Buffer.from(await reference.readFile('mesh/Pagoda-progressive.preview.glb')));
+    expect(asked).toEqual(['bytes=0-']);
+    expect(reads.every((read) => read.stream)).toBe(true);
+    // The next part in the file: the stream goes on from where it stopped.
+    expect(await one.verify('mesh/Pagoda_4D.coarse.glb')).toBe(true);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toMatch(/^bytes=\d+-$/);
+    expect(Number(asked[1].slice(6, -1))).toBeGreaterThan(coarse.offset);
+    // A part past one nobody asked for (the scan): a range of its own.
+    const fine = one.manifest.files['mesh/Pagoda-progressive.glb'];
+    expect(await one.verify('mesh/Pagoda-progressive.glb')).toBe(true);
+    expect(asked[2]).toBe(`bytes=${fine.offset}-${fine.offset + (fine.length ?? fine.size) - 1}`);
+    source.close();
+  } finally {
+    server.close();
+  }
 });
 
 test('.one4d in the viewer: coarse levels first, then the level the camera needs; parts on the timeline; the certainty scale', async ({ page }) => {

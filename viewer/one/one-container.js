@@ -80,11 +80,18 @@ export function blobSource(blob, name = blob?.name || "") {
 
 // A file on a server, read with Range requests. A server that answers a
 // Range request with the whole file (200) is read whole, once.
-// `onRead({ offset, length, started, ended, whole })`, when given, hears of
-// every request (performance.now() times): what a log shows.
-export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {}, onRead = null } = {}) {
+// `onRead({ offset, length, started, ended, whole, stream })`, when given,
+// hears of every request (performance.now() times): what a log shows.
+// `stream: true`: the file read by one request instead (streamSource),
+// when the server gives its length; Range requests otherwise.
+const clock = () => (globalThis.performance ? performance.now() : Date.now());
+
+export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {}, onRead = null, stream = false, streamAhead } = {}) {
+  if (stream) {
+    const streamed = await streamSource(url, { fetchImpl, headers, onRead, ahead: streamAhead });
+    if (streamed) return streamed;
+  }
   let whole = null;
-  const clock = () => (globalThis.performance ? performance.now() : Date.now());
   const fetchWhole = async () => {
     if (!whole) {
       const started = clock();
@@ -122,6 +129,7 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
     name: String(url).split(/[?#]/)[0].split("/").pop(),
     size,
     rangeRequests: !whole,
+    close() {},
     async read(offset, length) {
       if (whole) return whole.subarray(offset, offset + length);
       if (head && offset + length <= head.byteLength) return head.subarray(offset, offset + length);
@@ -138,6 +146,176 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
       whole = new Uint8Array(await response.arrayBuffer());
       onRead?.({ offset: 0, length: whole.byteLength, started, ended: clock(), whole: true });
       return whole.subarray(offset, offset + length);
+    },
+  };
+}
+
+// A file on a server read as a stream, in order, as its bytes come: the
+// parts lie in the order they are needed (containerOrder), so one.json and
+// the coarsest level come in one request, with no round trip between
+// them. `want(end)` tells how far it should go (the end of the coarsest
+// levels, once one.json is read): there it stops - the finer levels do not
+// take the line from what the page still needs to show the model - and
+// the next read goes on from where it stopped (Range "bytes=<n>-"), the
+// stream stopping again once no read waits; a read further on, past bytes
+// nobody asked for, is a range of its own. Without want(), the stream
+// runs to the end of the file.
+// A read further on than `ahead` bytes past the stream (a part wanted out
+// of order) is a Range request of its own. A server that does not take
+// Range requests sends the file whole, in one stream. null when the
+// stream cannot stand for the file (no length, or encoded on the way).
+// `close()` stops the download (another model opened).
+export async function streamSource(url, {
+  fetchImpl = globalThis.fetch, headers = {}, onRead = null, ahead = 8 * 1024 * 1024,
+} = {}) {
+  let controller = null;
+  const request = (from) => {
+    controller = typeof AbortController === "function" ? new AbortController() : null;
+    return fetchImpl(url, { headers: { ...headers, Range: `bytes=${from}-` }, ...(controller ? { signal: controller.signal } : {}) });
+  };
+  let started = clock();
+  const first = await request(0);
+  if (!first.ok) throw new Error(`${url}: HTTP ${first.status}`);
+  const ranges = first.status === 206;
+  const size = ranges
+    ? Number((first.headers.get("content-range") || "").split("/").pop())
+    : Number(first.headers.get("content-length"));
+  const encoding = (first.headers.get("content-encoding") || "identity").toLowerCase();
+  if (!first.body?.getReader || !(size > 0) || encoding !== "identity") {
+    controller?.abort();
+    return null;
+  }
+  const bytes = new Uint8Array(size);
+  let received = 0;
+  let failure = null;
+  let closed = false;
+  // The stream running now (its number: a stopped one's late bytes are
+  // dropped), and the reads waiting for it: { end, resolve, reject }.
+  let streaming = 0;
+  let generation = 0;
+  let waiting = [];
+  // How far the stream goes when no read waits (want()).
+  let limit = Infinity;
+  // The log hears of the stream as reads are served: the bytes since the
+  // last report, and the time they took.
+  let reported = 0;
+  let reportedAt = started;
+  const report = () => {
+    if (received <= reported) return;
+    const now = clock();
+    onRead?.({ offset: reported, length: received - reported, started: reportedAt, ended: now, stream: true });
+    reported = received;
+    reportedAt = now;
+  };
+  const stop = () => {
+    if (!streaming) return;
+    report();
+    streaming = 0;
+    controller?.abort();
+  };
+  const settle = (error = null) => {
+    const ready = waiting.filter((read) => error || read.end <= received);
+    if (ready.length) {
+      report();
+      waiting = waiting.filter((read) => !ready.includes(read));
+      ready.forEach((read) => (read.end <= received ? read.resolve() : read.reject(error)));
+    }
+    // Nothing more asked, as far as it was wanted: the stream stops.
+    if (!waiting.length && streaming > 0 && ranges && received >= limit) stop();
+  };
+  async function pump(response) {
+    generation += 1;
+    const own = generation;
+    streaming = own;
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (streaming !== own) break;
+        if (done) break;
+        if (received + value.byteLength > size) throw new Error(`${url}: more bytes than its length`);
+        bytes.set(value, received);
+        received += value.byteLength;
+        settle();
+      }
+      if (streaming === own) {
+        streaming = 0;
+        if (received < size) throw new Error(`${url}: the stream ended at byte ${received} of ${size}`);
+        report();
+      }
+    } catch (error) {
+      if (streaming !== own && streaming !== 0) return;
+      if (streaming === own) streaming = 0;
+      // Stopped on purpose: the reads go on from here. Else a failure,
+      // final without Range requests.
+      if (closed || error?.name !== "AbortError") {
+        if (!ranges) failure = error;
+        settle(error);
+      }
+    }
+  }
+  pump(first);
+
+  async function rangeRead(offset, length) {
+    const begun = clock();
+    const answer = await fetchImpl(url, { headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` } });
+    if (answer.status !== 206) throw new Error(`${url}: HTTP ${answer.status} to a Range request`);
+    const part = new Uint8Array(await answer.arrayBuffer());
+    onRead?.({ offset, length: part.byteLength, started: begun, ended: clock() });
+    return part;
+  }
+
+  // The stream again, from where it stopped.
+  async function resume() {
+    streaming = -1;
+    reportedAt = clock();
+    const from = received;
+    try {
+      const response = await request(from);
+      if (response.status !== 206 || !response.body?.getReader || closed) {
+        controller?.abort();
+        throw new Error(`${url}: HTTP ${response.status} to a Range request`);
+      }
+      pump(response);
+    } catch (error) {
+      streaming = 0;
+      settle(error);
+    }
+  }
+
+  return {
+    name: String(url).split(/[?#]/)[0].split("/").pop(),
+    size,
+    rangeRequests: ranges,
+    streamed: true,
+    // The stream goes to byte `end`, then stops until a read asks more.
+    want(end) {
+      limit = end;
+      settle();
+    },
+    close() {
+      closed = true;
+      failure ??= new Error(`${url}: closed`);
+      stop();
+      settle(failure);
+    },
+    async read(offset, length) {
+      const end = offset + length;
+      if (end <= received) return bytes.subarray(offset, end);
+      if (closed) throw failure;
+      // Further on than the stream: a range of its own (when the stream
+      // stopped, a new request either way: the bytes between are not read).
+      if (ranges && (offset > received + ahead || (!streaming && offset > received))) return rangeRead(offset, length);
+      if (failure) throw failure;
+      const arrived = new Promise((resolve, reject) => waiting.push({ end, resolve, reject }));
+      if (!streaming) resume();
+      try {
+        await arrived;
+      } catch (error) {
+        if (ranges && !closed) return rangeRead(offset, length);
+        throw error;
+      }
+      return bytes.subarray(offset, end);
     },
   };
 }

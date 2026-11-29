@@ -259,12 +259,16 @@ export function createOneLog(name, url = null) {
     event,
     visible: () => Boolean(el),
     // A read of the file: offset, length, start and end (performance.now()).
-    read({ offset, length, started, ended, whole = false }) {
+    // `stream`: the bytes up to offset + length of the one request reading
+    // the file in order (urlSource with stream).
+    read({ offset, length, started, ended, whole = false, stream = false }) {
       reads.push({ start: started - start, end: ended - start, bytes: length });
       race.oneBytes += length;
       const what = whole
         ? t("oneLog.readWhole", { bytes: kb(length) }, "Whole file read: {bytes} (the server does not answer Range requests)")
-        : t("oneLog.readRange", { from: offset, to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Range {from}-{to}: {bytes} in {time}");
+        : stream
+          ? t("oneLog.readStream", { to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Stream to byte {to}: {bytes} more in {time}")
+          : t("oneLog.readRange", { from: offset, to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Range {from}-{to}: {bytes} in {time}");
       event(what, "read");
     },
     // What the same content would be as ordinary files (bytes).

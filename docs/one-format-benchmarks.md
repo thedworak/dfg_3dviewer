@@ -232,6 +232,74 @@ coarse level of a photogrammetric model is made with the sloppy simplifier
 vertices); its textures stretch at the edges of the atlas's islands, which
 a preview can afford.
 
+## More from the same file: a lighter level 0, and one stream
+
+Two ways to bring the model on screen sooner, measured on 2026-11-29
+(`one-bench.mjs --until shown --tiny <glb>`, median of three runs, times
+from the first request for the model to the model on screen):
+
+- **A lighter level 0**: a level made by `scripts/one-coarse.mjs` put
+  before the preview - for the Wołpa synagogue 0.32 MB (`--ratio 0.02
+  --texture 128 --sloppy`), for Malbork 0.41 MB (`--ratio 0.003 --error
+  0.05 --texture 256 --sloppy` from the original), against their 1.25 MB
+  and 2.6 MB first levels.
+- **One stream** (`?oneRead=stream`, now the viewer's default): `one.json`
+  and level 0 in one request instead of two (docs/one-format.md, "Reading
+  a file over the network").
+
+#### Wołpa synagogue (38.7 MB GLB): shown after
+
+| Network | GLB | Level 0 1.25 MB, ranges | Level 0 1.25 MB, stream | Level 0 0.32 MB, ranges | Level 0 0.32 MB, stream | Less waiting than the GLB |
+|---|---:|---:|---:|---:|---:|---:|
+| 50 Mb/s | 9.0 s | 1.5 s | 1.4 s | 1.0 s | 1.0 s | **89%** |
+| 10 Mb/s | 35.1 s | 3.1 s | 3.0 s | 1.6 s | 1.6 s | **95%** |
+| 4G | 38.4 s | 3.6 s | 3.5 s | 1.9 s | 1.9 s | **95%** |
+| 3G | 3 min 25 s | 14.3 s | 13.5 s | 5.8 s | 5.1 s | **98%** |
+| Slow 3G | 13 min 34 s | 48.2 s | 46.6 s | 16.1 s | 14.4 s | **98%** |
+
+#### Malbork Castle (89 MB GLB): shown after
+
+| Network | GLB | Level 0 2.6 MB, ranges | Level 0 2.6 MB, stream | Level 0 0.41 MB, ranges | Level 0 0.41 MB, stream | Less waiting than the GLB |
+|---|---:|---:|---:|---:|---:|---:|
+| 50 Mb/s | 32.3 s | 1.5 s | 1.7 s | 0.9 s | 1.0 s | **97%** |
+| 10 Mb/s | 1 min 33 s | 3.7 s | 3.7 s | 1.6 s | 1.5 s | **98%** |
+| 4G | 1 min 39 s | 4.2 s | 4.1 s | 1.8 s | 1.7 s | **98%** |
+| 3G | 8 min 9 s | 18.3 s | 17.8 s | 6.2 s | 5.6 s | **99%** |
+| Slow 3G | 31 min 36 s | 65.4 s | 63.9 s | 17.8 s | 16.1 s | **99%** |
+
+(The GLB column from the sections above. Malbork's light-level columns
+on 50 Mb/s-3G come from a second series, after the stream learned to stop
+at the end of level 0.)
+
+**The lighter level 0 is what counts**: 2.8-4 times sooner on 3G and
+Slow 3G (Malbork on Slow 3G: 16 s instead of 65 s), a third to a half
+sooner on fast networks - the time to show is the time level 0's bytes take, plus
+the page's own start. It costs 0.3-0.4 MB more in all, under 1% of these
+files.
+
+**The stream saves one round trip**: 0.1-0.4 s on 4G and faster (within
+the noise on 50 Mb/s), 0.5-1.7 s on 3G and Slow 3G. Sending level 0
+outside the container, as a file of its own, would save the same round
+trip and no more: the `.one4d` already reads it in the second request (or,
+streamed, the first), as `GLB + preview.glb` does.
+
+**The full model comes as before.** With the lighter level and the
+stream (one run per network), the finest level is in after 15.6 / 41.9 /
+45.6 / 253.8 / 995.2 s for the Wołpa synagogue (50 Mb/s, 10 Mb/s, 4G, 3G,
+Slow 3G; GLB 11.1 / 37.0 / 40.4 / 207.7 / 818.4 s) and 32.7 / 94.1 /
+101.7 / 504.8 / 1966.8 s for Malbork (GLB 37.4 / 97.8 / 104.3 / 494.6 /
+1902.3 s). Malbork's is in even before the GLB's from 50 Mb/s to 4G: the
+GLB keeps the browser busy with one 89 MB file, while the `.one4d` builds
+its levels one after another as they come.
+
+**A stream must stop.** A first version streamed the whole file: on 3G
+the Pagoda then came 3.2 s *later* (14.0 s against 10.8 s), because the
+finer levels took the line from the files the page needs to show the
+model; its full model came sooner instead (22.8 s against 28.0 s). The
+stream now stops at the end of level 0 and goes on when a finer level is
+asked for: Pagoda 10.2 s against 10.7 s on 3G, 2.8 s against 3.0 s on
+4G, 1.6 s against 1.7 s on 50 Mb/s.
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The

@@ -51,10 +51,24 @@ async function containerUrl(one, path, type = "") {
 }
 
 let currentLog = null;
+let currentSource = null;
+
+// How a .one4d on a server is read: "stream" (one request for one.json
+// and the coarsest level, going on as levels are asked for: the default,
+// a round trip sooner) or "ranges" (a Range request per part);
+// ?oneRead= in the page's address picks one.
+export function oneReadMode() {
+  const asked = new URLSearchParams(window.location.search).get("oneRead");
+  return asked === "ranges" || asked === "stream" ? asked : ONE_READ_DEFAULT;
+}
+const ONE_READ_DEFAULT = "stream";
 
 export async function openOneForViewer(modelPath, file = null) {
   releaseContainerUrls();
   currentLog?.dispose();
+  // The last file's download, if it still runs, stops.
+  currentSource?.close?.();
+  currentSource = null;
   const name = file?.name || String(modelPath).split(/[?#]/)[0].split("/").pop();
   const absolute = file ? null : new URL(modelPath, window.location.href).href;
   const log = createOneLog(name, absolute);
@@ -71,9 +85,20 @@ export async function openOneForViewer(modelPath, file = null) {
       return bytes;
     };
   } else {
-    source = await urlSource(absolute, { onRead: (info) => log.read(info) });
+    source = await urlSource(absolute, { onRead: (info) => log.read(info), stream: oneReadMode() === "stream" });
   }
+  currentSource = source;
   const one = await openOneContainer(source);
+  // Streamed: as far as the coarsest level of every part shown (and what
+  // lies before it: the preview, the scene), then the stream waits for
+  // the finer levels to be asked for.
+  if (source.want) {
+    const ends = shownParts(one.manifest).map((part) => {
+      const info = one.manifest.files?.[partLods(part)[0].path];
+      return info ? info.offset + (info.length ?? info.size) : Infinity;
+    });
+    source.want(Math.max(0, ...ends));
+  }
   one.log = log;
   describeContainer(one, source);
   return one;
@@ -86,7 +111,7 @@ function describeContainer(one, source) {
   const { manifest, log } = one;
   const files = manifest.files || {};
   const parts = shownParts(manifest);
-  log.event(`one.json: ${parts.length} part(s), ${Object.keys(files).length} files, ${sizeText(source.size)} in all${source.rangeRequests === false ? "" : "; every part's place known: read by range"}`);
+  log.event(`one.json: ${parts.length} part(s), ${Object.keys(files).length} files, ${sizeText(source.size)} in all${source.streamed ? "; read as one stream, the coarsest level first" : source.rangeRequests === false ? "" : "; every part's place known: read by range"}`);
   parts.forEach((part) => {
     const lods = partLods(part);
     const sizes = lods.map((lod) => sizeText(files[lod.path]?.length ?? files[lod.path]?.size ?? 0));
