@@ -157,6 +157,7 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | `certainty` | The part's level on the certainty scale (its `code`, or a number). |
 | `transform` | Optional 4×4 column-major matrix placing the part in the file's space. |
 | `hidden` | `true`: kept in the file, not shown at first. |
+| `load` | `"later"`: written after every other part's levels, and loaded once the other parts have the levels the view calls for - or at once when the camera goes inside them. For what is not seen from outside: a building's inside (see *Outside first, inside later*). |
 | `metadata` | The part's own metadata (its source, capture date, method...). |
 | `properties` | A building's element properties: the `<name>_ifc.json` the IFC conversion writes (the viewer's BIM tools: click an element, see its property sets). |
 | `lighting` | Splats only: their lighting volume (`<name>.light`, what the server builds next to an uploaded splat capture). |
@@ -199,9 +200,42 @@ docs/one-format-benchmarks.md. `scripts/one-coarse.mjs` makes one:
 node scripts/one-coarse.mjs model.glb model.tiny.glb --ratio 0.02 --texture 128 --sloppy
 ```
 
-Textures are kept inside each level's GLB in 0.1. Sharing them between
-levels (one KTX2 file referenced by several GLBs) is planned for 0.2, as
-glTF already allows external images.
+A level may be a `.gltf` instead of a `.glb`: its buffers and images are
+files of the container, next to it (`mesh/model.gltf` naming
+`textures/abc.jpg` is `mesh/textures/abc.jpg`), written right after it.
+A texture two levels or two parts name is one file, read once.
+
+### Outside first, inside later
+
+A building's model is mostly what cannot be seen from outside: walls,
+floors and furniture inside. Measured by rays from every triangle
+(`scripts/one-shell.mjs`), 15% of the triangles of the IFC example house
+(AC20-FZK-Haus) and 30% of the Wołpa synagogue's are seen from outside;
+the rest - and, for the synagogue, 40% of the texture bytes, used only
+inside - can come later. The tool splits a model in two `.gltf`s with
+shared textures:
+
+```sh
+node scripts/one-shell.mjs model.glb --out shell/
+# shell/model.shell.gltf, shell/model.inside.gltf, their .bin, shell/textures/
+```
+
+The outside becomes the finest level of the part, the inside a part of
+its own with `load: "later"`:
+
+```json
+"parts": [
+  { "id": "model", "kind": "mesh", "role": "primary",
+    "lods": ["mesh/model.tiny.glb", "mesh/model.preview.glb", "mesh/model.shell.gltf"] },
+  { "id": "inside", "kind": "mesh", "load": "later", "lods": ["mesh/model.inside.gltf"] }
+]
+```
+
+Glass counts as a wall: through a window the inside shows once it has
+come. For the synagogue the outside in full detail is 22.1 MB of its
+38.7 MB; the inside adds 16.7 MB (the textures the outside has are not
+read again). A scan or a photogrammetric model has no inside to leave
+for later.
 
 ### Timeline (4D)
 
@@ -287,8 +321,7 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 - Upload: the server does not accept `.one4d` files yet; the viewer opens
   them from the device or by URL.
 - Streaming of a COPC hierarchy by range from inside the container,
-  shared textures, levels that refine one another instead of replacing
-  one another.
+  levels that refine one another instead of replacing one another.
 - ZIP64 (files over 4 GB), signatures.
 
 ## The example: the Pagoda in one file

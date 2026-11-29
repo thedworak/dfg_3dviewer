@@ -300,6 +300,34 @@ stream now stops at the end of level 0 and goes on when a finer level is
 asked for: Pagoda 10.2 s against 10.7 s on 3G, 2.8 s against 3.0 s on
 4G, 1.6 s against 1.7 s on 50 Mb/s.
 
+## Outside first, inside later
+
+The Wołpa synagogue split by `scripts/one-shell.mjs` (docs/one-format.md,
+*Outside first, inside later*): the outside, 30% of the triangles with
+the textures they use, 22.1 MB, as the finest level; the inside, 16.7 MB
+more, as a part loaded later. Both `.one4d`s have the 0.32 MB level 0 and
+are read as one stream; one run per network, 2026-11-29
+(`--shell … --inside …`).
+
+| Network | Shown | Outside in full detail: GLB | Before (whole model as the finest level) | Outside first | Inside in too |
+|---|---:|---:|---:|---:|---:|
+| 50 Mb/s | 0.9 s | 11.1 s | 15.4 s | **11.5 s** | 17.5 s |
+| 10 Mb/s | 1.4 s | 37.0 s | 41.6 s | **26.6 s** | 42.3 s |
+| 4G | 1.7 s | 40.4 s | 45.5 s | **28.8 s** | 46.5 s |
+| 3G | 5.1 s | 3 min 28 s | 4 min 14 s | **2 min 42 s** | 4 min 5 s |
+| Slow 3G | 14.6 s | 13 min 38 s | 16 min 35 s | **10 min 29 s** | 15 min 47 s |
+
+The outside in full detail comes 25-37% sooner than the whole model did,
+and from 10 Mb/s down even sooner than the GLB alone, which shows nothing
+until it is all in. The inside follows: everything is in about when the
+whole model was before (a little later on fast networks, 10-48 s sooner
+on 3G and Slow 3G), as the bytes are the same - the textures both halves
+use are one file, read once. 9-11 requests instead of 2-3: the stream
+stops after each level and goes on for the next.
+
+The IFC example house (AC20-FZK-Haus) shows the same at its own scale:
+its outside is 0.20 MB of 1.20 MB (15% of the triangles).
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The

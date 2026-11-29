@@ -25,6 +25,11 @@
 //     [--model viewer/examples/pagoda/Pagoda-progressive.glb]
 //     [--profiles fast,10m,4g,3g,slow3g] [--scenarios glb,one4d-deflate] [--json out.json]
 //     [--tiny model.tiny.glb] [--until shown]
+//     [--shell out/model.shell.gltf --inside out/model.inside.gltf]
+//   --shell/--inside (scripts/one-shell.mjs): one4d-shell, the
+//   one4d-tiny-stream file (or one4d-stream without --tiny) with its
+//   finest level only the outside, the inside a part loaded later; "inside
+//   after" is when that part is in.
 //   --until shown: each run ends once the model is shown (the full model's
 //   time is not measured): for big models on slow networks.
 
@@ -34,7 +39,8 @@ import { basename, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { zipSync } from "fflate";
 import { deflateRawSync } from "node:zlib";
-import { bufferSource, openOneContainer, writeOneContainer } from "../viewer/one/one-container.js";
+import { bufferSource, gltfDependencies, openOneContainer, writeOneContainer } from "../viewer/one/one-container.js";
+import { dirname as dirOf, relative } from "node:path";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -56,6 +62,20 @@ const FULL = args.full ? resolve(args.full) : null;
 // first in the .one4d of the one4d-tiny scenarios.
 const TINY = args.tiny ? resolve(args.tiny) : null;
 const LEVELS = FULL ? 3 : 2;
+const SHELL = args.shell ? resolve(args.shell) : null;
+const INSIDE = args.inside ? resolve(args.inside) : null;
+// A .gltf and the files it names, as container paths under mesh/.
+function gltfWithFiles(file) {
+  const folder = dirOf(file);
+  const out = {};
+  const bytes = new Uint8Array(readFileSync(file));
+  const path = `mesh/${relative(folder, file)}`;
+  out[path] = bytes;
+  for (const dependency of gltfDependencies(path, bytes)) {
+    out[dependency] = new Uint8Array(readFileSync(join(folder, dependency.slice("mesh/".length))));
+  }
+  return { path, files: out };
+}
 const PORT = Number(args.port || 4199);
 const PROFILES = {
   fast: { label: "fast (50 Mb/s, 20 ms)", latency: 20, mbps: 50 },
@@ -111,6 +131,23 @@ async function prepare() {
     const { bytes: tiny } = await writeOneContainer(tinyManifest, { [`mesh/${name}.tiny.glb`]: new Uint8Array(readFileSync(TINY)), ...parts }, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
     writeFileSync(join(BENCH_DIR, `${name}-tiny.one4d`), tiny);
   }
+  if (SHELL && INSIDE) {
+    const shell = gltfWithFiles(SHELL);
+    const inside = gltfWithFiles(INSIDE);
+    const finest = FULL ? `mesh/${name}.full.glb` : `mesh/${name}.glb`;
+    const lods = [...(TINY ? [`mesh/${name}.tiny.glb`] : []), ...oneManifest.parts[0].lods.filter((path) => path !== finest), shell.path];
+    const shellManifest = {
+      ...oneManifest,
+      parts: [
+        { ...oneManifest.parts[0], lods },
+        { id: "inside", kind: "mesh", load: "later", lods: [inside.path] },
+      ],
+    };
+    const shellParts = { ...parts, ...(TINY ? { [`mesh/${name}.tiny.glb`]: new Uint8Array(readFileSync(TINY)) } : {}), ...shell.files, ...inside.files };
+    delete shellParts[finest];
+    const { bytes: shelled } = await writeOneContainer(shellManifest, shellParts, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
+    writeFileSync(join(BENCH_DIR, `${name}-shell.one4d`), shelled);
+  }
   return { full, preview, one: bytes, oneDeflated: deflated, zip: readFileSync(join(BENCH_DIR, `${name}.zip`)) };
 }
 
@@ -124,6 +161,9 @@ const ALL_SCENARIOS = [
   ...(TINY ? [
     { id: "one4d-tiny", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), deflated`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=ranges" },
     { id: "one4d-tiny-stream", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), one stream`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=stream" },
+  ] : []),
+  ...(SHELL && INSIDE ? [
+    { id: "one4d-shell", label: `.one4d, ${LEVELS + (TINY ? 1 : 0)} LoD, the finest only the outside, the inside later, one stream`, model: `/examples/one-bench/${name}-shell.one4d`, query: "&oneRead=stream", inside: true },
   ] : []),
 ];
 // --scenarios glb,one4d-deflate: only these (all by default).
@@ -174,6 +214,11 @@ async function measure(browser, scenario, profile) {
   }
   await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout, polling: 50 });
   const full = { ms: Date.now() - firstRequestAt, bytes: bytesNow(), requests };
+  if (scenario.inside) {
+    await page.waitForFunction(() => window.viewer?.oneDeferredLoaded === true, null, { timeout, polling: 50 });
+    full.insideMs = Date.now() - firstRequestAt;
+    full.insideBytes = bytesNow();
+  }
   full.level = await page.evaluate(() => {
     let level = null;
     window.viewer?.scene?.traverse((object) => { if (object.userData?.onePart) level = object.userData.onePart.level; });
@@ -243,6 +288,8 @@ async function main() {
           firstBytes: median(runs.map((r) => r.first.bytes)),
           fullBytes: median(runs.map((r) => r.full.bytes)),
           requests: median(runs.map((r) => r.full.requests)),
+          insideMs: runs[0].full.insideMs != null ? median(runs.map((r) => r.full.insideMs)) : null,
+          insideBytes: runs[0].full.insideBytes != null ? median(runs.map((r) => r.full.insideBytes)) : null,
           level: runs.map((r) => r.full.level).find((level) => level != null) ?? null,
           errors: runs.flatMap((r) => r.errors),
         };
@@ -265,7 +312,7 @@ async function main() {
     lines.push("|---|---:|---:|---:|---:|---:|");
     for (const scenario of SCENARIOS) {
       const r = results[profileId][scenario.id];
-      lines.push(`| ${scenario.label}${r.level != null ? ` (level ${r.level} at the end)` : ""} | ${r.requests} | ${sec(r.firstMs)} | ${mb(r.firstBytes)} | ${sec(r.fullMs)} | ${mb(r.fullBytes)} |${r.errors.length ? ` errors: ${r.errors.join("; ")}` : ""}`);
+      lines.push(`| ${scenario.label}${r.level != null ? ` (level ${r.level} at the end)` : ""} | ${r.requests} | ${sec(r.firstMs)} | ${mb(r.firstBytes)} | ${sec(r.fullMs)} | ${mb(r.fullBytes)} |${r.insideMs != null ? ` inside after ${sec(r.insideMs)}, ${mb(r.insideBytes)} in all |` : ""}${r.errors.length ? ` errors: ${r.errors.join("; ")}` : ""}`);
     }
     lines.push("");
   }

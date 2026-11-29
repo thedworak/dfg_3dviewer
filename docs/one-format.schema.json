@@ -109,6 +109,7 @@
         "certainty": { "type": ["string", "number"], "description": "A level of the certainty scale (its code or value)." },
         "transform": { "type": "array", "items": { "type": "number" }, "minItems": 16, "maxItems": 16 },
         "hidden": { "type": "boolean" },
+        "load": { "enum": ["later"], "description": "\"later\": loaded once the other parts have the levels the view calls for, or when the camera goes inside them (a building's inside)." },
         "properties": { "$ref": "#/$defs/path", "description": "A building's element properties (<name>_ifc.json)." },
         "lighting": { "$ref": "#/$defs/path", "description": "Splats: their lighting volume (<name>.light)." },
         "metadata": { "type": "object" }

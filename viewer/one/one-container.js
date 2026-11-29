@@ -653,22 +653,33 @@ function dosDateTime(date) {
 }
 
 // The order parts are written in: manifest, preview, scene, then each
-// part's levels coarsest first (primary part first), then everything else.
-export function containerOrder(manifest, paths) {
+// part's levels coarsest first (primary part first), the parts loaded
+// later after them, then everything else.
+// `filesOf(path)`: the files a level needs with it (the buffers and
+// textures of a .gltf), written right after it.
+export function containerOrder(manifest, paths, filesOf = () => []) {
   const order = [];
   const add = (path) => {
     const clean = normalizePath(path);
-    if (clean && paths.includes(clean) && !order.includes(clean)) order.push(clean);
+    if (clean && paths.includes(clean) && !order.includes(clean)) {
+      order.push(clean);
+      filesOf(clean).forEach(add);
+    }
   };
   add(manifest.preview);
   add(manifest.scene);
   const primary = primaryPart(manifest);
   const parts = [primary, ...(manifest.parts || []).filter((part) => part !== primary)].filter(Boolean);
   // Every part's coarsest level before any finer one: something of each
-  // part can be shown early.
-  const levels = parts.map(partLods);
-  const depth = Math.max(0, ...levels.map((lods) => lods.length));
-  for (let level = 0; level < depth; level += 1) levels.forEach((lods) => lods[level] && add(lods[level].path));
+  // part can be shown early. Parts loaded later (`load: "later"`, a
+  // building's inside) after all the others' levels.
+  const layer = (group) => {
+    const levels = group.map(partLods);
+    const depth = Math.max(0, ...levels.map((lods) => lods.length));
+    for (let level = 0; level < depth; level += 1) levels.forEach((lods) => lods[level] && add(lods[level].path));
+  };
+  layer(parts.filter((part) => part.load !== "later"));
+  layer(parts.filter((part) => part.load === "later"));
   [...paths].sort().forEach(add);
   return order;
 }
@@ -705,7 +716,7 @@ function layoutOffsets(names, lengths, manifestLength) {
 export async function writeOneContainer(manifest, files, { date = new Date(), mediaTypes = {}, deflate = null } = {}) {
   const paths = Object.keys(files).map(normalizePath);
   const byPath = Object.fromEntries(Object.entries(files).map(([path, data]) => [normalizePath(path), data]));
-  const order = containerOrder(manifest, paths);
+  const order = containerOrder(manifest, paths, (path) => gltfDependencies(path, byPath[path]));
   const fileInfo = {};
   const stored = {};
   for (const path of order) {
@@ -828,8 +839,32 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
   return { bytes: out, manifest: finalManifest, problems };
 }
 
+// The files a .gltf names (buffers, images), as container paths.
+export function gltfDependencies(path, bytes) {
+  if (!/\.gltf$/i.test(path) || !bytes) return [];
+  let json;
+  try {
+    json = JSON.parse(utf8Decoder.decode(bytes));
+  } catch {
+    return [];
+  }
+  const base = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  return [...(json.buffers || []), ...(json.images || [])]
+    .map((item) => item.uri)
+    .filter((uri) => uri && !/^(data|blob|https?):/i.test(uri))
+    .map((uri) => {
+      const out = [];
+      (base + decodeURIComponent(uri)).split("/").forEach((part) => {
+        if (part === "..") out.pop();
+        else if (part && part !== ".") out.push(part);
+      });
+      return out.join("/");
+    });
+}
+
 const MEDIA_TYPES = {
   glb: "model/gltf-binary",
+  bin: "application/octet-stream",
   gltf: "model/gltf+json",
   las: "application/vnd.las",
   laz: "application/vnd.laszip",

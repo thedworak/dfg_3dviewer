@@ -15,6 +15,7 @@ import THREE from "../init.js";
 import { loadIfcProperties } from "../ifc-properties.js";
 import {
   blobSource,
+  gltfDependencies,
   openOneContainer,
   partLods,
   primaryPart,
@@ -36,13 +37,14 @@ function releaseContainerUrls() {
   containerUrls = [];
 }
 
-async function containerUrl(one, path, type = "") {
+async function containerUrl(one, path, type = "", { quiet = false } = {}) {
   one.objectUrls ??= new Map();
   if (!one.objectUrls.has(path)) {
     // The same bytes as a level of a part read before (readCached): a scan
     // handed to its worker by URL is not downloaded twice.
     const data = await readCached(one, path);
-    one.log?.event(`${path}: ${sizeText(data.byteLength)} from the container`);
+    if (one.objectUrls.has(path)) return one.objectUrls.get(path);
+    if (!quiet) one.log?.event(`${path}: ${sizeText(data.byteLength)} from the container`);
     const url = URL.createObjectURL(new Blob([data], { type: type || one.manifest.files?.[path]?.mediaType || "" }));
     one.objectUrls.set(path, url);
     containerUrls.push(url);
@@ -93,7 +95,7 @@ export async function openOneForViewer(modelPath, file = null) {
   // lies before it: the preview, the scene), then the stream waits for
   // the finer levels to be asked for.
   if (source.want) {
-    const ends = shownParts(one.manifest).map((part) => {
+    const ends = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => {
       const info = one.manifest.files?.[partLods(part)[0].path];
       return info ? info.offset + (info.length ?? info.size) : Infinity;
     });
@@ -123,9 +125,10 @@ function describeContainer(one, source) {
     .reduce((sum, [, info]) => sum + (info.size || 0), 0);
   log.setFilesBytes(ordinary);
   const stored = (path) => files[path]?.length ?? files[path]?.size ?? 0;
+  const first = parts.filter((part) => !isDeferred(part));
   log.setOneBytes(
-    parts.reduce((sum, part) => sum + stored(partLods(part)[0].path), 0),
-    parts.reduce((sum, part) => sum + partLods(part).slice(1).reduce((n, lod) => n + stored(lod.path), 0), 0),
+    first.reduce((sum, part) => sum + stored(partLods(part)[0].path), 0),
+    parts.reduce((sum, part) => sum + partLods(part).slice(isDeferred(part) ? 0 : 1).reduce((n, lod) => n + stored(lod.path), 0), 0),
   );
   log.event(`As ordinary files (each part's full file and the scene's files): ${sizeText(ordinary)} to download before the model can be used`);
 }
@@ -153,6 +156,35 @@ function readCached(one, path) {
   return one.byteCache.get(path);
 }
 
+// The files a level's .gltf names (its buffers and images: "textures/…"
+// next to it in the container), as container paths; none for a .glb.
+async function levelFiles(one, path) {
+  if (extensionOf(path) !== "gltf") return [];
+  return gltfDependencies(path, await readCached(one, path)).filter((file) => one.has(file));
+}
+// A level's bytes, with those of the files its .gltf names: read together
+// (what a prefetch reads too).
+async function readLevel(one, path) {
+  const [data] = await Promise.all([readCached(one, path), levelFiles(one, path).then((files) => Promise.all(files.map((file) => readCached(one, file))))]);
+  return data;
+}
+// A URL the glTF loader opens: the .glb's bytes, or the .gltf with every
+// file it names turned into the URL of that file from the container (a
+// texture two levels or two parts share is read once).
+async function levelUrl(one, path, data) {
+  if (extensionOf(path) !== "gltf") return { url: URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" })), size: data.byteLength };
+  const json = JSON.parse(new TextDecoder().decode(data));
+  let size = data.byteLength;
+  for (const item of [...(json.buffers || []), ...(json.images || [])]) {
+    if (!item.uri || /^(data|blob|https?):/i.test(item.uri)) continue;
+    const [file] = gltfDependencies(path, new TextEncoder().encode(JSON.stringify({ buffers: [{ uri: item.uri }] })));
+    if (!one.has(file)) continue;
+    size += one.manifest.files?.[file]?.size || 0;
+    item.uri = await containerUrl(one, file, "", { quiet: true });
+  }
+  return { url: URL.createObjectURL(new Blob([JSON.stringify(json)], { type: "model/gltf+json" })), size };
+}
+
 // The parts drawn by this version (others are kept in the file, skipped).
 export function shownParts(manifest) {
   const primary = primaryPart(manifest);
@@ -161,6 +193,11 @@ export function shownParts(manifest) {
   return [primary, ...parts.filter((part) => part !== primary)].filter(Boolean);
 }
 
+// A part loaded later (`load: "later"`, e.g. a building's inside): not
+// shown at first; read once the other parts have the levels the view calls
+// for, or at once when the camera goes inside them.
+export const isDeferred = (part) => part?.load === "later";
+
 export const needsWebGL = (manifest) => shownParts(manifest).some((part) => part.kind !== "mesh");
 
 const extensionOf = (path) => String(path).split(".").pop().toLowerCase();
@@ -168,14 +205,24 @@ const extensionOf = (path) => String(path).split(".").pop().toLowerCase();
 // The object of one level of a part. `loaders`: the viewer's loaders
 // ({ gltf(url), las(url, options), splats(buffer, options) }).
 async function buildLevel(one, part, level, loaders) {
+  if (level < 0) {
+    // Not loaded yet (a part loaded later): an empty place for it.
+    const empty = new THREE.Group();
+    empty.name = `one-${part.id}`;
+    empty.userData.onePart = { id: part.id, kind: part.kind, level: -1, path: null };
+    return empty;
+  }
   const lod = partLods(part)[level];
-  const data = await readCached(one, lod.path);
+  const data = part.kind === "mesh" ? await readLevel(one, lod.path) : await readCached(one, lod.path);
   const ext = extensionOf(lod.path);
+  let size = data.byteLength;
   const name = `one-${part.id}`;
   let object;
   if (part.kind === "mesh") {
-    if (!["glb", "gltf"].includes(ext)) throw new Error(`${lod.path}: a mesh part is glTF (.glb) in this version`);
-    const url = URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" }));
+    if (!["glb", "gltf"].includes(ext)) throw new Error(`${lod.path}: a mesh part is glTF (.glb, .gltf) in this version`);
+    const level = await levelUrl(one, lod.path, data);
+    const { url } = level;
+    size = level.size;
     try {
       object = await loaders.gltf(url);
     } finally {
@@ -208,7 +255,7 @@ async function buildLevel(one, part, level, loaders) {
   }
   object.name = name;
   object.userData.onePart = { id: part.id, kind: part.kind, level, path: lod.path };
-  one.log?.event(`${part.id}: level ${level} built (${lod.path}, ${sizeText(data.byteLength)})`, "level");
+  one.log?.event(`${part.id}: level ${level} built (${lod.path}, ${sizeText(size)})`, "level");
   if (part.certainty != null) object.userData.certainty = part.certainty;
   if (part.metadata) object.userData.oneMetadata = part.metadata;
   return object;
@@ -246,6 +293,9 @@ export function createOneLod(one, loaders) {
   // part id -> { level, object } of the root shown.
   const shown = new Map();
   const sphereOf = new Map();
+  const boxOf = new Map();
+  // Parts loaded later, once released (see wanted()).
+  const released = new Set();
 
   function assembleRoot(objects) {
     return assemble(objects, one.manifest);
@@ -253,7 +303,11 @@ export function createOneLod(one, loaders) {
 
   return {
     parts,
-    refinable: parts.some((part) => partLods(part).length > 1),
+    refinable: parts.some((part) => partLods(part).length > 1 || isDeferred(part)),
+    // The levels shown first: level 0, nothing yet of a part loaded later.
+    firstLevels: () => parts.map((part) => (isDeferred(part) ? -1 : 0)),
+    // Whether every part loaded later is in (or there is none).
+    deferredDone: () => parts.every((part) => !isDeferred(part) || (shown.get(part.id)?.level ?? -1) >= 0),
     levels: () => parts.map((part) => shown.get(part.id)?.level ?? 0),
     differs(levels) {
       return parts.some((part, index) => (shown.get(part.id)?.level ?? -1) !== levels[index]);
@@ -275,7 +329,9 @@ export function createOneLod(one, loaders) {
         const object = parts.length === 1 ? root : root.getObjectByName(`one-${part.id}`);
         if (!object) return;
         shown.set(part.id, { level: object.userData.onePart?.level ?? 0, object });
-        sphereOf.set(part.id, new THREE.Box3().setFromObject(object).getBoundingSphere(new THREE.Sphere()));
+        const box = new THREE.Box3().setFromObject(object);
+        boxOf.set(part.id, box);
+        sphereOf.set(part.id, box.getBoundingSphere(new THREE.Sphere()));
       });
     },
     // The bytes of the next finer level of every part, fetched now in the
@@ -293,13 +349,14 @@ export function createOneLod(one, loaders) {
         if (next >= lods.length || one.byteCache?.has(lods[next].path)) return null;
         const info = one.manifest.files?.[lods[next].path];
         one.log?.event(`${part.id}: level ${next} prefetching in the background (${sizeText(info?.length ?? info?.size ?? 0)})`);
-        return readCached(one, lods[next].path).catch(() => null);
+        return (part.kind === "mesh" ? readLevel(one, lods[next].path) : readCached(one, lods[next].path)).catch(() => null);
       }));
     },
     // Why each part wants its level now: for the log.
     explain(camera, viewHeight, levels) {
       return parts.map((part, index) => {
         const sphere = sphereOf.get(part.id);
+        if (levels[index] < 0) return `${part.id}: loaded later`;
         if (!sphere) return `${part.id} → ${levels[index]}`;
         const measure = screenMeasure(camera, sphere, viewHeight);
         const path = partLods(part)[levels[index]].path;
@@ -315,17 +372,36 @@ export function createOneLod(one, loaders) {
       return parts.map((part) => (isShown(shown.get(part.id)?.object) ? 1 : 0)).join("");
     },
     // The levels the camera calls for now. A part the timeline hides keeps
-    // its level until it shows.
+    // its level until it shows. A part loaded later stays out until the
+    // other parts have the levels the view calls for, or the camera is
+    // inside them; then it comes in at the level the view calls for.
     wanted(camera, viewHeight) {
-      return parts.map((part) => {
-        const lods = partLods(part);
-        const current = shown.get(part.id);
-        if (current && !isShown(current.object)) return current.level;
-        const sphere = sphereOf.get(part.id);
-        if (!current || !sphere || sphere.isEmpty() || !Number.isFinite(sphere.radius)) return current?.level ?? 0;
-        const worldScale = current.object.getWorldScale(new THREE.Vector3()).x;
-        return chooseLevel(lods, screenMeasure(camera, sphere, viewHeight), current.level, Math.abs(worldScale) || 1);
-      });
+      const levels = parts.map((part) => (isDeferred(part) && (shown.get(part.id)?.level ?? -1) < 0 ? -1 : this.wantedOf(part, camera, viewHeight)));
+      const waiting = parts.filter((part, index) => levels[index] < 0 && isDeferred(part));
+      if (waiting.length) {
+        const settled = parts.every((part, index) => isDeferred(part) || levels[index] === (shown.get(part.id)?.level ?? -1));
+        const inside = parts.some((part) => !isDeferred(part) && boxOf.get(part.id)?.containsPoint(camera.position));
+        if (settled || inside) {
+          waiting.filter((part) => !released.has(part.id)).forEach((part) => {
+            released.add(part.id);
+            one.log?.event(`${part.id}: loading now (${inside ? "the camera is inside" : "the rest is in"})`);
+          });
+        }
+        parts.forEach((part, index) => {
+          if (released.has(part.id) && levels[index] < 0) levels[index] = 0;
+        });
+      }
+      return levels;
+    },
+    // The level one part's size on screen calls for.
+    wantedOf(part, camera, viewHeight) {
+      const lods = partLods(part);
+      const current = shown.get(part.id);
+      if (current && !isShown(current.object)) return current.level;
+      const sphere = sphereOf.get(part.id);
+      if (!current || !sphere || sphere.isEmpty() || !Number.isFinite(sphere.radius)) return current?.level ?? 0;
+      const worldScale = current.object.getWorldScale(new THREE.Vector3()).x;
+      return chooseLevel(lods, screenMeasure(camera, sphere, viewHeight), current.level, Math.abs(worldScale) || 1);
     },
   };
 }

@@ -899,9 +899,12 @@ export async function loadModel() {
         return;
       }
       if (busy || core.cameraTween?.isPlaying?.()) return;
-      // Acted on once the camera stands still (two equal samples).
+      // Acted on once the camera stands still (two equal samples) - or at
+      // once when a part loaded later is due.
       const key = viewKey();
-      if (!first) {
+      const viewHeight = core.renderer?.domElement?.clientHeight || window.innerHeight;
+      const due = !first && !lod.deferredDone() && lod.differs(lod.wanted(core.camera, viewHeight));
+      if (!first && !due) {
         if (key !== lastSample) {
           lastSample = key;
           return;
@@ -910,7 +913,6 @@ export async function loadModel() {
       }
       lastSample = key;
       lastView = key;
-      const viewHeight = core.renderer?.domElement?.clientHeight || window.innerHeight;
       const wanted = lod.wanted(core.camera, viewHeight);
       if (!lod.differs(wanted)) {
         if (first) one.log?.levelsDone();
@@ -935,6 +937,8 @@ export async function loadModel() {
           one.log?.levelsDone();
           toastHelper("fullModelLoaded", "success");
         }
+        // Every part loaded later is in: what a benchmark waits for.
+        if (lod.deferredDone()) window.viewer.oneDeferredLoaded = true;
       } catch (error) {
         reportLoadError(error, `Failed to load a level of detail of ${core.fileObject.filename}`);
         clearInterval(timer);
@@ -1380,7 +1384,8 @@ export async function loadModel() {
           las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, options),
           splats: async (buffer, options) => (await loadSplats()).buildSplatModel(buffer, options),
         });
-        const root = await lod.rootFor(lod.parts.map(() => 0));
+        const root = await lod.rootFor(lod.firstLevels());
+        window.viewer.oneDeferredLoaded = lod.deferredDone();
         updateLoadingStage("loadingLog.preparingGeometry", 99);
         core.oneContainer = one;
         core.oneLevels = lod;

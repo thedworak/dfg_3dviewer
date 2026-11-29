@@ -11156,6 +11156,75 @@ test('.one4d in the viewer: coarse levels first, then the level the camera needs
   await expect.poll(parts, { timeout: 20_000 }).toEqual({ 'one-model': { level: 1, visible: true }, 'one-addition': { level: 0, visible: true } });
 });
 
+// A .gltf part with its buffer and texture as files of the container: one
+// textured triangle.
+async function insideGltf() {
+  const positions = new Float32Array([-1, 0, 0, 1, 0, 0, 0, 2, 0]);
+  const uvs = new Float32Array([0, 0, 1, 0, 0.5, 1]);
+  const bin = new Uint8Array(positions.byteLength + uvs.byteLength);
+  bin.set(new Uint8Array(positions.buffer), 0);
+  bin.set(new Uint8Array(uvs.buffer), positions.byteLength);
+  const png = new Uint8Array(await sharp({ create: { width: 4, height: 4, channels: 3, background: '#c0392b' } }).png().toBuffer());
+  const json = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'bench' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    textures: [{ source: 0 }],
+    images: [{ uri: 'textures/red.png' }],
+    buffers: [{ uri: 'inside.bin', byteLength: bin.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }, { buffer: 0, byteOffset: positions.byteLength, byteLength: uvs.byteLength }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [-1, 0, 0], max: [1, 2, 0] },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2' },
+    ],
+  };
+  return { 'mesh/inside.gltf': new TextEncoder().encode(JSON.stringify(json)), 'mesh/inside.bin': bin, 'mesh/textures/red.png': png };
+}
+
+test('.one4d outside first, inside later: a .gltf part with its files, written after the other parts, loaded once they are in', async ({ page }) => {
+  test.setTimeout(120_000);
+  const preview = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda-progressive.preview.glb'));
+  const full = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda-progressive.glb'));
+  const { bytes } = await writeOneContainer({
+    format: 'one',
+    version: '0.1',
+    parts: [
+      { id: 'inside', kind: 'mesh', load: 'later', lods: ['mesh/inside.gltf'] },
+      { id: 'model', kind: 'mesh', role: 'primary', lods: ['mesh/lod0.glb', 'mesh/lod1.glb'] },
+    ],
+  }, { ...(await insideGltf()), 'mesh/lod0.glb': preview, 'mesh/lod1.glb': full });
+  // The inside after every level of the model, its files right after it.
+  const one = await openOneContainer(bufferSource(bytes));
+  expect([...one.entries.keys()]).toEqual(['one.json', 'mesh/lod0.glb', 'mesh/lod1.glb', 'mesh/inside.gltf', 'mesh/inside.bin', 'mesh/textures/red.png']);
+
+  await page.route('**/examples/inside.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes), contentType: 'application/octet-stream' }));
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Finside.one4d&ui=classic');
+  await waitForModel(page, 60_000);
+  // At first the inside is an empty place.
+  const parts = () => page.evaluate(() => {
+    const found = {};
+    window.viewer.scene.traverse((object) => {
+      if (object.userData.onePart && !(object.name in found)) {
+        let meshes = 0;
+        object.traverse((child) => { if (child.isMesh) meshes += 1; });
+        found[object.name] = { level: object.userData.onePart.level, meshes, textured: Boolean(object.getObjectByName('bench')?.material?.map) };
+      }
+    });
+    return found;
+  });
+  expect((await parts())['one-inside']).toEqual({ level: -1, meshes: 0, textured: false });
+  await page.waitForFunction(() => window.viewer?.oneDeferredLoaded === true, null, { timeout: 60_000 });
+  const done = await parts();
+  expect(done['one-inside']).toEqual({ level: 0, meshes: 1, textured: true });
+  expect(done['one-model'].level).toBe(1);
+  const log = await page.locator('.one-bar-log li').allInnerTexts();
+  expect(log.some((line) => /inside: loading now \(the rest is in\)/.test(line))).toBe(true);
+});
+
 test('.one4d levels of detail: chosen by the size on screen, or by the geometric error, with hysteresis', () => {
   const camera = { fov: 45, position: { x: 0, y: 0, z: 10 } };
   const sphere = { center: { x: 0, y: 0, z: 0 }, radius: 2 };
