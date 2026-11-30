@@ -4711,6 +4711,37 @@ test('volume settings on a phone: minimized to their icon, opened as a sheet alo
   await context.close();
 });
 
+test('a sheet pulled down on a phone with the menus: a round icon above them, the menus still in reach', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await context.newPage();
+  await openViewer(phone, defaultModel, 'ui=menus');
+  await waitForModel(phone, 40_000);
+  await phone.evaluate(() => window.Viewer.toggleSceneSuggestPanel(true));
+  const panel = phone.locator('#viewerScene');
+  await expect(panel).toHaveClass(/is-modal-open/);
+  const grabber = await panel.locator('.tool-panel-chrome_grabber').boundingBox();
+  if (!grabber) throw new Error('No grabber');
+  await phone.mouse.move(grabber.x + grabber.width / 2, grabber.y + 5);
+  await phone.mouse.down();
+  await phone.mouse.move(grabber.x + grabber.width / 2, 835, { steps: 10 });
+  await phone.mouse.up();
+  await expect(panel).toHaveClass(/is-minimized/);
+
+  const icon = await panel.boundingBox();
+  const menus = await phone.locator('#viewerEditorToolbar').boundingBox();
+  if (!icon || !menus) throw new Error('No icon or menus');
+  expect(icon.width).toBeLessThan(60);
+  expect(icon.y + icon.height).toBeLessThanOrEqual(menus.y);
+  // Not covered: the menus' own buttons get the touch.
+  const covered = await phone.evaluate(({ x, y, width }) => [0.1, 0.5, 0.9]
+    .some((f) => !document.elementFromPoint(x + width * f, y + 20)?.closest('#viewerEditorToolbar')), menus);
+  expect(covered).toBe(false);
+
+  await panel.locator('.tool-panel-chrome_pip').tap();
+  await expect(panel).toHaveClass(/is-modal-open/);
+  await context.close();
+});
+
 test('point cloud settings on a phone: minimized to their icon, opened as a sheet, a slider adjusted with the model in view', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const phone = await context.newPage();

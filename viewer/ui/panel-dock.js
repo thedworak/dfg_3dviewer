@@ -63,6 +63,19 @@ export function isPanelDockActive() {
   return Boolean(core.container?.panelDock);
 }
 
+// How far up from the viewer's foot the menus reach (the bar and its row of
+// quick tools on a phone), in px; 0 without them.
+function menusClearance(container) {
+  const toolbar = core.editorToolbar;
+  if (!toolbar?.isConnected || toolbar.hidden) return 0;
+  const bottom = container.getBoundingClientRect().bottom;
+  const tops = [toolbar, ...toolbar.querySelectorAll(".viewer-menus_nav")]
+    .map((element) => element.getBoundingClientRect())
+    .filter((rect) => rect.width && rect.height && rect.bottom > bottom - 160)
+    .map((rect) => rect.top);
+  return tops.length ? Math.max(0, Math.round(bottom - Math.min(...tops))) : 0;
+}
+
 export function installPanelDock() {
   const container = core.container;
   const stack = getViewerSideStack();
@@ -189,6 +202,9 @@ export function installPanelDock() {
 
     container.classList.toggle("has-panel-dock", panels.length > 0);
     container.classList.toggle("is-panel-dock-narrow", narrow);
+    // A sheet pulled down on a phone leaves its round icon in the stack:
+    // above the menus along the foot of the viewer, not over them.
+    container.style.setProperty("--panel-dock-clear-bottom", `${narrow ? menusClearance(container) : 0}px`);
     container.classList.toggle("is-panel-dock-collapsed", collapsed || !active);
     // The tabs ride on top of the shown sheet; one panel alone needs none.
     const tabsHome = narrow && active && panels.length > 1 ? active : null;

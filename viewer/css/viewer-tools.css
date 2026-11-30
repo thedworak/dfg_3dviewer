@@ -5208,6 +5208,17 @@
   border-radius: 14px 14px 0 0;
 }
 
+/* Its sheet pulled down: the round icon alone, at the right edge above the
+   menus - not stretched across the stack (an ellipse over the menus that
+   took every touch). */
+.viewer-panel-dock.is-panel-dock-narrow > .viewer-side-stack > .has-tool-chrome.is-minimized {
+  align-self: flex-end;
+  max-height: none !important;
+  overflow: visible !important;
+  margin: 0 12px calc(var(--panel-dock-clear-bottom, 0px) + 12px) 0;
+  border-radius: 50% !important;
+}
+
 .viewer-panel-dock-tabs {
   position: sticky;
   top: 0;
