@@ -18,7 +18,7 @@ import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterial
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
-import { blobSource, bufferSource, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, writeOneContainer } from '../viewer/one/one-container.js';
+import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, writeOneContainer } from '../viewer/one/one-container.js';
 import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId, normalizeSessionBackground, normalizeSessionCamera, sameSessionCamera, sessionLook, SESSION_ID_PATTERN } from '../viewer/live-link-rules.js';
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
 
@@ -11303,6 +11303,15 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
   const scene4d = await only4d.readJSON(only4d.manifest.scene);
   expect(validateAIM3DManifest(scene4d).errors).toEqual([]);
   expect(scene4d.AIM3DViewer.timeline.stages).toHaveLength(11);
+  // Outside first: the inside a part loaded later, every file its .gltf
+  // names inside the container.
+  const inside = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda_Inside.one4d'))));
+  expect(inside.manifest.parts.map((part) => `${part.id}:${part.load || 'first'}`)).toEqual(['pagoda:first', 'pagoda-inside:later']);
+  for (const part of inside.manifest.parts) {
+    const gltf = part.lods.at(-1).path;
+    for (const file of gltfDependencies(gltf, await inside.readFile(gltf))) expect(inside.has(file), file).toBe(true);
+  }
+  expect(validateAIM3DManifest(await inside.readJSON(inside.manifest.scene)).errors).toEqual([]);
 
   // Opened from the list's entry (a manifest naming the file): the file's
   // scene wins over the manifest's, the history hidden at 2026 stays at its

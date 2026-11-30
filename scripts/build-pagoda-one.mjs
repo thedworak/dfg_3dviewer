@@ -27,6 +27,14 @@
 // .one4d of the Pagoda, for a quick look on a phone.
 //
 //   node scripts/build-pagoda-one.mjs --4d [out.one4d]
+//
+// With --inside, today's model outside first, inside later
+// (viewer/examples/pagoda/Pagoda_Inside.one4d): the preview, then the
+// outside in full detail (scripts/one-shell.mjs), then - once the outside
+// is in, or when the camera goes in - the inside: the ground storey's
+// altar, pillars and coffered ceiling, the floors and stairs.
+//
+//   node scripts/build-pagoda-one.mjs --inside [out.one4d]
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,11 +46,14 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { dedup, meshopt, prune, simplify, textureCompress, weld } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
-import { writeOneContainer } from "../viewer/one/one-container.js";
+import { gltfDependencies, writeOneContainer } from "../viewer/one/one-container.js";
 
 const ONLY_4D = process.argv.includes("--4d");
+const INSIDE = process.argv.includes("--inside");
 const OUT = process.argv.slice(2).find((arg) => !arg.startsWith("--"))
-  || (ONLY_4D ? "viewer/examples/pagoda/Pagoda_4D.one4d" : "viewer/examples/pagoda/Pagoda.one4d");
+  || (ONLY_4D ? "viewer/examples/pagoda/Pagoda_4D.one4d"
+    : INSIDE ? "viewer/examples/pagoda/Pagoda_Inside.one4d"
+      : "viewer/examples/pagoda/Pagoda.one4d");
 const EXAMPLES = "viewer/manifesto/examples";
 const MODEL = "./examples/pagoda/Pagoda-progressive.glb";
 const MODEL_4D = "./examples/pagoda/4D/Pagoda_4D.glb";
@@ -362,7 +373,85 @@ async function main4D() {
   console.log(`${OUT}: ${(bytes.byteLength / 1024 / 1024).toFixed(2)} MB, ${Object.keys(written.files).length} files`);
 }
 
-(ONLY_4D ? main4D : main)().catch((error) => {
+async function mainInside() {
+  // The model split in two by rays (scripts/one-shell.mjs): two .gltf with
+  // their .bin, and their textures, named by their content, in textures/.
+  const dir = mkdtempSync(join(tmpdir(), "pagoda-inside-"));
+  try {
+    execFileSync(process.execPath, ["scripts/one-shell.mjs", viewerPath(MODEL), "--out", dir], { stdio: ["ignore", "inherit", "ignore"] });
+    const files = {
+      "mesh/Pagoda-progressive.preview.glb": read("viewer/examples/pagoda/Pagoda-progressive.preview.glb"),
+      "meta/preview.png": read("viewer/examples/gallery/pagoda/Pagoda-progressive_side45.png"),
+    };
+    const shell = "Pagoda-progressive.shell.gltf";
+    const inside = "Pagoda-progressive.inside.gltf";
+    for (const name of [shell, inside]) {
+      const bytes = read(join(dir, name));
+      files[`mesh/${name}`] = bytes;
+      for (const dependency of gltfDependencies(`mesh/${name}`, bytes)) {
+        files[dependency] ??= read(join(dir, dependency.slice("mesh/".length)));
+      }
+    }
+    const base = JSON.parse(readFileSync(`${EXAMPLES}/pagoda-aim3d-local.json`, "utf8"));
+    base.label = {
+      en: ["Pagoda Inside - The One: outside first, inside later"],
+      pl: ["Pagoda Inside - The One: najpierw zewnątrz, wnętrze później"],
+      de: ["Pagode Inside - The One: zuerst außen, das Innere danach"],
+    };
+    delete base.AIM3DViewer.thumbnails;
+    files["meta/scene.json"] = new TextEncoder().encode(JSON.stringify(embed(base, files), null, 2));
+    const one = {
+      format: "one",
+      version: "0.1",
+      generator: "build-pagoda-one.mjs --inside",
+      created: new Date().toISOString(),
+      title: "Pagoda Inside - The One",
+      units: "m",
+      upAxis: "Y",
+      preview: "meta/preview.png",
+      scene: "meta/scene.json",
+      metadata: {
+        creator: "ExPlora4D",
+        rights: "https://creativecommons.org/publicdomain/zero/1.0/",
+        description: "The project's own pagoda delivered outside first: what is seen from outside in full detail, the inside after it.",
+        record: "res/metadata.json",
+        provenance: [
+          { activity: "outside and inside", software: "scripts/one-shell.mjs", method: "rays from every triangle: outside when one leaves the model unhit", source: MODEL },
+          { activity: "packing", software: "scripts/build-pagoda-one.mjs --inside" },
+        ],
+      },
+      parts: [
+        {
+          id: "pagoda",
+          kind: "mesh",
+          role: "primary",
+          label: "Today's model: the outside",
+          lods: [{ path: "mesh/Pagoda-progressive.preview.glb" }, { path: `mesh/${shell}` }],
+        },
+        {
+          id: "pagoda-inside",
+          kind: "mesh",
+          load: "later",
+          label: "The inside: altar, pillars, coffered ceiling, floors and stairs",
+          lods: [{ path: `mesh/${inside}` }],
+        },
+      ],
+    };
+    const { bytes, manifest: written } = await writeOneContainer(one, files, {
+      deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })),
+    });
+    writeFileSync(OUT, bytes);
+    const size = (paths) => paths.reduce((sum, path) => sum + (written.files[path].length ?? written.files[path].size), 0);
+    const outsidePaths = [`mesh/${shell}`, ...gltfDependencies(`mesh/${shell}`, files[`mesh/${shell}`])];
+    const insidePaths = [`mesh/${inside}`, ...gltfDependencies(`mesh/${inside}`, files[`mesh/${inside}`])].filter((path) => !outsidePaths.includes(path));
+    const mb = (value) => `${(value / 1024 / 1024).toFixed(2)} MB`;
+    console.log(`${OUT}: ${mb(bytes.byteLength)}, ${Object.keys(written.files).length} files; outside ${mb(size(outsidePaths))}, inside ${mb(size(insidePaths))} more`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+(ONLY_4D ? main4D : INSIDE ? mainInside : main)().catch((error) => {
   console.error(error);
   process.exit(1);
 });

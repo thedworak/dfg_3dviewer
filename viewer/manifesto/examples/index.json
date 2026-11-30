@@ -141,6 +141,23 @@
       "excludeFromMobile": true
     },
     {
+      "url": "./manifests/pagoda-aim3d-local-one-inside.json",
+      "name": {
+        "en": "Pagoda - The One Inside: outside first, inside later (localhost)",
+        "pl": "Pagoda - The One Inside: najpierw zewnątrz, wnętrze później (localhost)",
+        "de": "Pagode - The One Inside: zuerst außen, das Innere danach (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Inside: outside first, inside later",
+        "pl": "The One Inside: najpierw zewnątrz, wnętrze później",
+        "de": "The One Inside: zuerst außen, das Innere danach"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/pagoda-aim3d-local.json",
       "name": {
         "en": "Pagoda (localhost)",

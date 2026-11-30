@@ -357,6 +357,7 @@ export function createOneLod(one, loaders) {
       return parts.map((part, index) => {
         const sphere = sphereOf.get(part.id);
         if (levels[index] < 0) return `${part.id}: loaded later`;
+        if ((shown.get(part.id)?.level ?? -1) < 0) return `${part.id} → level ${levels[index]} (loaded now)`;
         if (!sphere) return `${part.id} → ${levels[index]}`;
         const measure = screenMeasure(camera, sphere, viewHeight);
         const path = partLods(part)[levels[index]].path;

@@ -18,7 +18,7 @@
 
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { prune } from "@gltf-transform/functions";
+import { meshopt, prune } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { createHash } from "node:crypto";
 import { mkdirSync, statSync } from "node:fs";
@@ -284,6 +284,13 @@ async function write(keepOutside, file) {
   // the other half uses).
   copy.getRoot().listMeshes().filter((mesh) => !mesh.listPrimitives().length).forEach((mesh) => mesh.dispose());
   await copy.transform(prune());
+  // A Meshopt model is read back as floats: quantized and ordered again,
+  // as its own conversion did, or each half would weigh nearly the whole.
+  // One grid for the whole scene, finer than the default: meshes quantized
+  // each on its own would open seams where they meet.
+  if (copy.getRoot().listExtensionsUsed().some((extension) => extension.extensionName === "EXT_meshopt_compression")) {
+    await copy.transform(meshopt({ encoder: MeshoptEncoder, level: "high", quantizationVolume: "scene", quantizePosition: 16 }));
+  }
   // The textures as files of their own, named by their content: a texture
   // both halves use is one file, read once.
   const textures = [];

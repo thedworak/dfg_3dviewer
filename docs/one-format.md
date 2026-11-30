@@ -344,8 +344,17 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 `node scripts/build-pagoda-one.mjs --4d`) is the 4D model alone: its two
 levels and its timeline - the quick look, on a phone too.
 
-The example list offers both as "The One" in the Pagoda's group
-(`manifests/pagoda-aim3d-local-one.json` and `-one-4d.json`, manifests
+`viewer/examples/pagoda/Pagoda_Inside.one4d` (3.5 MB,
+`node scripts/build-pagoda-one.mjs --inside`) is today's model outside
+first (*Outside first, inside later*): the preview, then the outside in
+full detail (79% of the triangles, 2.5 MB), then the inside - the altar,
+pillars and coffered ceiling, the floors and stairs, 0.24 MB more - once
+the outside is in, or as soon as the camera goes inside. The pagoda is
+mostly outside, so it gains little: it shows how the inside comes.
+
+The example list offers them as "The One" in the Pagoda's group
+(`manifests/pagoda-aim3d-local-one.json`, `-one-4d.json` and
+`-one-inside.json`, manifests
 naming the files; the scene inside a file is applied after its manifest). Logo files:
 `viewer/examples/one/`.
 
