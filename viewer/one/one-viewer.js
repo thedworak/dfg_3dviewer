@@ -97,7 +97,8 @@ export async function openOneForViewer(modelPath, file = null) {
   // lies before it: the preview, the scene), then the stream waits for
   // the finer levels to be asked for.
   if (source.want) {
-    const first = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => partLods(part)[0].path);
+    // A COPC part is read node by node by its worker: not in the stream.
+    const first = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => partLods(part)[0].path).filter((path) => !isCopcPath(path));
     const ends = first.map((path) => {
       const info = one.manifest.files?.[path];
       return info ? info.offset + (info.length ?? info.size) : Infinity;
@@ -337,6 +338,7 @@ function levelBytes(one, lod) {
 // shown at first; read once the other parts have the levels the view calls
 // for, or at once when the camera goes inside them.
 export const isDeferred = (part) => part?.load === "later";
+const isCopcPath = (path) => /\.copc\.laz$/i.test(String(path || ""));
 
 // A file whose one shown part is a tileset (`kind: "tiles"`, a 3D Tiles
 // tileset.json) or a Potree 2 point cloud (`kind: "points"`, its
@@ -404,7 +406,10 @@ async function buildLevel(one, part, level, loaders) {
     return empty;
   }
   const lod = partLods(part)[level];
-  const data = part.kind === "mesh" ? await readLevel(one, lod.path) : await readCached(one, lod.path);
+  // A COPC point cloud is read node by node by its worker, not here.
+  const data = part.kind === "mesh" ? await readLevel(one, lod.path)
+    : part.kind === "points" && /\.copc\.laz$/i.test(lod.path) ? new Uint8Array(0)
+      : await readCached(one, lod.path);
   const ext = extensionOf(lod.path);
   let size = data.byteLength;
   const name = `one-${part.id}`;
@@ -421,10 +426,23 @@ async function buildLevel(one, part, level, loaders) {
     }
   } else if (part.kind === "points") {
     if (!["las", "laz"].includes(ext)) throw new Error(`${lod.path}: a point cloud part is LAS/LAZ (COPC) in this version`);
-    // The worker reads the cloud by URL; the URL lives as long as the page
-    // (it streams in batches after this returns).
-    const url = await containerUrl(one, lod.path);
-    ({ object } = await loaders.las(url, { name: part.label || part.id, compressed: ext === "laz" }));
+    const where = /\.copc\.laz$/i.test(lod.path) ? await one.locate(lod.path) : null;
+    if (where?.stored && (one.source.url || one.source.blob)) {
+      // COPC, stored: the worker reads its nodes from the container itself,
+      // by range (or slices the file), the coarsest first - never the
+      // whole part.
+      one.log?.event(`${part.id}: COPC, its octree read node by node from the file (${sizeText(where.length)} in all)`);
+      ({ object } = await loaders.las(one.source.url || "copc.laz", {
+        name: part.label || part.id,
+        compressed: true,
+        copc: one.source.url ? { offset: where.offset } : { blob: one.source.blob, offset: where.offset },
+      }));
+    } else {
+      // The worker reads the cloud by URL; the URL lives as long as the
+      // page (it streams in batches after this returns).
+      const url = await containerUrl(one, lod.path);
+      ({ object } = await loaders.las(url, { name: part.label || part.id, compressed: ext === "laz", ...(where ? { copc: { offset: 0 } } : {}) }));
+    }
     // The loader centres a scan on itself; in a .one4d the parts share the
     // file's coordinates, so the cloud goes back to where it was measured
     // (its centre, Z-up in the file, turned Y-up as the points are).
@@ -561,6 +579,7 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
         if (!(level >= 0)) return null;
         const path = partLods(part)[level]?.path;
         if (!path) return null;
+        if (isCopcPath(path)) return null;
         return (part.kind === "mesh" ? readLevel(one, path) : readCached(one, path)).catch(() => null);
       }));
     },
@@ -590,6 +609,7 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
         if (next >= lods.length || one.byteCache?.has(lods[next].path)) return null;
         const info = one.manifest.files?.[lods[next].path];
         one.log?.event(`${part.id}: level ${next} prefetching in the background (${sizeText(info?.length ?? info?.size ?? 0)})`);
+        if (isCopcPath(lods[next].path)) return null;
         return (part.kind === "mesh" ? readLevel(one, lods[next].path) : readCached(one, lods[next].path)).catch(() => null);
       }));
     },

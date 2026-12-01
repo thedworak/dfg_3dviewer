@@ -381,6 +381,13 @@ function copyBuildAssets() {
           path.join(outDistDir, 'assets/ifc'),
           keepFiles('node_modules/web-ifc', ['web-ifc.wasm', 'web-ifc-mt.wasm', 'LICENSE.md'])
         ),
+        // laz-perf's wasm, for COPC point clouds (pointcloud-las-decode.js:
+        // its ChunkDecoder reads one octree node).
+        copyDirectory(
+          'node_modules/laz-perf/lib/web',
+          path.join(outDistDir, 'assets/laz-perf'),
+          keepFiles('node_modules/laz-perf/lib/web', ['laz-perf.wasm'])
+        ),
         copyDirectory('viewer/css', path.join(outDistDir, 'assets/css')),
         copyDirectory('viewer/img', path.join(outDistDir, 'assets/img'))
           .then(() => shrinkFavicon(path.join(outDistDir, 'assets/img/icon.png'))),

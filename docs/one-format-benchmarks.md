@@ -394,6 +394,30 @@ of 40.2 MB. The plain GLB (measured on 50 Mb/s-4G only) is usable after
 is in full detail 27-39% sooner than from the GLB, and everything, the
 inside included, 1-4 s after it.
 
+### The outside packed by gltfpack, KTX2 textures (2026-12-01)
+
+The same split made by `one-shell.mjs --gltfpack <gltfpack 1.3>
+--gltfpack-flags "-cc -kn -km -ke -vpf -vtf -tc"`: the halves packed as
+the server's conversion packs a model, textures in KTX2 (BasisU). The
+outside in full detail is 4.58 MB (against 21.5 MB with the original
+JPEG/PNG textures), the inside 1.88 MB more; the textures look as the
+original's, a shade darker. Since this series the split also takes the
+triangles sharing a corner with one seen from outside (`--ring 1`, the
+default): faces under the eaves no sampled ray reached showed as holes
+until the inside came; the outside is now 45% of the triangles instead of
+30%. Desktop with a GPU, median of three runs:
+
+| Network | GLB, in full | Outside in full detail | Inside in too | Read in all |
+|---|---:|---:|---:|---:|
+| 50 Mb/s | 10.0 s | **7.3 s** | 11.7 s | 6.4 MB |
+| 10 Mb/s | 36.0 s | **10.8 s** | 16.3 s | 6.4 MB |
+| 4G | 39.7 s | **11.2 s** | 16.9 s | 6.4 MB |
+
+Everything, the inside included, is in 2.4 times sooner than the GLB on
+10 Mb/s and 4G, reading a sixth of its bytes; on 50 Mb/s the browser's
+work, not the line, sets the pace. (The GLB is the original, uncompressed
+textures; the comparison is of deliveries, the KTX2 textures lossy.)
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The

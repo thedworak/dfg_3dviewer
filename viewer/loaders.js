@@ -1251,6 +1251,12 @@ export async function loadModel() {
         const { object, done } = await loadLas(new URL(modelPath, window.location.href).href, {
           name: core.fileObject.basename || "Point cloud",
           compressed: core.fileObject.extension.toLowerCase() === "laz" ? true : null,
+          lazPerfWasm: lazPerfWasmUrl(),
+          // A COPC file from this device: sliced, node by node (a URL's
+          // .copc.laz name says it to the decoder).
+          copc: /\.copc\.laz$/i.test(core.fileObject.filename || "") && core.localFiles.get(modelPath)
+            ? { blob: core.localFiles.get(modelPath) }
+            : null,
           onProgress: (progress) => {
             if (!firstBatchIn) onProgress(progress);
           },
@@ -1428,7 +1434,7 @@ export async function loadModel() {
         // The point cloud and splat code only downloads for such parts.
         const lod = createOneLod(one, {
           gltf: (partUrl) => loadGLTFModel(partUrl, () => {}),
-          las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, options),
+          las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, { ...options, lazPerfWasm: lazPerfWasmUrl() }),
           splats: async (buffer, options) => (await loadSplats()).buildSplatModel(buffer, options),
         }, { sectioned: () => !core.PRESENTATION_MODE && (core.activeClippingPlanes?.length || 0) > 0 });
         const root = await lod.rootFor(lod.firstLevels());
@@ -1529,6 +1535,13 @@ export async function loadModel() {
     reportLoadError(error, `Failed to load ${core.fileObject.filename}`);
     throw error;
   }
+}
+
+// laz-perf's wasm (COPC point clouds), where the build copies it and the
+// dev server serves it: absolute, as the point cloud worker resolves URLs
+// against its own script.
+function lazPerfWasmUrl() {
+  return new URL(`${getModuleAssetBasePath()}/laz-perf/laz-perf.wasm`, window.location.href).href;
 }
 
 export const getModuleAssetBasePath = function() {

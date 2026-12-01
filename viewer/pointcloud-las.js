@@ -136,7 +136,10 @@ function setBounds(geometry, [min, max]) {
 //
 // options: name, onProgress({ loaded, total }) for the download,
 // compressed (true for LAZ, false for LAS, or left out to tell by the file).
-export function loadLasPointCloud(url, { name = "Point cloud", onProgress, compressed } = {}) {
+// copc: { offset, blob } - a COPC cloud read by range (pointcloud-copc.js):
+// its part of a .one4d at `offset`, or a File sliced.
+// lazPerfWasm: the URL of laz-perf's wasm (COPC).
+export function loadLasPointCloud(url, { name = "Point cloud", onProgress, compressed, copc = null, lazPerfWasm = null } = {}) {
   const { maxPoints, pointSize } = getPointCloudOptions();
   let resolveFirst;
   let rejectFirst;
@@ -267,7 +270,7 @@ export function loadLasPointCloud(url, { name = "Point cloud", onProgress, compr
     return info;
   };
 
-  const stop = startDecoder({ url, maxPoints, compressed }, (message) => {
+  const stop = startDecoder({ url, maxPoints, compressed, copc, lazPerfWasm }, (message) => {
     // The model was removed (another one opened) while it loaded.
     if (root?.parent) attached = true;
     else if (attached) {

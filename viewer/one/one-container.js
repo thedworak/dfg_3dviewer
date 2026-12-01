@@ -72,6 +72,7 @@ export function bufferSource(buffer, name = "") {
 export function blobSource(blob, name = blob?.name || "") {
   return {
     name,
+    blob,
     size: blob.size,
     async read(offset, length) {
       return new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer());
@@ -128,6 +129,7 @@ export async function urlSource(url, { fetchImpl = globalThis.fetch, headers = {
 
   return {
     name: String(url).split(/[?#]/)[0].split("/").pop(),
+    url,
     size,
     rangeRequests: !whole,
     close() {},
@@ -286,6 +288,7 @@ export async function streamSource(url, {
 
   return {
     name: String(url).split(/[?#]/)[0].split("/").pop(),
+    url,
     size,
     rangeRequests: ranges,
     streamed: true,

@@ -8,7 +8,7 @@
 //
 //   node scripts/one-shell.mjs model.glb [--out dir] [--rays 32]
 //     [--gltfpack /path/to/gltfpack] [--gltfpack-flags "-cc -kn -km -ke -vpf -vtf"]
-//     [--texture-level 512]
+//     [--texture-level 512] [--ring 1]
 //
 // --texture-level N: the outside also as <name>.shell.t<N>.gltf - the same
 // geometry (the same .bin: read once for both) with its textures at N px
@@ -217,6 +217,7 @@ const samplesOf = (t) => {
 // Per primitive: which of its triangles are outside (in any copy).
 const outside = primitives.map((prim) => new Uint8Array(Math.ceil((prim.getIndices()?.getCount() ?? prim.getAttribute("POSITION")?.getCount() ?? 0) / 3)));
 let outsideCount = 0;
+const seen = new Uint8Array(T);
 for (let t = 0; t < T; t += 1) {
   const i = t * 9;
   let free = false;
@@ -227,11 +228,33 @@ for (let t = 0; t < T; t += 1) {
       break;
     }
   }
-  if (free) {
-    const [prim, triangle] = owner[t];
-    if (!outside[prim][triangle]) outsideCount += 1;
-    outside[prim][triangle] = 1;
+  if (free) seen[t] = 1;
+}
+// One ring more: a triangle sharing a corner with one seen from outside
+// (the place, not the vertex index) - small faces under eaves and in
+// joints, which no sampled point sees but a camera at a grazing angle
+// does, would otherwise show as holes until the inside comes. --ring 0
+// turns it off.
+const RING = Number(option("ring", 1));
+const keyOf = (t, k) => {
+  const i = t * 9 + k * 3;
+  const q = Math.max(1e-9, Math.hypot(...span) * 1e-6);
+  return `${Math.round(P[i] / q)},${Math.round(P[i + 1] / q)},${Math.round(P[i + 2] / q)}`;
+};
+for (let pass = 0; pass < RING; pass += 1) {
+  const corners = new Set();
+  for (let t = 0; t < T; t += 1) if (seen[t]) for (let k = 0; k < 3; k += 1) corners.add(keyOf(t, k));
+  const grown = [];
+  for (let t = 0; t < T; t += 1) {
+    if (!seen[t] && [0, 1, 2].some((k) => corners.has(keyOf(t, k)))) grown.push(t);
   }
+  grown.forEach((t) => { seen[t] = 1; });
+}
+for (let t = 0; t < T; t += 1) {
+  if (!seen[t]) continue;
+  const [prim, triangle] = owner[t];
+  if (!outside[prim][triangle]) outsideCount += 1;
+  outside[prim][triangle] = 1;
 }
 
 // --- Two copies: one keeps the outside triangles, one the inside ones -------

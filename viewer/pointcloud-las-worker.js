@@ -6,10 +6,10 @@ import { decodeLasUrl } from "./pointcloud-las-decode.js";
 // stays responsive. Messages: see pointcloud-las-decode.js.
 
 self.onmessage = async (event) => {
-  const { url, maxPoints, compressed } = event.data || {};
+  const { url, maxPoints, compressed, copc, lazPerfWasm } = event.data || {};
   const emit = (message, transfer = []) => self.postMessage(message, transfer);
   try {
-    await decodeLasUrl(url, { maxPoints, compressed, emit });
+    await decodeLasUrl(url, { maxPoints, compressed, copc, lazPerfWasm, emit });
   } catch (error) {
     emit({ type: "error", message: error?.message || String(error) });
   }

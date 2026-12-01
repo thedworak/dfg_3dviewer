@@ -103,6 +103,8 @@ const ASSET_DIR_ALIASES = [
   // glTF decoders (loaders.js): Draco and the KTX2/Basis transcoder.
   ["/assets/draco/", path.join(PROJECT_ROOT, "node_modules", "three", "examples", "jsm", "libs", "draco") + path.sep],
   ["/assets/basis/", path.join(PROJECT_ROOT, "node_modules", "three", "examples", "jsm", "libs", "basis") + path.sep],
+  // laz-perf's wasm, for COPC point clouds (pointcloud-las-decode.js).
+  ["/assets/laz-perf/", path.join(PROJECT_ROOT, "node_modules", "laz-perf", "lib", "web") + path.sep],
   ["/examples/", path.join(PROJECT_ROOT, "viewer", "examples") + path.sep],
   ["/manifests/", path.join(PROJECT_ROOT, "viewer", "manifesto", "examples") + path.sep],
 ];

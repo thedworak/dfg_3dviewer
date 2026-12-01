@@ -346,6 +346,22 @@ node scripts/one-pack.mjs verify pagoda.one4d    # CRC-32 and SHA-256 of every e
 node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 ```
 
+## COPC point clouds
+
+A `points` part that is a COPC file (`.copc.laz`: LAZ 1.4 with its octree
+inside) is read node by node, by range, from the container itself: the
+COPC header and hierarchy first, then the octree's levels from the
+coarsest, each shown as soon as it is decoded, down to the viewer's point
+budget (`viewer.pointCloud.maxPoints`). The writer keeps `.copc.laz`
+stored, so a node is a range of the `.one4d`; a file opened from this
+device is sliced the same way. A `.copc.laz` opened on its own (by URL or
+from the device) is read the same way. Decoding uses laz-perf's
+`ChunkDecoder` (`viewer/pointcloud-copc.js`); point formats 6, 7 and 8.
+
+```json
+"parts": [{ "id": "scan", "kind": "points", "role": "primary", "path": "points/scan.copc.laz" }]
+```
+
 ## Tiles and Potree clouds
 
 A part of kind `tiles` (a 3D Tiles tileset: `tileset.json` and its
@@ -370,8 +386,6 @@ part (with a scene manifest and its files beside it).
 
 - Upload: the server does not accept `.one4d` files yet; the viewer opens
   them from the device or by URL.
-- COPC (`.copc.laz`) read by range: a point cloud streamed node by node
-  is a Potree 2 cloud for now (see *Tiles and Potree clouds*).
 - Levels that refine the geometry itself (progressive meshes, meshlets):
   levels share files (*Levels that share their files*), not triangles.
 - A tiler of its own: tilesets come from the tools that make them.

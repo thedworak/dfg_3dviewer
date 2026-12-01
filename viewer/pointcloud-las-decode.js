@@ -343,6 +343,50 @@ export function decodeLazBuffer(buffer, { maxPoints, emit }) {
   batcher.finish();
 }
 
+// laz-perf 0.0.6 (its ChunkDecoder reads one COPC node). Its wasm: the
+// URL the page gives (assets/laz-perf/, rollup.config.js and the dev
+// server's .proxyrc.cjs), else next to this module.
+let lazPerfModule = null;
+let lazPerfWasmUrl = null;
+async function createLazPerfModule() {
+  if (!lazPerfModule) {
+    lazPerfModule = (async () => {
+      const lazPerf = await import("laz-perf");
+      const create = lazPerf.createLazPerf || lazPerf.default?.createLazPerf || lazPerf.default;
+      const inNode = typeof process !== "undefined" && process.versions?.node && typeof window === "undefined" && typeof self === "undefined";
+      return inNode ? create() : create({ locateFile: (file) => lazPerfWasmUrl || new URL(`./laz-perf/${file}`, import.meta.url).href });
+    })();
+  }
+  return lazPerfModule;
+}
+
+// A COPC file (or a COPC part of a .one4d: `offset` into the container, or
+// a File sliced): its octree's nodes read by range, the coarsest first, down
+// to maxPoints; each level is sent as soon as it is decoded.
+export async function decodeCopc({ url = null, blob = null, offset = 0, maxPoints, lazPerfWasm = null, emit }) {
+  if (lazPerfWasm) lazPerfWasmUrl = lazPerfWasm;
+  const { readCopc, copcBudget, copcReader } = await import("./pointcloud-copc.js");
+  const read = copcReader({ url, blob, offset });
+  const budget = await copcBudget(read, maxPoints);
+  const header = { ...budget.header, pointCount: budget.points };
+  const batcher = new PointBatcher({
+    header, skip: 1, capacity: budget.points, hasColor: header.pointFormat in COLOR_OFFSETS, colorDepth: "auto", emit,
+  });
+  const total = budget.bytes;
+  for await (const level of readCopc(read, { maxPoints, createLazPerf: createLazPerfModule })) {
+    const { x, y, z, intensity, classification, rgb } = level.points;
+    for (let i = 0; i < level.count; i += 1) {
+      batcher.push(x[i], y[i], z[i], rgb ? rgb[i * 3] : 0, rgb ? rgb[i * 3 + 1] : 0, rgb ? rgb[i * 3 + 2] : 0, intensity[i], classification[i]);
+    }
+    // A level on screen before the next is read.
+    batcher.flush();
+    emit({ type: "progress", loaded: Math.min(read.loaded(), total), total: Math.max(total, read.loaded()) });
+  }
+  batcher.finish();
+}
+
+const isCopcName = (url) => /\.copc\.laz(\?|#|$)/i.test(String(url || ""));
+
 function isLazName(url) {
   try {
     return /\.laz$/i.test(new URL(url).pathname);
@@ -353,7 +397,10 @@ function isLazName(url) {
 
 // Downloads and decodes a LAS/LAZ file. compressed: true/false from the
 // file name, or null to tell by the header (blob: URLs have no name).
-export async function decodeLasUrl(url, { maxPoints, compressed = null, emit }) {
+// copc: { offset, blob } - a COPC file read by range (a .copc.laz name says
+// so too).
+export async function decodeLasUrl(url, { maxPoints, compressed = null, copc = null, lazPerfWasm = null, emit }) {
+  if (copc || isCopcName(url)) return decodeCopc({ url: copc?.blob ? null : url, blob: copc?.blob || null, offset: copc?.offset || 0, maxPoints, lazPerfWasm, emit });
   const response = await fetch(url);
   if (!response.ok) throw new Error(`HTTP ${response.status} while loading the point cloud`);
   // A compressed response (gzip from the worker, static_files.py) counts

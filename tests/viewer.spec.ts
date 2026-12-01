@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import zlib from 'zlib';
+import { createRequire } from 'module';
 import { validateAIM3DManifest } from '../viewer/manifesto/aim3dviewer-validation.js';
 import { inspectAIM3DManifest, manifestFeatureIcons } from '../viewer/manifesto/manifest-inspection.js';
 import { retargetManifest } from '../viewer/manifesto/retarget-manifest.js';
@@ -11328,6 +11329,74 @@ test('.one4d opened again: its parts from the browser\'s store, not the network'
   const log = await page.locator('.one-bar-log li').allInnerTexts();
   expect(log.some((line) => /from this browser's store/.test(line))).toBe(true);
   expect(served).toBe(2);
+});
+
+test('COPC: the octree read level by level, the coarsest first, down to a point budget', async () => {
+  const { readCopc, copcBudget, copcReader, readCopcInfo } = await import('../viewer/pointcloud-copc.js');
+  const { createLazPerf } = createRequire(import.meta.url)('laz-perf');
+  const file = new Uint8Array(fs.readFileSync('viewer/examples/points.copc.laz'));
+  expect(readCopcInfo(file.subarray(0, 600))?.spacing).toBeGreaterThan(0);
+  const asked: number[] = [];
+  const read = async (offset: number, length: number) => {
+    asked.push(length);
+    return file.subarray(offset, offset + length);
+  };
+  // A small budget: the root node only, a part of the file read.
+  const small = await copcBudget(read, 20_000);
+  const levels = [];
+  for await (const level of readCopc(read, { maxPoints: 20_000, createLazPerf })) levels.push(level);
+  expect(levels.map((level) => level.depth)).toEqual([0]);
+  expect(levels[0].count).toBe(small.points);
+  expect(asked.reduce((sum, n) => sum + n, 0)).toBeLessThan(file.byteLength * 0.75);
+  // No budget: every point, with its colour, inside the header's bounds.
+  let all = 0;
+  for await (const level of readCopc(read, { maxPoints: 1e9, createLazPerf })) {
+    all += level.count;
+    const { min, max } = level.header.bounds;
+    for (let i = 0; i < level.count; i += 97) {
+      expect(level.points.x[i]).toBeGreaterThanOrEqual(min[0] - 1e-6);
+      expect(level.points.x[i]).toBeLessThanOrEqual(max[0] + 1e-6);
+    }
+    expect(level.points.rgb.some((value: number) => value > 0)).toBe(true);
+  }
+  expect(all).toBe(100_000);
+  // A URL read by range, a server without ranges read whole once.
+  const whole = copcReader({ url: 'x', fetchImpl: async () => new Response(file, { status: 200 }) });
+  expect([...(await whole(4, 4))]).toEqual([...file.subarray(4, 8)]);
+});
+
+test('COPC in the viewer: a .copc.laz and a COPC part of a .one4d, their points read by range only', async ({ page }) => {
+  test.setTimeout(120_000);
+  const copc = fs.readFileSync('viewer/examples/points.copc.laz');
+  const { bytes } = await writeOneContainer({
+    format: 'one', version: '0.1',
+    parts: [{ id: 'scan', kind: 'points', role: 'primary', path: 'points/scan.copc.laz' }],
+  }, { 'points/scan.copc.laz': new Uint8Array(copc) }, { deflate: (data) => new Uint8Array(zlib.deflateRawSync(data)) });
+  const serve = (body: Uint8Array, asked: string[]) => (route) => {
+    const range = route.request().headers().range || '';
+    asked.push(range);
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(range) || [];
+    if (from === undefined) return route.fulfill({ status: 200, body: Buffer.from(body) });
+    const end = to ? Number(to) : body.length - 1;
+    return route.fulfill({ status: 206, body: Buffer.from(body.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${body.length}`, 'Accept-Ranges': 'bytes' } });
+  };
+  for (const [name, body] of [['cloud.copc.laz', new Uint8Array(copc)], ['cloud.one4d', bytes]] as const) {
+    const asked: string[] = [];
+    await page.route(`**/examples/${name}`, serve(body, asked));
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto(`/?e2eModel=%2Fexamples%2F${name}&ui=classic`);
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    await expect.poll(() => page.evaluate(() => {
+      let loaded = 0;
+      window.viewer.scene.traverse((object) => { if (object.userData?.pointCloud) loaded = object.userData.pointCloud.loadedPoints || 0; });
+      return loaded;
+    }), { timeout: 30_000 }).toBe(100_000);
+    // Never the whole file: closed ranges (and, for the .one4d, its
+    // stream up to one.json).
+    expect(asked.length, name).toBeGreaterThan(2);
+    expect(asked.every((range) => /^bytes=\d+-\d*$/.test(range)), `${name}: ${asked.join(' ')}`).toBe(true);
+    await page.unroute(`**/examples/${name}`);
+  }
 });
 
 test('.one4d levels of detail: chosen by the size on screen, or by the geometric error, with hysteresis', () => {
