@@ -34,9 +34,11 @@ COPY patches ./patches
 # (get.pnpm.io), not through npm or Corepack: npm is not used anywhere in
 # this repository. The installer picks the musl build on Alpine and checks
 # the download against the npm registry's signature, which needs openssl.
-# Requires Node >= 22.13, hence the unpinned "node:alpine" base.
+# Requires Node >= 22.13, hence the unpinned "node:alpine" base. pnpm 12
+# puts its executable in $PNPM_HOME/bin (as the installer's closing note
+# says), not in $PNPM_HOME itself.
 ENV PNPM_HOME=/pnpm
-ENV PATH=${PNPM_HOME}:${PATH}
+ENV PATH=${PNPM_HOME}/bin:${PATH}
 RUN apk add --no-cache openssl && \
     wget -qO- https://get.pnpm.io/install.sh | \
       PNPM_VERSION="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")" \
