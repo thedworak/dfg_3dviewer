@@ -292,6 +292,11 @@ async function main() {
     args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"],
   });
   const results = {};
+  // Progress on stderr, a line per run: "[7/45] 4G · .one4d, ... · run 1/3:
+  // shown 1.8 s, full 29.2 s" (the tables come on stdout at the end).
+  const total = profiles.length * SCENARIOS.length * RUNS;
+  let done = 0;
+  const started = Date.now();
   try {
     for (const profileId of profiles) {
       const profile = PROFILES[profileId];
@@ -299,8 +304,12 @@ async function main() {
       for (const scenario of SCENARIOS) {
         const runs = [];
         for (let run = 0; run < RUNS; run += 1) {
-          runs.push(await measure(browser, scenario, profile));
-          process.stderr.write(".");
+          const result = await measure(browser, scenario, profile);
+          runs.push(result);
+          done += 1;
+          const inside = result.full.insideMs != null ? `, inside ${sec(result.full.insideMs)}` : "";
+          const elapsed = Math.round((Date.now() - started) / 60000);
+          process.stderr.write(`[${done}/${total}] ${profile.label} · ${scenario.label} · run ${run + 1}/${RUNS}: shown ${sec(result.first.ms)}, full ${sec(result.full.ms)}${inside} (${elapsed} min so far)\n`);
         }
         results[profileId][scenario.id] = {
           firstMs: median(runs.map((r) => r.first.ms)),
@@ -320,7 +329,6 @@ async function main() {
     server.kill();
     rmSync(BENCH_DIR, { recursive: true, force: true });
   }
-  process.stderr.write("\n");
 
   const lines = [];
   lines.push(FULL
