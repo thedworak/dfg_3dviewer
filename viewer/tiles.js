@@ -183,7 +183,9 @@ function orientLocalTileset(tiles) {
 // each time one is shown: a tile is loaded long before it is shown, and only
 // a shown one is in the group - settings applied to the group (the point
 // cloud panel's, once it is set up) miss the tiles loaded but not shown yet.
-export async function loadTiledModel({ url, format, configureGLTFLoader, onModel, onShow, onProgress }) {
+// `plugins`: registered before the others - a .one4d's reader of its own
+// files (one/one-viewer.js containerTilesPlugin) answers every request.
+export async function loadTiledModel({ url, format, configureGLTFLoader, onModel, onShow, onProgress, plugins: extraPlugins = [] }) {
   disposeTiles();
   const [{ TilesRenderer }, plugins] = await Promise.all([loadTilesModule(), loadTilesPlugins()]);
   const options = getTilesOptions();
@@ -193,6 +195,7 @@ export async function loadTiledModel({ url, format, configureGLTFLoader, onModel
   tiles.errorTarget = options.errorTarget;
   tiles.setCamera(core.camera);
   tiles.setResolutionFromRenderer(core.camera, core.renderer);
+  extraPlugins.forEach((plugin) => tiles.registerPlugin(plugin));
 
   // Draco / Meshopt / KTX2 like standalone GLBs (loaders.js).
   const gltfDecoders = await configureGLTFLoader();

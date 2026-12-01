@@ -7,6 +7,13 @@
 // go with the inside.
 //
 //   node scripts/one-shell.mjs model.glb [--out dir] [--rays 32]
+//     [--gltfpack /path/to/gltfpack] [--gltfpack-flags "-cc -kn -km -ke -vpf -vtf"]
+//     [--texture-level 512]
+//
+// --texture-level N: the outside also as <name>.shell.t<N>.gltf - the same
+// geometry (the same .bin: read once for both) with its textures at N px
+// (PNG, JPEG and WebP ones; KTX2 ones stay as they are): a level before
+// the outside in full detail, which then adds only its sharp textures.
 //     writes <dir>/<name>.shell.gltf and <dir>/<name>.inside.gltf, each
 //     with its .bin, and their textures in <dir>/textures/, named by their
 //     content: a texture both halves use is one file (pack the folder
@@ -21,7 +28,8 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { meshopt, prune } from "@gltf-transform/functions";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { createHash } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 const args = process.argv.slice(2);
@@ -36,6 +44,14 @@ if (!input) {
 }
 const RAYS = Number(option("rays", 32));
 const outDir = option("out", dirname(input));
+// --gltfpack: each half packed by a native gltfpack (meshoptimizer) instead
+// of glTF-Transform's Meshopt - tighter, as the model's own conversion
+// (worker/optimize.py) packs. Its textures go back to the shared folder,
+// named by their content. Add -tc to the flags for KTX2 textures.
+const GLTFPACK = option("gltfpack", process.env.GLTFPACK_BIN || "");
+const TEXTURE_LEVEL = Number(option("texture-level", 0));
+// The flags the worker's conversion uses (worker/optimize.py).
+const GLTFPACK_FLAGS = option("gltfpack-flags", "-cc -kn -km -ke -vpf -vtf").split(/\s+/).filter(Boolean);
 const name = basename(input).replace(/\.gl(b|tf)$/i, "");
 
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
@@ -288,7 +304,13 @@ async function write(keepOutside, file) {
   // as its own conversion did, or each half would weigh nearly the whole.
   // One grid for the whole scene, finer than the default: meshes quantized
   // each on its own would open seams where they meet.
-  if (copy.getRoot().listExtensionsUsed().some((extension) => extension.extensionName === "EXT_meshopt_compression")) {
+  const meshopted = copy.getRoot().listExtensionsUsed().some((extension) => extension.extensionName === "EXT_meshopt_compression");
+  if (GLTFPACK) {
+    // Written plain: gltfpack quantizes and compresses it itself.
+    copy.getRoot().listExtensionsUsed()
+      .filter((extension) => ["EXT_meshopt_compression", "KHR_mesh_quantization"].includes(extension.extensionName))
+      .forEach((extension) => extension.dispose());
+  } else if (meshopted) {
     await copy.transform(meshopt({ encoder: MeshoptEncoder, level: "high", quantizationVolume: "scene", quantizePosition: 16 }));
   }
   // The textures as files of their own, named by their content: a texture
@@ -304,9 +326,73 @@ async function write(keepOutside, file) {
   }
   const buffers = copy.getRoot().listBuffers();
   buffers.forEach((buffer, index) => buffer.setURI(`${basename(file, ".gltf")}${buffers.length > 1 ? `-${index}` : ""}.bin`));
+  if (GLTFPACK) return packWithGltfpack(copy, file);
   await io.write(file, copy);
   const own = [file, ...buffers.map((buffer) => join(dirname(file), buffer.getURI()))].reduce((sum, path) => sum + statSync(path).size, 0);
   return { own, textures };
+}
+
+// The half written plain to a folder of its own, packed there by gltfpack,
+// then put back next to the other half: its buffer as <half>.bin, its
+// images (in files or in the buffer) as textures/<content hash>.<ext>.
+async function packWithGltfpack(copy, file) {
+  const work = mkdtempSync(join(outDir, ".gltfpack-"));
+  try {
+    const raw = join(work, "raw.gltf");
+    const packed = join(work, "packed.gltf");
+    await io.write(raw, copy);
+    const command = [GLTFPACK, "-i", raw, "-o", packed, ...GLTFPACK_FLAGS];
+    try {
+      execFileSync(command[0], command.slice(1), { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    } catch (error) {
+      // gltfpack's own words, and what usually causes them.
+      const said = `${error.stdout || ""}${error.stderr || ""}`.trim() || error.message;
+      const hints = [];
+      if (GLTFPACK_FLAGS.includes("-tc") || GLTFPACK_FLAGS.includes("-tw")) {
+        hints.push("-tc/-tw need a gltfpack built with texture compression (BasisU): the release binaries from github.com/zeux/meshoptimizer/releases are; a distribution's package often is not. Without them: --gltfpack-flags \"-cc -kn -km -ke\".");
+      }
+      if (GLTFPACK_FLAGS.some((flag) => ["-vpf", "-vtf"].includes(flag))) {
+        hints.push("an older gltfpack may not know -vpf/-vtf (gltfpack -h lists the flags it knows): leave them out of --gltfpack-flags.");
+      }
+      throw new Error(`gltfpack failed (exit ${error.status ?? "?"}): ${command.join(" ")}\n${said}${hints.length ? `\n\nHint:\n- ${hints.join("\n- ")}` : ""}`);
+    }
+    const json = JSON.parse(readFileSync(packed, "utf8"));
+    const half = basename(file, ".gltf");
+    const binaries = (json.buffers || []).map((buffer) => (buffer.uri && !buffer.uri.startsWith("data:") ? readFileSync(join(work, decodeURIComponent(buffer.uri))) : null));
+    const textures = [];
+    mkdirSync(join(outDir, "textures"), { recursive: true });
+    for (const image of json.images || []) {
+      let bytes = null;
+      if (image.uri && !image.uri.startsWith("data:")) bytes = readFileSync(join(work, decodeURIComponent(image.uri)));
+      else if (Number.isInteger(image.bufferView)) {
+        // Taken out of the buffer: the image becomes a file (its bytes stay
+        // in the .bin, unreferenced - a few KB at most, gltfpack writes
+        // .gltf images as files).
+        const view = json.bufferViews[image.bufferView];
+        bytes = binaries[view.buffer].subarray(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
+        delete image.bufferView;
+      }
+      if (!bytes) continue;
+      const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/ktx2": "ktx2", "image/avif": "avif" }[image.mimeType]
+        || (image.uri ? image.uri.split(".").pop().toLowerCase() : "bin");
+      const uri = `textures/${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}.${ext}`;
+      writeFileSync(join(outDir, uri), bytes);
+      image.uri = uri;
+      textures.push({ uri, bytes: bytes.byteLength });
+    }
+    let own = 0;
+    (json.buffers || []).forEach((buffer, index) => {
+      if (!binaries[index]) return;
+      buffer.uri = `${half}${json.buffers.length > 1 ? `-${index}` : ""}.bin`;
+      writeFileSync(join(outDir, buffer.uri), binaries[index]);
+      own += binaries[index].byteLength;
+    });
+    const text = JSON.stringify(json);
+    writeFileSync(file, text);
+    return { own: own + text.length, textures };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 mkdirSync(outDir, { recursive: true });
 const shellFile = join(outDir, `${name}.shell.gltf`);
@@ -314,6 +400,8 @@ const insideFile = join(outDir, `${name}.inside.gltf`);
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const shell = await write(true, shellFile);
 const inside = await write(false, insideFile);
+let lighter = null;
+if (TEXTURE_LEVEL > 0) lighter = await textureLevel(shellFile, TEXTURE_LEVEL);
 const shellUris = new Set(shell.textures.map((texture) => texture.uri));
 const sum = (list) => list.reduce((total, texture) => total + texture.bytes, 0);
 const unique = outside.reduce((total, flags) => total + flags.length, 0);
@@ -322,3 +410,31 @@ const insideBytes = inside.own + sum(inside.textures.filter((texture) => !shellU
 console.log(`${name}: ${unique} triangles, ${(100 * outsideCount / Math.max(1, unique)).toFixed(1)}% seen from outside (${RAYS} rays), in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 console.log(`  outside: ${shellFile} with its textures, ${mb(shellBytes)}`);
 console.log(`  inside: ${insideFile}, ${mb(insideBytes)} more (the textures the outside has already are not read again); the model was ${mb(statSync(input).size)}`);
+if (lighter) console.log(`  outside with ${TEXTURE_LEVEL} px textures: ${lighter.file}, ${mb(lighter.bytes)} (the same .bin as the outside: ${mb(lighter.bin)} of it is read once for both)`);
+
+// The same .gltf with its images at `size` px: a new JSON naming the same
+// buffers, and smaller copies of the textures (named by their content).
+async function textureLevel(file, size) {
+  const json = JSON.parse(readFileSync(file, "utf8"));
+  const sharp = (await import("sharp")).default;
+  let bytes = 0;
+  for (const image of json.images || []) {
+    const ext = String(image.uri || "").split(".").pop().toLowerCase();
+    if (!image.uri || !["png", "jpg", "jpeg", "webp"].includes(ext)) {
+      if (image.uri) bytes += statSync(join(dirname(file), image.uri)).size;
+      continue;
+    }
+    let pipeline = sharp(readFileSync(join(dirname(file), image.uri))).resize(size, size, { fit: "inside", withoutEnlargement: true });
+    pipeline = ext === "png" ? pipeline.png({ compressionLevel: 9 }) : ext === "webp" ? pipeline.webp({ quality: 75 }) : pipeline.jpeg({ quality: 80 });
+    const small = await pipeline.toBuffer();
+    const uri = `textures/${createHash("sha256").update(small).digest("hex").slice(0, 16)}.${ext}`;
+    writeFileSync(join(dirname(file), uri), small);
+    image.uri = uri;
+    bytes += small.byteLength;
+  }
+  const bin = (json.buffers || []).reduce((sum, buffer) => sum + (buffer.uri ? statSync(join(dirname(file), buffer.uri)).size : 0), 0);
+  const out = file.replace(/\.gltf$/, `.t${size}.gltf`);
+  const text = JSON.stringify(json);
+  writeFileSync(out, text);
+  return { file: out, bytes: bytes + bin + text.length, bin };
+}

@@ -66,6 +66,7 @@ export function oneReadMode() {
 const ONE_READ_DEFAULT = "stream";
 
 export async function openOneForViewer(modelPath, file = null) {
+  loadStoredIndex();
   releaseContainerUrls();
   currentLog?.dispose();
   // The last file's download, if it still runs, stops.
@@ -91,19 +92,65 @@ export async function openOneForViewer(modelPath, file = null) {
   }
   currentSource = source;
   const one = await openOneContainer(source);
+  showPoster(one);
   // Streamed: as far as the coarsest level of every part shown (and what
   // lies before it: the preview, the scene), then the stream waits for
   // the finer levels to be asked for.
   if (source.want) {
-    const ends = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => {
-      const info = one.manifest.files?.[partLods(part)[0].path];
+    const first = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => partLods(part)[0].path);
+    const ends = first.map((path) => {
+      const info = one.manifest.files?.[path];
       return info ? info.offset + (info.length ?? info.size) : Infinity;
     });
     source.want(Math.max(0, ...ends));
+    // Read before (the browser's store has them): the stream stops now.
+    hasStoredParts(one, first).then((stored) => {
+      if (stored) source.want(0);
+    });
   }
   one.log = log;
   describeContainer(one, source);
   return one;
+}
+
+// The file's preview picture (`preview`, the first part in the file) over
+// the canvas while its coarsest level comes: on a slow line, something to
+// look at seconds sooner. Gone once the model is shown (hidePoster).
+let currentPoster = null;
+function showPoster(one) {
+  hidePoster();
+  const path = one.manifest.preview;
+  if (!path || !one.has(path) || !/^image\//.test(one.manifest.files?.[path]?.mediaType || "image/")) return;
+  const canvas = document.getElementById("MainCanvas");
+  const host = canvas?.parentElement;
+  if (!host) return;
+  const img = document.createElement("img");
+  img.className = "one-poster";
+  img.alt = "";
+  img.setAttribute("aria-hidden", "true");
+  Object.assign(img.style, {
+    position: "absolute", inset: "0", width: "100%", height: "100%", objectFit: "contain",
+    pointerEvents: "none", opacity: "0", transition: "opacity 0.3s ease", filter: "saturate(0.6) blur(1px)", zIndex: "1",
+  });
+  currentPoster = img;
+  readCached(one, path).then((data) => {
+    if (currentPoster !== img) return;
+    img.src = URL.createObjectURL(new Blob([data], { type: one.manifest.files?.[path]?.mediaType || "image/png" }));
+    img.onload = () => {
+      URL.revokeObjectURL(img.src);
+      if (currentPoster === img) img.style.opacity = "0.85";
+    };
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
+    host.appendChild(img);
+    one.log?.event(`${path}: the preview picture, until the model is shown`);
+  }).catch(() => {});
+}
+export function hidePoster() {
+  const img = currentPoster;
+  currentPoster = null;
+  if (!img) return;
+  img.style.opacity = "0";
+  setTimeout(() => img.remove(), 350);
 }
 
 // What the file holds, and what the same would be as ordinary files: each
@@ -133,6 +180,62 @@ function describeContainer(one, source) {
   log.event(`As ordinary files (each part's full file and the scene's files): ${sizeText(ordinary)} to download before the model can be used`);
 }
 
+// Parts kept in the browser's Cache Storage by their SHA-256 (one.json's
+// files[path].sha256): a file opened again, or another file with the same
+// part (a texture two files share), reads it from there, not the network.
+// Stored only when the bytes match their hash; parts over PART_STORE_LIMIT
+// are left out. ?oneCache=0 turns it off.
+const PART_STORE = "one4d-parts-v1";
+const PART_STORE_LIMIT = 256 * 1024 * 1024;
+const partStoreOn = () => typeof caches !== "undefined" && window.isSecureContext !== false
+  && new URLSearchParams(window.location.search).get("oneCache") !== "0";
+const partKey = (sha) => new URL(`/__one4d/part/${sha}`, window.location.origin).href;
+// The hashes in the store, listed once per file opened (storedIndex), so
+// a read checks a Set - waiting for the store on every read, while the page
+// is busy showing the model, cost over a second before the next level's
+// request went out.
+let storedIndex = null;
+function loadStoredIndex() {
+  if (!partStoreOn()) return Promise.resolve(new Set());
+  storedIndex = caches.open(PART_STORE)
+    .then((cache) => cache.keys())
+    .then((requests) => new Set(requests.map((request) => request.url.split("/").pop())))
+    .catch(() => new Set());
+  return storedIndex;
+}
+async function cachedPart(sha, { index = true } = {}) {
+  if (!sha || !partStoreOn()) return null;
+  if (index) {
+    // Not listed yet, or not there: read from the file at once.
+    const listed = storedIndex && await Promise.race([storedIndex, Promise.resolve(null)]);
+    if (!listed || !listed.has(sha)) return null;
+  }
+  try {
+    const hit = await (await caches.open(PART_STORE)).match(partKey(sha));
+    return hit ? new Uint8Array(await hit.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+function storePart(sha, data) {
+  if (!sha || !partStoreOn() || data.byteLength > PART_STORE_LIMIT) return;
+  // After the part is in use: hashing and storing take no time from it.
+  setTimeout(async () => {
+    try {
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      const hex = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (hex !== sha) return;
+      await (await caches.open(PART_STORE)).put(partKey(sha), new Response(data.slice(), { headers: { "Content-Type": "application/octet-stream" } }));
+    } catch {
+      // A full or unavailable store: the part is simply read again next time.
+    }
+  }, 0);
+}
+export const hasStoredParts = async (one, paths) => {
+  const listed = await (storedIndex || loadStoredIndex());
+  return paths.every((path) => listed.has(one.manifest.files?.[path]?.sha256));
+};
+
 // A level's bytes are kept once read (up to BYTE_CACHE_LIMIT for the
 // container): going back to a level read before reads nothing again. A
 // read under way is shared too: a level asked for while its prefetch is
@@ -141,7 +244,17 @@ const BYTE_CACHE_LIMIT = 512 * 1024 * 1024;
 function readCached(one, path) {
   one.byteCache ??= new Map();
   if (!one.byteCache.has(path)) {
-    const pending = one.readFile(path).then((data) => {
+    const sha = one.manifest.files?.[path]?.sha256;
+    const pending = cachedPart(sha).then((hit) => {
+      if (hit) {
+        one.log?.event(`${path}: ${sizeText(hit.byteLength)} from this browser's store (read before)`);
+        return hit;
+      }
+      return one.readFile(path).then((data) => {
+        storePart(sha, data);
+        return data;
+      });
+    }).then((data) => {
       (one.bytesReady ??= new Set()).add(path);
       one.cachedBytes = (one.cachedBytes || 0) + data.byteLength;
       if (one.cachedBytes > BYTE_CACHE_LIMIT) {
@@ -160,7 +273,9 @@ function readCached(one, path) {
 // next to it in the container), as container paths; none for a .glb.
 async function levelFiles(one, path) {
   if (extensionOf(path) !== "gltf") return [];
-  return gltfDependencies(path, await readCached(one, path)).filter((file) => one.has(file));
+  const files = gltfDependencies(path, await readCached(one, path)).filter((file) => one.has(file));
+  (one.levelFilesOf ??= new Map()).set(path, files);
+  return files;
 }
 // A level's bytes, with those of the files its .gltf names: read together
 // (what a prefetch reads too).
@@ -189,14 +304,90 @@ async function levelUrl(one, path, data) {
 export function shownParts(manifest) {
   const primary = primaryPart(manifest);
   const parts = (manifest.parts || []).filter((part) => ONE_PART_KINDS.includes(part.kind)
-    && ["mesh", "points", "splats"].includes(part.kind) && part.hidden !== true);
+    && ["mesh", "points", "splats", "tiles"].includes(part.kind) && part.hidden !== true);
   return [primary, ...parts.filter((part) => part !== primary)].filter(Boolean);
+}
+
+// stepToward: a finer level that comes within this many seconds is gone to
+// directly; else an intermediate level, if one comes within this share of
+// the finer one's time.
+// (The speed is measured on the first reads, small ones: on a fast line
+// it comes out low, hence a generous limit.)
+const DIRECT_SECONDS = 15;
+const INTERMEDIATE_SHARE = 0.25;
+// ... and only if it costs at most this share of the finer level's bytes:
+// the wait for the finer level grows by that much at most (measured: a
+// 6.4 MB intermediate before a 38.7 MB level made the latter 7 s later on
+// 4G).
+const INTERMEDIATE_BYTES = 0.1;
+
+// A level's bytes still to read (as stored: deflated or not). A .gltf's
+// files: those not read yet, once its JSON is in; before, the level's
+// `bytes` in one.json (the writer counts them).
+function levelBytes(one, lod) {
+  const stored = (file) => one.manifest.files?.[file]?.length ?? one.manifest.files?.[file]?.size ?? 0;
+  const path = lod.path;
+  if (extensionOf(path) !== "gltf") return one.bytesReady?.has(path) ? 0 : stored(path);
+  const files = one.levelFilesOf?.get(path);
+  if (!files) return Number.isFinite(lod.bytes) ? lod.bytes : stored(path);
+  return [path, ...files].reduce((sum, file) => sum + (one.bytesReady?.has(file) ? 0 : stored(file)), 0);
 }
 
 // A part loaded later (`load: "later"`, e.g. a building's inside): not
 // shown at first; read once the other parts have the levels the view calls
 // for, or at once when the camera goes inside them.
 export const isDeferred = (part) => part?.load === "later";
+
+// A file whose one shown part is a tileset (`kind: "tiles"`, a 3D Tiles
+// tileset.json) or a Potree 2 point cloud (`kind: "points"`, its
+// metadata.json): shown by the viewer's streaming renderer (tiles.js),
+// reading only the tiles the camera needs from the container. null for any
+// other file.
+export function tiledPartOf(manifest) {
+  const parts = shownParts(manifest).filter((part) => !isDeferred(part));
+  if (parts.length !== 1) return null;
+  const [part] = parts;
+  const path = partLods(part).at(-1)?.path || "";
+  if (part.kind === "tiles" && /\.json$/i.test(path)) return { part, path, format: "3dtiles" };
+  if (part.kind === "points" && /(^|\/)metadata\.json$/i.test(path)) return { part, path, format: "potree" };
+  return null;
+}
+
+// The URL a tileset in a container is opened at, under the page's own
+// origin (relative URLs in it resolve as on a server); the plugin below
+// answers every request under it from the container.
+export function containerTilesUrl(one, path) {
+  one.tilesPrefix ??= `${window.location.origin}/__one4d/${Math.random().toString(36).slice(2)}/`;
+  return one.tilesPrefix + path.split("/").map(encodeURIComponent).join("/");
+}
+
+// A 3d-tiles-renderer plugin: requests under the container's prefix read
+// from it - a whole file (tileset.json, a tile, metadata.json), or the
+// byte range a Potree reader asks of octree.bin and hierarchy.bin (from
+// the archive itself when the file is stored: one Range request).
+export function containerTilesPlugin(one) {
+  return {
+    name: "ONE4D_CONTAINER",
+    fetchData(url, options = {}) {
+      const prefix = one.tilesPrefix;
+      if (!prefix || !String(url).startsWith(prefix)) return null;
+      const path = String(url).slice(prefix.length).split(/[?#]/)[0].split("/").map(decodeURIComponent).join("/");
+      return (async () => {
+        if (!one.has(path)) return new Response(null, { status: 404 });
+        const headers = options.headers instanceof Headers ? Object.fromEntries(options.headers) : (options.headers || {});
+        const range = /bytes=(\d+)-(\d*)/.exec(headers.Range || headers.range || "");
+        if (range) {
+          const size = one.manifest.files?.[path]?.size ?? 0;
+          const start = Number(range[1]);
+          const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+          const bytes = await one.readRange(path, start, end - start + 1);
+          return new Response(bytes, { status: 206, headers: { "Content-Range": `bytes ${start}-${start + bytes.byteLength - 1}/${size}` } });
+        }
+        return new Response(await readCached(one, path), { status: 200, headers: { "Content-Type": one.manifest.files?.[path]?.mediaType || "application/octet-stream" } });
+      })();
+    },
+  };
+}
 
 export const needsWebGL = (manifest) => shownParts(manifest).some((part) => part.kind !== "mesh");
 
@@ -286,8 +477,9 @@ function isShown(object) {
 }
 
 // The parts and the levels they show, and roots built for other levels.
-// `loaders` as for buildLevel.
-export function createOneLod(one, loaders) {
+// `loaders` as for buildLevel. `sectioned()`: whether a section cuts the
+// model now (the inside shows: parts loaded later come in at once).
+export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
   const parts = shownParts(one.manifest);
   if (!parts.length) throw new Error("The .one4d file has no part this viewer shows (mesh, points, splats)");
   // part id -> { level, object } of the root shown.
@@ -334,18 +526,67 @@ export function createOneLod(one, loaders) {
         sphereOf.set(part.id, box.getBoundingSphere(new THREE.Sphere()));
       });
     },
-    // The bytes of the next finer level of every part, fetched now in the
+    // The level to build now on the way to `wanted`: a finer level whose
+    // bytes would come soon (under DIRECT_SECONDS at `speed`, bytes per
+    // millisecond) is gone to at once; a slower one goes through the finest
+    // intermediate level that comes in under INTERMEDIATE_SHARE of its
+    // time - something better soon, without downloading every level.
+    stepToward(wanted, speed) {
+      return parts.map((part, index) => {
+        const current = shown.get(part.id)?.level ?? 0;
+        const target = wanted[index];
+        if (target <= current + 1 || !(speed > 0)) return target;
+        const lods = partLods(part);
+        const bytes = (level) => levelBytes(one, lods[level]);
+        const seconds = (level) => bytes(level) / speed / 1000;
+        const finest = seconds(target);
+        if (finest <= DIRECT_SECONDS) return target;
+        for (let level = target - 1; level > current; level -= 1) {
+          if (seconds(level) <= finest * INTERMEDIATE_SHARE && bytes(level) <= bytes(target) * INTERMEDIATE_BYTES) return level;
+        }
+        return target;
+      });
+    },
+    // The bytes of the level each part goes to next, fetched now in the
     // background (readCached): the download overlaps the camera's intro
-    // flight, and the level is ready once the camera calls for it.
-    // `only`: these parts (the primary one at once, the rest once the
-    // scene - its timeline - says which are shown); parts hidden now are
-    // left until they show.
-    prefetchNext({ only = null } = {}) {
-      return Promise.all(parts.map((part) => {
+    // flight, and the level is ready once the camera calls for it. With a
+    // camera, the level the view calls for (stepToward); without, the next
+    // finer one. `only`: these parts (the primary one at once, the rest
+    // once the scene - its timeline - says which are shown); parts hidden
+    // now are left until they show.
+    // Every part's bytes at `levels` (readLevel): what a prefetch reads.
+    readLevels(levels) {
+      return Promise.all(parts.map((part, index) => {
+        const level = levels[index];
+        if (!(level >= 0)) return null;
+        const path = partLods(part)[level]?.path;
+        if (!path) return null;
+        return (part.kind === "mesh" ? readLevel(one, path) : readCached(one, path)).catch(() => null);
+      }));
+    },
+    // On the way to `wanted` through `target`: the wanted levels' bytes
+    // start as soon as the target's are in - the line never waits for a
+    // level to be built.
+    chainReads(target, wanted) {
+      if (!this.differs(wanted) || target.every((level, index) => level === wanted[index])) return;
+      this.readLevels(target).then(() => this.readLevels(wanted));
+    },
+    prefetchNext({ only = null, camera = null, viewHeight = 0, speed = 0 } = {}) {
+      const wantedNow = camera ? this.wanted(camera, viewHeight) : null;
+      const targets = wantedNow ? this.stepToward(wantedNow, speed) : null;
+      if (targets) {
+        const limited = (levels) => levels.map((level, index) => (!only || only.includes(parts[index].id) ? level : -1));
+        this.chainReads(limited(targets), limited(wantedNow));
+        const way = `Way to the levels the view calls for: ${parts.map((part, index) => (targets[index] !== wantedNow[index] ? `${part.id} ${targets[index]} then ${wantedNow[index]}` : `${part.id} ${wantedNow[index]} directly`)).join(", ")}${speed > 0 ? ` (line ≈ ${((speed * 8000) / 1e6).toFixed(1)} Mb/s)` : ""}`;
+        if (way !== one.lastWay) one.log?.event(way);
+        one.lastWay = way;
+      }
+      return Promise.all(parts.map((part, index) => {
         if (only && !only.includes(part.id)) return null;
         if (!isShown(shown.get(part.id)?.object)) return null;
         const lods = partLods(part);
-        const next = (shown.get(part.id)?.level ?? 0) + 1;
+        const current = shown.get(part.id)?.level ?? 0;
+        const next = targets && targets[index] > current ? targets[index] : current + 1;
         if (next >= lods.length || one.byteCache?.has(lods[next].path)) return null;
         const info = one.manifest.files?.[lods[next].path];
         one.log?.event(`${part.id}: level ${next} prefetching in the background (${sizeText(info?.length ?? info?.size ?? 0)})`);
@@ -382,10 +623,11 @@ export function createOneLod(one, loaders) {
       if (waiting.length) {
         const settled = parts.every((part, index) => isDeferred(part) || levels[index] === (shown.get(part.id)?.level ?? -1));
         const inside = parts.some((part) => !isDeferred(part) && boxOf.get(part.id)?.containsPoint(camera.position));
-        if (settled || inside) {
+        const cut = !inside && sectioned();
+        if (settled || inside || cut) {
           waiting.filter((part) => !released.has(part.id)).forEach((part) => {
             released.add(part.id);
-            one.log?.event(`${part.id}: loading now (${inside ? "the camera is inside" : "the rest is in"})`);
+            one.log?.event(`${part.id}: loading now (${inside ? "the camera is inside" : cut ? "a section shows the inside" : "the rest is in"})`);
           });
         }
         parts.forEach((part, index) => {
@@ -393,6 +635,13 @@ export function createOneLod(one, loaders) {
         });
       }
       return levels;
+    },
+    // Parts loaded later the view calls for now (wanted() releases them):
+    // their bytes fetched right away, built at the next step.
+    watchDeferred(camera, viewHeight) {
+      const before = released.size;
+      const levels = this.wanted(camera, viewHeight);
+      if (released.size > before) this.readLevels(levels.map((level, index) => (released.has(parts[index].id) ? level : -1)));
     },
     // The level one part's size on screen calls for.
     wantedOf(part, camera, viewHeight) {

@@ -35,6 +35,10 @@
 // altar, pillars and coffered ceiling, the floors and stairs.
 //
 //   node scripts/build-pagoda-one.mjs --inside [out.one4d]
+//   GLTFPACK_BIN=/path/to/gltfpack node scripts/build-pagoda-one.mjs --inside
+//     the halves packed by gltfpack from the JPEG model, KTX2 textures (-tc),
+//     as Pagoda-progressive.glb itself is made; GLTFPACK_FLAGS="..." for
+//     other flags (a gltfpack without BasisU: "-cc -kn -km -ke")
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -378,13 +382,17 @@ async function mainInside() {
   // their .bin, and their textures, named by their content, in textures/.
   const dir = mkdtempSync(join(tmpdir(), "pagoda-inside-"));
   try {
-    execFileSync(process.execPath, ["scripts/one-shell.mjs", viewerPath(MODEL), "--out", dir], { stdio: ["ignore", "inherit", "ignore"] });
+    const gltfpack = process.env.GLTFPACK_BIN;
+    execFileSync(process.execPath, gltfpack
+      ? ["scripts/one-shell.mjs", "viewer/examples/pagoda/Pagoda.glb", "--out", dir, "--gltfpack", gltfpack, "--gltfpack-flags", process.env.GLTFPACK_FLAGS || "-cc -kn -km -ke -vpf -vtf -tc"]
+      : ["scripts/one-shell.mjs", viewerPath(MODEL), "--out", dir], { stdio: ["ignore", "inherit", "inherit"] });
     const files = {
       "mesh/Pagoda-progressive.preview.glb": read("viewer/examples/pagoda/Pagoda-progressive.preview.glb"),
       "meta/preview.png": read("viewer/examples/gallery/pagoda/Pagoda-progressive_side45.png"),
     };
-    const shell = "Pagoda-progressive.shell.gltf";
-    const inside = "Pagoda-progressive.inside.gltf";
+    const source = gltfpack ? "Pagoda" : "Pagoda-progressive";
+    const shell = `${source}.shell.gltf`;
+    const inside = `${source}.inside.gltf`;
     for (const name of [shell, inside]) {
       const bytes = read(join(dir, name));
       files[`mesh/${name}`] = bytes;

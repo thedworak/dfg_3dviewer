@@ -159,10 +159,12 @@ async function inspect(path) {
   console.log("  parts:");
   manifest.parts.forEach((part) => {
     const lods = partLods(part);
-    console.log(`    ${part.id} (${part.kind}${part.role ? `, ${part.role}` : ""}${part.certainty != null ? `, certainty ${part.certainty}` : ""})`);
+    console.log(`    ${part.id} (${part.kind}${part.role ? `, ${part.role}` : ""}${part.load ? `, loaded ${part.load}` : ""}${part.certainty != null ? `, certainty ${part.certainty}` : ""})`);
     lods.forEach((lod, index) => {
       const size = manifest.files?.[lod.path]?.size;
-      console.log(`      ${lods.length > 1 ? `LoD ${index}: ` : ""}${lod.path}${size != null ? `  ${formatSize(size)}` : ""}`);
+      // A .gltf level: its bytes in the file with the files it names.
+      const withFiles = Number.isFinite(lod.bytes) ? `  ${formatSize(lod.bytes)} with its files (in the file)` : "";
+      console.log(`      ${lods.length > 1 ? `LoD ${index}: ` : ""}${lod.path}${withFiles || (size != null ? `  ${formatSize(size)}` : "")}`);
     });
   });
   if (manifest.timeline?.stages?.length) {

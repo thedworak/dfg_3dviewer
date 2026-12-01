@@ -328,6 +328,46 @@ stops after each level and goes on for the next.
 The IFC example house (AC20-FZK-Haus) shows the same at its own scale:
 its outside is 0.20 MB of 1.20 MB (15% of the triangles).
 
+## Fewer levels, shared files, the outside first (2026-11-30)
+
+The Wołpa synagogue once more, one run per network, from the first
+request to the finest level of what is seen (for the split files: the
+outside; the inside comes after it):
+
+- **levels chosen by the line**: the 4-level file of the sections above
+  (0.32 MB, 1.25 MB, 6.7 MB, 38.7 MB), the viewer now leaving out the
+  intermediate levels that would not pay (docs/one-format.md, *Not every
+  level is read*);
+- **outside first**: its finest level the outside alone, the inside a part
+  loaded later (*Outside first, inside later*);
+- **outside first, small textures before sharp ones**: `[0.32 MB, the
+  outside with 512 px textures (2.97 MB), the outside]` - the last two
+  share their 1.27 MB `.bin`, so the finest level adds only its textures
+  (`one-shell.mjs --texture-level 512`).
+
+| Network | GLB | Before | Levels chosen by the line | Outside first | Outside first, small textures first | Inside in too (last) |
+|---|---:|---:|---:|---:|---:|---:|
+| 50 Mb/s | 11.1 s | 15.6 s | 14.9 s | 12.2 s | **10.9 s** | 17.6 s |
+| 10 Mb/s | 37.0 s | 41.9 s | 40.5 s | **27.1 s** | 27.6 s | 44.2 s |
+| 4G | 40.4 s | 45.6 s | 44.6 s | **29.1 s** | 29.2 s | 47.7 s |
+| 3G | 3 min 28 s | 4 min 14 s | 4 min 15 s | **2 min 13 s** | 2 min 13 s | 3 min 37 s |
+| Slow 3G | 13 min 38 s | 16 min 35 s | 16 min 26 s | 8 min 27 s | **8 min 25 s** | 13 min 44 s |
+
+(The "levels chosen by the line" column on 50 Mb/s-4G is from a second
+series, after the rule "an intermediate level costs at most 10% of the
+finer one's bytes"; on 3G and Slow 3G it chooses as before.)
+
+- With the outside first, what is seen is in full detail sooner than from
+  the GLB on every network - 2% on 50 Mb/s, 38% on Slow 3G. The inside
+  follows: everything is in 6-7 s after the GLB on the fast lines, within
+  1-4% of it on 3G and Slow 3G.
+- The small-textures level costs nothing and shows the full geometry
+  early: on 50 Mb/s it is the fastest way to the finest outside (24.4 MB
+  read, against 29.2 MB through the old intermediate levels).
+- Choosing the levels by the line saves 6-8 MB on fast lines and gains
+  0.7-1.4 s; on slow ones it changes nothing: the finest level's bytes
+  are the wait.
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The

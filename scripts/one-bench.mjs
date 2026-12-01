@@ -25,7 +25,10 @@
 //     [--model viewer/examples/pagoda/Pagoda-progressive.glb]
 //     [--profiles fast,10m,4g,3g,slow3g] [--scenarios glb,one4d-deflate] [--json out.json]
 //     [--tiny model.tiny.glb] [--until shown]
-//     [--shell out/model.shell.gltf --inside out/model.inside.gltf]
+//     [--shell out/model.shell.gltf --inside out/model.inside.gltf [--shell-lighter out/model.shell.t512.gltf]]
+//   --shell-lighter (one-shell.mjs --texture-level): one4d-shell-tex, levels
+//   [tiny, the outside with small textures, the outside] sharing one .bin,
+//   the inside later - no preview or compressed model in between.
 //   --shell/--inside (scripts/one-shell.mjs): one4d-shell, the
 //   one4d-tiny-stream file (or one4d-stream without --tiny) with its
 //   finest level only the outside, the inside a part loaded later; "inside
@@ -64,6 +67,7 @@ const TINY = args.tiny ? resolve(args.tiny) : null;
 const LEVELS = FULL ? 3 : 2;
 const SHELL = args.shell ? resolve(args.shell) : null;
 const INSIDE = args.inside ? resolve(args.inside) : null;
+const SHELL_LIGHTER = args["shell-lighter"] ? resolve(args["shell-lighter"]) : null;
 // A .gltf and the files it names, as container paths under mesh/.
 function gltfWithFiles(file) {
   const folder = dirOf(file);
@@ -147,6 +151,19 @@ async function prepare() {
     delete shellParts[finest];
     const { bytes: shelled } = await writeOneContainer(shellManifest, shellParts, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
     writeFileSync(join(BENCH_DIR, `${name}-shell.one4d`), shelled);
+    if (SHELL_LIGHTER) {
+      const lighter = gltfWithFiles(SHELL_LIGHTER);
+      const texManifest = {
+        ...shellManifest,
+        parts: [
+          { ...shellManifest.parts[0], lods: [...(TINY ? [`mesh/${name}.tiny.glb`] : []), lighter.path, shell.path] },
+          shellManifest.parts[1],
+        ],
+      };
+      const texParts = { ...(TINY ? { [`mesh/${name}.tiny.glb`]: new Uint8Array(readFileSync(TINY)) } : {}), ...lighter.files, ...shell.files, ...inside.files };
+      const { bytes: textured } = await writeOneContainer(texManifest, texParts, { deflate: (data) => new Uint8Array(deflateRawSync(data, { level: 9 })) });
+      writeFileSync(join(BENCH_DIR, `${name}-shell-tex.one4d`), textured);
+    }
   }
   return { full, preview, one: bytes, oneDeflated: deflated, zip: readFileSync(join(BENCH_DIR, `${name}.zip`)) };
 }
@@ -164,6 +181,9 @@ const ALL_SCENARIOS = [
   ] : []),
   ...(SHELL && INSIDE ? [
     { id: "one4d-shell", label: `.one4d, ${LEVELS + (TINY ? 1 : 0)} LoD, the finest only the outside, the inside later, one stream`, model: `/examples/one-bench/${name}-shell.one4d`, query: "&oneRead=stream", inside: true },
+  ] : []),
+  ...(SHELL && INSIDE && SHELL_LIGHTER ? [
+    { id: "one4d-shell-tex", label: `.one4d, ${TINY ? 3 : 2} LoD: ${TINY ? "light level, " : ""}the outside with small textures, then its sharp textures; the inside later`, model: `/examples/one-bench/${name}-shell-tex.one4d`, query: "&oneRead=stream", inside: true },
   ] : []),
 ];
 // --scenarios glb,one4d-deflate: only these (all by default).

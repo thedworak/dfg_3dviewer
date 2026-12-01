@@ -150,14 +150,14 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | Field | Meaning |
 |---|---|
 | `id` | Unique in the file. The viewer names the part's root node `one-<id>`. |
-| `kind` | `mesh` (glTF/GLB), `points` (LAS/LAZ/COPC), `splats` (SPZ, PLY, SPLAT, KSPLAT, SOG). Reserved: `image`, `audio`, `data`. A reader skips kinds it does not know. |
+| `kind` | `mesh` (glTF/GLB), `points` (LAS/LAZ, or a Potree 2 cloud: its `metadata.json`), `splats` (SPZ, PLY, SPLAT, KSPLAT, SOG), `tiles` (a 3D Tiles tileset: its `tileset.json`). Reserved: `image`, `audio`, `data`. A reader skips kinds it does not know. |
 | `role` | `primary`: the part shown first and named in the order of the entries. |
 | `path` or `lods` | One file, or the levels of detail from the **coarsest to the finest**. A level is a path or `{ path, triangles?, points?, geometricError?, screenSize? }` (see *Levels of detail*). |
 | `label` | A readable name. |
 | `certainty` | The part's level on the certainty scale (its `code`, or a number). |
 | `transform` | Optional 4×4 column-major matrix placing the part in the file's space. |
 | `hidden` | `true`: kept in the file, not shown at first. |
-| `load` | `"later"`: written after every other part's levels, and loaded once the other parts have the levels the view calls for - or at once when the camera goes inside them. For what is not seen from outside: a building's inside (see *Outside first, inside later*). |
+| `load` | `"later"`: written after every other part's levels, and loaded once the other parts have the levels the view calls for - or at once when the camera goes inside them or a section cuts the model. For what is not seen from outside: a building's inside (see *Outside first, inside later*). |
 | `metadata` | The part's own metadata (its source, capture date, method...). |
 | `properties` | A building's element properties: the `<name>_ifc.json` the IFC conversion writes (the viewer's BIM tools: click an element, see its property sets). |
 | `lighting` | Splats only: their lighting volume (`<name>.light`, what the server builds next to an uploaded splat capture). |
@@ -183,10 +183,40 @@ A level is left for a coarser one only below 70% of its threshold, so a
 camera at the edge does not make it flicker. Parts that keep their level
 are not loaded again, and the bytes of a level read once stay in memory
 (up to 512 MB per file): going back to a level costs no download. As soon
-as the coarse levels are shown, the next finer level of every part starts
+as the coarse levels are shown, the level the view calls for starts
 downloading in the background, while the camera's intro flight runs; a
 level asked for while it is still downloading waits for that download
 instead of starting another.
+
+**Not every level is read.** The viewer measures the line on the file's
+first reads. A level the view calls for that comes within 15 s is gone to
+directly; a slower one is reached through the finest intermediate level
+that comes within a quarter of its time and costs at most a tenth of its
+bytes - something better soon, the wait for the finer level at most 10%
+longer - and the finer level's bytes start the moment the intermediate
+one's are in. On 50 Mb/s the Wołpa synagogue goes from its 0.32 MB level
+straight to the 38.7 MB one; on 10 Mb/s and 4G it shows its 1.2 MB
+preview on the way and leaves out the 6.4 MB level (6-8 MB fewer read,
+the finest level 0.7-1.4 s sooner). A `.gltf` level's size in `one.json` (`bytes`, written by the
+writer) counts the files it names.
+
+**Levels that share their files.** A `.gltf` level names its buffers and
+textures as files of the container; two levels naming the same file read
+it once. `scripts/one-shell.mjs --texture-level 512` writes, beside the
+outside, the outside again with 512 px textures and the same `.bin`: the
+level before the finest has the full geometry, and the finest adds only
+its sharp textures (the Wołpa synagogue: 2.97 MB, of which the 1.27 MB
+geometry is not read again).
+
+**Read before, read from the browser.** Every part read is kept in the
+browser's Cache Storage under its SHA-256 (`files[…].sha256`), once its
+bytes match it: a file opened again - or another file with the same part,
+a texture two files share - reads it from there (`?oneCache=0` turns
+this off). When level 0 is there already, the stream stops at one.json.
+
+**The preview picture first.** `preview` (an image, written first in
+the file) is shown over the canvas while level 0 comes, and fades when
+the model is on screen.
 
 **Keep level 0 light.** The model can be used once its coarsest level
 has arrived, so that level's size is the wait: a few hundred KB (a few
@@ -316,12 +346,35 @@ node scripts/one-pack.mjs verify pagoda.one4d    # CRC-32 and SHA-256 of every e
 node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 ```
 
+## Tiles and Potree clouds
+
+A part of kind `tiles` (a 3D Tiles tileset: `tileset.json` and its
+tiles, b3dm, pnts, glb...) or `points` naming a Potree 2 `metadata.json`
+(with its `hierarchy.bin` and `octree.bin`) is shown by the viewer's
+streaming renderer, as from a server: only the tiles, or the octree nodes,
+the camera needs are read from the container - a node of `octree.bin` is
+a range of the file, as the writer keeps `octree.bin`, `hierarchy.bin`
+and `.copc.laz` stored (never deflated) for that. For photogrammetry too
+big to read whole (Malbork Castle), a tileset made by a tiler (e.g.
+Obj2Tiles, Cesium's) packed as one file:
+
+```json
+"parts": [{ "id": "castle", "kind": "tiles", "role": "primary", "path": "tiles/tileset.json" }]
+```
+
+Tiles must carry their textures (b3dm, glb): a glTF tile naming outside
+images is not read from the container. A file shown this way has that one
+part (with a scene manifest and its files beside it).
+
 ## What this version does not do yet
 
 - Upload: the server does not accept `.one4d` files yet; the viewer opens
   them from the device or by URL.
-- Streaming of a COPC hierarchy by range from inside the container,
-  levels that refine one another instead of replacing one another.
+- COPC (`.copc.laz`) read by range: a point cloud streamed node by node
+  is a Potree 2 cloud for now (see *Tiles and Potree clouds*).
+- Levels that refine the geometry itself (progressive meshes, meshlets):
+  levels share files (*Levels that share their files*), not triangles.
+- A tiler of its own: tilesets come from the tools that make them.
 - ZIP64 (files over 4 GB), signatures.
 
 ## The example: the Pagoda in one file
@@ -344,13 +397,17 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 `node scripts/build-pagoda-one.mjs --4d`) is the 4D model alone: its two
 levels and its timeline - the quick look, on a phone too.
 
-`viewer/examples/pagoda/Pagoda_Inside.one4d` (3.5 MB,
-`node scripts/build-pagoda-one.mjs --inside`) is today's model outside
-first (*Outside first, inside later*): the preview, then the outside in
-full detail (79% of the triangles, 2.5 MB), then the inside - the altar,
-pillars and coffered ceiling, the floors and stairs, 0.24 MB more - once
-the outside is in, or as soon as the camera goes inside. The pagoda is
-mostly outside, so it gains little: it shows how the inside comes.
+`viewer/examples/pagoda/Pagoda_Inside.one4d` (3.4 MB,
+`GLTFPACK_BIN=/path/to/gltfpack node scripts/build-pagoda-one.mjs --inside`:
+the halves packed by gltfpack from the JPEG model, KTX2 textures) is
+today's model outside first (*Outside first, inside later*): the preview,
+then the outside in full detail (79% of the triangles, 2.44 MB - the whole
+model is 3.14 MB), then the inside - the altar, pillars and coffered
+ceiling, the floors and stairs, 0.22 MB more - once the outside is in, as
+soon as the camera goes inside, or when a section cuts the model. Without
+gltfpack the script packs with glTF-Transform (2.53 MB and 0.24 MB). The
+pagoda is mostly outside, so it gains little: it shows how the inside
+comes.
 
 The example list offers them as "The One" in the Pagoda's group
 (`manifests/pagoda-aim3d-local-one.json`, `-one-4d.json` and

@@ -25,7 +25,8 @@ export const ONE_ALIGNMENT = 64;
 // Extra field ID of the alignment padding ("NO" little-endian: 0x4F4E).
 const PADDING_EXTRA_ID = 0x4f4e;
 // The part kinds this version defines; others are kept and skipped.
-export const ONE_PART_KINDS = ["mesh", "points", "splats", "image", "audio", "data"];
+// tiles: a 3D Tiles tileset (its tileset.json, its tiles beside it).
+export const ONE_PART_KINDS = ["mesh", "points", "splats", "tiles", "image", "audio", "data"];
 
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
@@ -507,6 +508,19 @@ export async function openOneContainer(source, { inflate = platformInflate, dire
     problems,
     has: (path) => entries.has(normalizePath(path)),
     readFile,
+    // `length` bytes of a file from `start`: straight from the archive
+    // when the file is stored (a Range request reads only those), else from
+    // the whole file. What a 3D Tiles or Potree reader asks of its octree.
+    async readRange(path, start, length) {
+      const entry = entries.get(normalizePath(path));
+      if (!entry) throw new Error(`${path}: not in the container`);
+      const end = Math.min(start + length, entry.size);
+      if (entry.method === 0) {
+        await ensureDataOffset(entry);
+        return source.read(entry.dataOffset + start, Math.max(0, end - start));
+      }
+      return (await readEntry(entry)).subarray(start, end);
+    },
     async readText(path) {
       return utf8Decoder.decode(await readFile(path));
     },
@@ -687,6 +701,9 @@ export function containerOrder(manifest, paths, filesOf = () => []) {
 // Formats compressed already: not tried. Others (a GLB without Meshopt or
 // Draco, JSON, LAS...) are deflated when it pays (DEFLATE_GAIN).
 const COMPRESSED = /\.(laz|spz|sog|rad|png|jpe?g|webp|avif|gif|mp3|ogg|oga|opus|m4a|aac|weba|flac|zip|gz|br|zst)$/i;
+// Read by range, a node at a time (Potree 2's octree and hierarchy, COPC):
+// kept stored, so a range of the file is a range of the archive.
+const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz)$/i;
 // Deflated only when it saves at least this share.
 const DEFLATE_GAIN = 0.1;
 
@@ -722,7 +739,7 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
   for (const path of order) {
     const data = byPath[path];
     let body = data;
-    if (deflate && !COMPRESSED.test(path) && data.byteLength > 256) {
+    if (deflate && !COMPRESSED.test(path) && !READ_BY_RANGE.test(path) && data.byteLength > 256) {
       const packed = await deflate(data);
       if (packed.byteLength <= data.byteLength * (1 - DEFLATE_GAIN)) body = packed;
     }
@@ -736,7 +753,21 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
       ...(body !== data ? { length: body.byteLength, compression: "deflate" } : {}),
     };
   }
-  const finalManifest = { ...manifest, files: fileInfo };
+  // A .gltf level's bytes with the files it names (`bytes`): what a reader
+  // weighs a level by before it has read the level's JSON.
+  const storedBytes = (path) => fileInfo[path]?.length ?? fileInfo[path]?.size ?? 0;
+  const parts = (manifest.parts || []).map((part) => {
+    if (!partLods(part).some((lod) => /\.gltf$/i.test(lod.path || ""))) return part;
+    const lods = partLods(part).map((lod) => {
+      if (!/\.gltf$/i.test(lod.path || "")) return lod;
+      const clean = normalizePath(lod.path);
+      const files = [clean, ...gltfDependencies(clean, byPath[clean])];
+      return { ...lod, bytes: [...new Set(files)].reduce((sum, path) => sum + storedBytes(path), 0) };
+    });
+    const { path, ...rest } = part;
+    return { ...rest, lods };
+  });
+  const finalManifest = { ...manifest, ...(manifest.parts ? { parts } : {}), files: fileInfo };
   const problems = validateOneManifest(finalManifest, new Set(paths));
   const errors = problems.filter((problem) => problem.level === "error");
   if (errors.length) throw new Error(`Invalid manifest:\n${errors.map((problem) => `- ${problem.message}`).join("\n")}`);

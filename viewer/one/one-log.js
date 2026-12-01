@@ -168,18 +168,20 @@ export function createOneLog(name, url = null) {
   // Bytes per millisecond while requests were under way (their union): from
   // the browser's Resource Timing - network times only, not the moments the
   // page was busy parsing a model - else from the reads as this log saw them.
+  // The reads this log heard of come first: a stream stopped on purpose
+  // (after level 0) reads in Resource Timing as a few bytes over a long
+  // time. The first read carries the round trip; without it, the rest
+  // measure the line itself.
   function speed() {
+    if (reads.length) return Math.max(unionSpeed(reads), reads.length > 1 ? unionSpeed(reads.slice(1)) : 0);
     const timed = url && performance.getEntriesByName
       ? performance.getEntriesByName(url).filter((entry) => entry.responseEnd > 0 && (entry.encodedBodySize || entry.transferSize))
       : [];
-    if (timed.length) {
-      return unionSpeed(timed.map((entry) => ({
-        start: entry.requestStart || entry.startTime,
-        end: entry.responseEnd,
-        bytes: entry.encodedBodySize || entry.transferSize,
-      })));
-    }
-    return unionSpeed(reads);
+    return timed.length ? unionSpeed(timed.map((entry) => ({
+      start: entry.requestStart || entry.startTime,
+      end: entry.responseEnd,
+      bytes: entry.encodedBodySize || entry.transferSize,
+    }))) : 0;
   }
 
   function unionSpeed(items) {
@@ -279,6 +281,8 @@ export function createOneLog(name, url = null) {
       race.coarseBytes = coarse;
       race.fineBytes = fine;
     },
+    // The line's speed as measured so far, bytes per millisecond (0: none).
+    speed,
     shown() {
       race.shownAt = now();
       race.shownBytes = race.oneBytes;

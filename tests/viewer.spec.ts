@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
+import zlib from 'zlib';
 import { validateAIM3DManifest } from '../viewer/manifesto/aim3dviewer-validation.js';
 import { inspectAIM3DManifest, manifestFeatureIcons } from '../viewer/manifesto/manifest-inspection.js';
 import { retargetManifest } from '../viewer/manifesto/retarget-manifest.js';
@@ -11256,6 +11257,79 @@ test('.one4d outside first, inside later: a .gltf part with its files, written a
   expect(log.some((line) => /inside: loading now \(the rest is in\)/.test(line))).toBe(true);
 });
 
+test('.one4d writer: range-read files kept stored, a range read from the archive, a .gltf level weighed with its files', async () => {
+  const octree = new Uint8Array(200_000).map((_, i) => i % 7);
+  const { bytes, manifest } = await writeOneContainer({
+    format: 'one', version: '0.1',
+    parts: [
+      { id: 'scan', kind: 'points', role: 'primary', path: 'cloud/metadata.json' },
+      { id: 'inside', kind: 'mesh', load: 'later', lods: ['mesh/inside.gltf'] },
+    ],
+  }, { 'cloud/metadata.json': new TextEncoder().encode('{"version":"2.0"}'), 'cloud/octree.bin': octree, ...(await insideGltf()) },
+  { deflate: (data) => new Uint8Array(zlib.deflateRawSync(data)) });
+  // Deflate would gain much here; the octree stays stored all the same.
+  expect(manifest.files['cloud/octree.bin'].compression).toBeUndefined();
+  const one = await openOneContainer(bufferSource(bytes));
+  expect([...(await one.readRange('cloud/octree.bin', 1000, 50))]).toEqual([...octree.subarray(1000, 1050)]);
+  const lod = manifest.parts.find((part) => part.id === 'inside').lods[0];
+  const stored = (path) => manifest.files[path].length ?? manifest.files[path].size;
+  expect(lod.bytes).toBe(stored('mesh/inside.gltf') + stored('mesh/inside.bin') + stored('mesh/textures/red.png'));
+});
+
+test('.one4d with a Potree cloud: shown by the streaming renderer, its nodes read by range from the container', async ({ page }) => {
+  test.setTimeout(120_000);
+  const read = (path) => new Uint8Array(fs.readFileSync(`viewer/examples/potree/scan/${path}`));
+  const { bytes } = await writeOneContainer({
+    format: 'one', version: '0.1',
+    parts: [{ id: 'scan', kind: 'points', role: 'primary', path: 'cloud/metadata.json' }],
+  }, { 'cloud/metadata.json': read('metadata.json'), 'cloud/hierarchy.bin': read('hierarchy.bin'), 'cloud/octree.bin': read('octree.bin') });
+  const ranges: string[] = [];
+  await page.route('**/examples/scan-potree.one4d', (route) => {
+    const range = route.request().headers().range || '';
+    ranges.push(range);
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(range) || [];
+    if (from === undefined) return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+    // The open range (the stream) cut after one.json, the metadata and the
+    // hierarchy, as a stream stopped after them: the octree's nodes must
+    // come as ranges of their own.
+    const end = to ? Number(to) : Math.min(bytes.length, Number(from) + 8192) - 1;
+    return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${bytes.length}`, 'Accept-Ranges': 'bytes' } });
+  });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fscan-potree.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+  const points = await page.evaluate(() => {
+    let count = 0;
+    window.viewer.scene.traverse((object) => { if (object.isPoints) count += object.geometry.getAttribute('position').count; });
+    return count;
+  });
+  expect(points).toBeGreaterThan(1000);
+  // one.json and the metadata in the first request, the octree's nodes in
+  // closed ranges after it.
+  expect(ranges[0]).toBe('bytes=0-');
+  expect(ranges.slice(1).some((range) => /^bytes=\d+-\d+$/.test(range))).toBe(true);
+});
+
+test('.one4d opened again: its parts from the browser\'s store, not the network', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { bytes } = await packOneSample();
+  let served = 0;
+  await page.route('**/examples/stored.one4d', (route) => {
+    served += 1;
+    return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+  });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fstored.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+  // Stored after use: give it a moment.
+  await expect.poll(() => page.evaluate(async () => (await (await caches.open('one4d-parts-v1')).keys()).length), { timeout: 10_000 }).toBeGreaterThan(0);
+  await page.reload();
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+  const log = await page.locator('.one-bar-log li').allInnerTexts();
+  expect(log.some((line) => /from this browser's store/.test(line))).toBe(true);
+  expect(served).toBe(2);
+});
+
 test('.one4d levels of detail: chosen by the size on screen, or by the geometric error, with hysteresis', () => {
   const camera = { fov: 45, position: { x: 0, y: 0, z: 10 } };
   const sphere = { center: { x: 0, y: 0, z: 0 }, radius: 2 };
@@ -11366,5 +11440,8 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
   expect(log.some((line) => /usable after/.test(line))).toBe(true);
   expect(log.some((line) => /Scene meta\/scene\.json: 9 annotations/.test(line))).toBe(true);
   expect(log.some((line) => /pagoda-4d hidden/.test(line))).toBe(true);
+  // Its preview picture over the canvas until the model was shown, gone now.
+  expect(log.some((line) => /meta\/preview\.png: the preview picture/.test(line))).toBe(true);
+  await expect(page.locator('img.one-poster')).toHaveCount(0);
   await expect(page.locator('.one-bar [data-lane="files"] em')).toHaveText(/\d/);
 });

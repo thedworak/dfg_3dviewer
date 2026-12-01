@@ -877,6 +877,9 @@ export async function loadModel() {
     let first = true;
     let lastView = "";
     let lastSample = "";
+    // An intermediate level was built on the way to the one wanted: the
+    // next one follows without waiting for the camera.
+    let continuing = false;
     const viewKey = () => {
       const camera = core.camera;
       if (!camera) return "";
@@ -898,12 +901,15 @@ export async function loadModel() {
         if (first) hideProgressiveBadge();
         return;
       }
+      // A part loaded later that the camera or a section now calls for: its
+      // bytes start at once, even while another level is being built.
+      if (!lod.deferredDone()) lod.watchDeferred(core.camera, core.renderer?.domElement?.clientHeight || window.innerHeight);
       if (busy || core.cameraTween?.isPlaying?.()) return;
       // Acted on once the camera stands still (two equal samples) - or at
       // once when a part loaded later is due.
       const key = viewKey();
       const viewHeight = core.renderer?.domElement?.clientHeight || window.innerHeight;
-      const due = !first && !lod.deferredDone() && lod.differs(lod.wanted(core.camera, viewHeight));
+      const due = !first && (continuing || (!lod.deferredDone() && lod.differs(lod.wanted(core.camera, viewHeight))));
       if (!first && !due) {
         if (key !== lastSample) {
           lastSample = key;
@@ -923,8 +929,13 @@ export async function loadModel() {
       busy = true;
       // The .one4d's own bar (one/one-log.js) says it already.
       if (first && !one.log?.visible()) showProgressiveBadge(NaN);
+      let target = wanted;
       try {
-        const next = await lod.rootFor(wanted);
+        // On a slow line an intermediate level first (or none, on a fast
+        // one): one/one-viewer.js stepToward.
+        target = lod.stepToward(wanted, one.log?.speed?.());
+        lod.chainReads(target, wanted);
+        const next = await lod.rootFor(target);
         if (core.oneContainer !== one || !(await swapInFullModel(shownRoot, next))) {
           window.Viewer?.disposeObjectResources?.(next);
           clearInterval(timer);
@@ -933,22 +944,25 @@ export async function loadModel() {
         shownRoot = next;
         lod.commit(next);
         one.log?.event(`Levels now: ${lod.parts.map((part, index) => `${part.id} ${lod.levels()[index]}`).join(", ")}`, "level");
-        if (first) {
+        continuing = lod.differs(wanted);
+        if (first && !continuing) {
           one.log?.levelsDone();
           toastHelper("fullModelLoaded", "success");
         }
         // Every part loaded later is in: what a benchmark waits for.
         if (lod.deferredDone()) window.viewer.oneDeferredLoaded = true;
       } catch (error) {
+        continuing = false;
         reportLoadError(error, `Failed to load a level of detail of ${core.fileObject.filename}`);
         clearInterval(timer);
       } finally {
         busy = false;
-        finishFirst();
+        if (!continuing) finishFirst();
       }
     };
-    // The next level's bytes start now, behind the coarse levels shown.
-    lod.prefetchNext();
+    // The bytes of the level the view will call for (or of the
+    // intermediate one on the way) start now, behind the coarse levels.
+    lod.prefetchNext({ camera: core.camera, viewHeight: core.renderer?.domElement?.clientHeight || window.innerHeight, speed: one.log?.speed?.() });
     const timer = setInterval(step, 500);
     step();
   }
@@ -1371,9 +1385,42 @@ export async function loadModel() {
         // The One container (docs/one-format.md): its parts at their
         // coarsest levels of detail, then at the level the camera calls for
         // (startOneLevels).
-        const { openOneForViewer, createOneLod, applyOneScene, needsWebGL } = await loadOne();
+        const { openOneForViewer, createOneLod, applyOneScene, needsWebGL, hidePoster, tiledPartOf, containerTilesUrl, containerTilesPlugin } = await loadOne();
         const one = await openOneForViewer(modelPath, core.localFiles.get(modelPath));
         one.problems.forEach((problem) => console.warn(`[one] ${problem.message}`));
+        // A tileset or a Potree cloud in the file: streamed tile by tile
+        // from the container, as from a server (tiles.js).
+        const tiled = tiledPartOf(one.manifest);
+        if (tiled) {
+          if (core.rendererBackend === "webgpu" && tiled.format === "potree") {
+            toastHelper("webglOnlyModel", "error", { duration: 10000 });
+            throw new Error(`${core.fileObject.filename} has a point cloud, which needs the WebGL renderer`);
+          }
+          updateLoadingStage("loadingLog.loadingModel", 10);
+          const object = await loadTiledModel({
+            url: containerTilesUrl(one, tiled.path),
+            format: tiled.format,
+            plugins: [containerTilesPlugin(one)],
+            configureGLTFLoader: createGLTFDecoders,
+            onModel: (scene) => {
+              scene.traverse((child) => {
+                if (child.isMesh) setupMaterials(child);
+              });
+              window.Viewer?.applyPointCloudSettingsToTile?.(scene);
+            },
+            onShow: (scene) => window.Viewer?.applyPointCloudSettingsToTile?.(scene),
+            onProgress: (value) => updateLoadingStage("loadingLog.loadingModel", value),
+          });
+          object.name = `one-${tiled.part.id}`;
+          core.oneContainer = one;
+          await afterLoad({ object });
+          hidePoster();
+          one.log?.shown();
+          await applyOneScene(one, window.Viewer);
+          window.viewer.fullModelLoaded = true;
+          one.log?.levelsDone();
+          break;
+        }
         if (core.rendererBackend === "webgpu" && needsWebGL(one.manifest)) {
           toastHelper("webglOnlyModel", "error", { duration: 10000 });
           throw new Error(`${core.fileObject.filename} has point clouds or splats, which need the WebGL renderer`);
@@ -1383,7 +1430,7 @@ export async function loadModel() {
           gltf: (partUrl) => loadGLTFModel(partUrl, () => {}),
           las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, options),
           splats: async (buffer, options) => (await loadSplats()).buildSplatModel(buffer, options),
-        });
+        }, { sectioned: () => !core.PRESENTATION_MODE && (core.activeClippingPlanes?.length || 0) > 0 });
         const root = await lod.rootFor(lod.firstLevels());
         window.viewer.oneDeferredLoaded = lod.deferredDone();
         updateLoadingStage("loadingLog.preparingGeometry", 99);
@@ -1396,10 +1443,11 @@ export async function loadModel() {
         }
         await afterLoad({ object: root });
         lod.commit(root);
+        hidePoster();
         one.log?.shown();
         // The primary part's finer level starts now; the others once the
         // scene (its timeline) has said which are shown.
-        lod.prefetchNext({ only: [lod.parts[0].id] });
+        lod.prefetchNext({ only: [lod.parts[0].id], camera: core.camera, viewHeight: core.renderer?.domElement?.clientHeight || window.innerHeight, speed: one.log?.speed?.() });
         await applyOneScene(one, window.Viewer);
         // Not awaited: the viewer is usable on the coarse levels meanwhile.
         if (lod.refinable) startOneLevels(one, lod, root);
