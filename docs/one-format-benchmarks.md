@@ -368,6 +368,32 @@ finer one's bytes"; on 3G and Slow 3G it chooses as before.)
   0.7-1.4 s; on slow ones it changes nothing: the finest level's bytes
   are the wait.
 
+### On a desktop with a GPU (2026-12-01)
+
+The same three files on a desktop computer with a GPU, Chromium driven by
+`one-bench.mjs` as above, median of three runs per network. Building a
+level takes less there than with software rendering, so the downloads
+weigh more in the times:
+
+| Network | GLB | Levels chosen by the line | Outside first | Outside first, small textures first | Inside in too (last) |
+|---|---:|---:|---:|---:|---:|
+| 50 Mb/s | 10.0 s | 10.8 s | 7.3 s | **7.3 s** | 12.5 s |
+| 10 Mb/s | 36.0 s | 37.9 s | 22.7 s | **22.0 s** | 37.3 s |
+| 4G | 39.7 s | 42.0 s | 25.4 s | **24.4 s** | 41.0 s |
+| 3G | – | 3 min 42 s | 2 min 9 s | **2 min 1 s** | 3 min 22 s |
+| Slow 3G | – | 14 min 30 s | 8 min 23 s | **7 min 47 s** | 13 min 4 s |
+
+The model shown after 0.6-1.4 s on fast lines, 4.9 s on 3G, 14 s on Slow
+3G, whichever file. What is seen is in full detail 32-46% sooner with the
+outside first; small textures before sharp ones gain up to another 7%
+(Slow 3G: 7 min 47 s against 8 min 23 s); and the whole model, inside
+included, is in a little sooner than through the levels of the whole
+model (Slow 3G: 13 min 4 s against 14 min 30 s), reading 36.4 MB instead
+of 40.2 MB. The plain GLB (measured on 50 Mb/s-4G only) is usable after
+8.6 / 34.5 / 38.1 s, against 0.6-1.4 s for the `.one4d`; what is seen
+is in full detail 27-39% sooner than from the GLB, and everything, the
+inside included, 1-4 s after it.
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The
