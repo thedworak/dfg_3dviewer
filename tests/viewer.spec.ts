@@ -11493,6 +11493,64 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
   })).toBeGreaterThanOrEqual(3);
 });
 
+test('one-pack: the files a model names go with it, from its own folders only; verify tells of those missing', async () => {
+  const { execFileSync, spawnSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const { glbExternalFiles } = await import('../viewer/one/one-glb.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-pack-'));
+  const run = (...args) => spawnSync(process.execPath, ['scripts/one-pack.mjs', ...args], { encoding: 'utf8' });
+  const open = async (file) => openOneContainer(bufferSource(new Uint8Array(fs.readFileSync(file))));
+  try {
+    // --mesh: a GLB's textures inside it, not beside.
+    const packed = path.join(dir, 'a.one4d');
+    execFileSync(process.execPath, ['scripts/one-pack.mjs', 'pack', '--mesh', 'viewer/examples/tempietto/Tempietto.glb', '-o', packed]);
+    const one = await open(packed);
+    expect([...one.entries.keys()]).toEqual(['one.json', 'mesh/Tempietto.glb']);
+    expect(glbExternalFiles(await one.readFile('mesh/Tempietto.glb'))).toEqual([]);
+    expect(run('verify', packed).stderr).toBe('');
+
+    // A folder: the same, the textures not kept twice - but one that
+    // something else names stays.
+    const folder = path.join(dir, 'folder');
+    fs.mkdirSync(path.join(folder, 'mesh'), { recursive: true });
+    fs.cpSync('viewer/examples/tempietto/Tempietto.glb', path.join(folder, 'mesh/Tempietto.glb'));
+    fs.cpSync('viewer/examples/tempietto/tex', path.join(folder, 'mesh/tex'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'one.json'), JSON.stringify({ format: 'one', version: '0.1', parts: [{ id: 'model', kind: 'mesh', path: 'mesh/Tempietto.glb' }], scene: 'scene.json' }));
+    fs.writeFileSync(path.join(folder, 'scene.json'), JSON.stringify({ photo: './mesh/tex/glass.png' }));
+    execFileSync(process.execPath, ['scripts/one-pack.mjs', 'pack', folder, '-o', packed]);
+    const folded = await open(packed);
+    expect(glbExternalFiles(await folded.readFile('mesh/Tempietto.glb'))).toEqual([]);
+    expect(folded.has('mesh/tex/normal.webp')).toBe(false);
+    expect(folded.has('mesh/tex/glass.png')).toBe(true);
+
+    // A .gltf with its buffer and texture beside it.
+    const gltf = path.join(dir, 'models', 'inside');
+    for (const [name, data] of Object.entries(await insideGltf())) {
+      const file = path.join(gltf, name.slice('mesh/'.length));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+    }
+    execFileSync(process.execPath, ['scripts/one-pack.mjs', 'pack', '--mesh', path.join(gltf, 'inside.gltf'), '-o', packed]);
+    expect([...(await open(packed)).entries.keys()].sort()).toEqual(['mesh/inside.bin', 'mesh/inside.gltf', 'mesh/textures/red.png', 'one.json']);
+
+    // A model naming files elsewhere, or not images: none of them taken.
+    fs.writeFileSync(path.join(dir, 'secret.png'), 'SECRET');
+    fs.writeFileSync(path.join(gltf, 'notes.txt'), 'SECRET');
+    fs.symlinkSync(path.join(dir, 'secret.png'), path.join(gltf, 'link.png'));
+    const json = JSON.parse(fs.readFileSync(path.join(gltf, 'inside.gltf'), 'utf8'));
+    json.images = ['../../secret.png', 'notes.txt', 'link.png', path.join(dir, 'secret.png')].map((uri) => ({ uri }));
+    fs.writeFileSync(path.join(gltf, 'inside.gltf'), JSON.stringify(json));
+    const result = run('pack', '--store', '--mesh', path.join(gltf, 'inside.gltf'), '-o', packed);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr.match(/^warning: .* names /gm)).toHaveLength(4);
+    expect([...(await open(packed)).entries.keys()].sort()).toEqual(['mesh/inside.bin', 'mesh/inside.gltf', 'one.json']);
+    expect(run('verify', packed).stderr).toContain('not in the container');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a GLB that names files beside it made whole; one that cannot be had is reported and kept as a link', async () => {
   const { embedGlbFiles } = await import('../viewer/one/one-glb.js');
   const { NodeIO } = await import('@gltf-transform/core');

@@ -60,6 +60,12 @@ function writeGlb({ json, bin, others }) {
   return out;
 }
 
+// The files a GLB names beside it; none for anything else.
+export function glbExternalFiles(bytes) {
+  const glb = readGlb(bytes);
+  return glb ? [...new Set([...(glb.json.images || []), ...(glb.json.buffers || [])].map((item) => item.uri).filter(isExternal))] : [];
+}
+
 export async function embedGlbFiles(bytes, load, { link = (uri) => uri } = {}) {
   const glb = readGlb(bytes);
   const items = glb ? [...(glb.json.images || []), ...(glb.json.buffers || [])].filter((item) => isExternal(item.uri)) : [];

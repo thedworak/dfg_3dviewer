@@ -473,7 +473,9 @@ Opened again, such a file needs nothing from the server it came from.
 
 A GLB that names files beside it (textures, buffers by `uri`) is made
 whole: they are fetched and put inside it. One that cannot be had stays a
-link to its full address, and the save says so.
+link to its full address, and the save says so. `one-pack.mjs pack` does
+the same (a `.gltf` given with `--mesh` gets its files next to it), and
+`verify` warns of a model that names files the container does not hold.
 
 ## The viewer's capabilities and the format
 

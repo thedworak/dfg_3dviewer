@@ -9,6 +9,10 @@
 //       [--scene manifest.json] [--title "..."] [--timeline timeline.json] -o model.one4d
 //       One.json written from the options: the --mesh files are the levels
 //       of detail of one mesh part, coarsest first.
+//   A model that names files beside it (textures, buffers) gets them: a GLB
+//   inside it, a .gltf as files next to it in the container. Only images
+//   and .bin files, from the model's folder or the one above it (from the
+//   packed folder); what is not there is reported.
 //   Parts are stored; a part whose format is not compressed already (a
 //   GLB without Meshopt/Draco, JSON, LAS) is deflated when that saves 10%
 //   or more - --store keeps every part stored.
@@ -16,8 +20,8 @@
 //   node scripts/one-pack.mjs verify model.one4d      CRC-32 and SHA-256 of every part
 //   node scripts/one-pack.mjs unpack model.one4d -d folder
 
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { readFileSync, realpathSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   ONE_ALIGNMENT,
@@ -26,14 +30,16 @@ import {
   ONE_VERSION,
   bufferSource,
   crc32,
+  gltfDependencies,
   openOneContainer,
   partLods,
   writeOneContainer,
 } from "../viewer/one/one-container.js";
+import { embedGlbFiles, glbExternalFiles } from "../viewer/one/one-glb.js";
 
 function usage(message) {
   if (message) console.error(`one-pack: ${message}\n`);
-  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 19).join("\n");
+  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 22).join("\n");
   console.error(text.replace(/^\/\/ ?/gm, ""));
   process.exit(message ? 2 : 0);
 }
@@ -71,6 +77,55 @@ function walk(folder) {
 const readBytes = (path) => new Uint8Array(readFileSync(path));
 const toPosix = (path) => path.split(sep).join("/");
 
+// The file on disk a model names (`uri`, from `folder`): an image or a
+// buffer within `bounds`, links followed. A model from elsewhere must not
+// draw any other file into the container.
+const MODEL_FILES = /\.(png|jpe?g|webp|ktx2|avif|bin)$/i;
+function modelFile(uri, folder, bounds) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(uri)) throw new Error("an address, not a file beside the model: kept as a link");
+  const path = resolve(folder, decodeURIComponent(uri.split(/[?#]/)[0]));
+  if (!MODEL_FILES.test(path)) throw new Error("not an image or a .bin file");
+  let real;
+  try {
+    real = realpathSync(path);
+  } catch {
+    throw new Error("not found");
+  }
+  const inside = relative(realpathSync(bounds), real);
+  if (inside.startsWith("..") || isAbsolute(inside) || !MODEL_FILES.test(real)) throw new Error("outside the model's folder");
+  return real;
+}
+
+// The GLB with the files it names inside it: { bytes, used } (their paths).
+async function wholeGlb(bytes, name, folder, bounds) {
+  const used = [];
+  const result = await embedGlbFiles(bytes, async (uri) => {
+    const path = modelFile(uri, folder, bounds);
+    const data = readBytes(path);
+    used.push(path);
+    return data;
+  });
+  if (result.embedded.length) console.log(`  ${name}: ${result.embedded.length} file(s) it names put inside (${result.embedded.join(", ")})`);
+  result.missing.forEach(({ uri, reason }) => console.warn(`warning: ${name} names ${uri}: ${reason}`));
+  return { bytes: result.bytes, used };
+}
+
+// Each GLB of a folder made whole; a file then named by nothing else in it
+// is left out, as it would be in the container twice.
+async function embedInFolder(folder, manifest, files) {
+  const used = new Set();
+  for (const name of Object.keys(files).filter((path) => /\.glb$/i.test(path))) {
+    const whole = await wholeGlb(files[name], name, dirname(join(folder, name)), folder);
+    files[name] = whole.bytes;
+    whole.used.forEach((path) => used.add(toPosix(relative(realpathSync(folder), path))));
+  }
+  const texts = [JSON.stringify(manifest), ...Object.keys(files).filter((path) => /\.(json|gltf|jsonld)$/i.test(path)).map((path) => new TextDecoder().decode(files[path]))];
+  for (const name of used) {
+    const file = basename(name);
+    if (files[name] && !texts.some((text) => text.includes(file) || text.includes(encodeURI(file)))) delete files[name];
+  }
+}
+
 function packFolder(folder) {
   const manifest = JSON.parse(readFileSync(join(folder, ONE_MANIFEST), "utf8"));
   delete manifest.files;
@@ -84,7 +139,24 @@ function packFolder(folder) {
   return { manifest, files };
 }
 
-function packFromOptions(options) {
+// The files a .gltf names, next to it in the container; two levels may name
+// the same file, not two different ones by one name.
+function addGltfFiles(files, name, folder) {
+  const json = JSON.parse(new TextDecoder().decode(files[name]));
+  const uris = [...(json.buffers || []), ...(json.images || [])].map((item) => item.uri).filter((uri) => uri && !/^data:/i.test(uri));
+  for (const uri of new Set(uris)) {
+    try {
+      const data = readBytes(modelFile(uri, folder, dirname(folder)));
+      const [path] = gltfDependencies(name, new TextEncoder().encode(JSON.stringify({ images: [{ uri }] })));
+      if (files[path] && Buffer.compare(files[path], data)) usage(`two different files are named ${path}`);
+      files[path] = data;
+    } catch (error) {
+      console.warn(`warning: ${name} names ${uri}: ${error.message}`);
+    }
+  }
+}
+
+async function packFromOptions(options) {
   const files = {};
   const add = (folder, path) => {
     const name = `${folder}/${basename(path)}`;
@@ -94,7 +166,15 @@ function packFromOptions(options) {
   };
   const parts = [];
   if (options.mesh?.length) {
-    parts.push({ id: "model", kind: "mesh", role: "primary", lods: options.mesh.map((path) => ({ path: add("mesh", path) })) });
+    const lods = [];
+    for (const path of options.mesh) {
+      const name = add("mesh", path);
+      const folder = dirname(resolve(path));
+      if (/\.glb$/i.test(name)) files[name] = (await wholeGlb(files[name], name, folder, dirname(folder))).bytes;
+      else if (/\.gltf$/i.test(name)) addGltfFiles(files, name, folder);
+      lods.push({ path: name });
+    }
+    parts.push({ id: "model", kind: "mesh", role: "primary", lods });
   }
   (options.points || []).forEach((path, index) => {
     parts.push({ id: index ? `points-${index + 1}` : "points", kind: "points", path: add("points", path) });
@@ -125,7 +205,8 @@ function packFromOptions(options) {
 async function pack(options) {
   if (!options.output) usage("pack needs -o <file.one4d>");
   const source = options._[1];
-  const { manifest, files } = source ? packFolder(resolve(source)) : packFromOptions(options);
+  const { manifest, files } = source ? packFolder(resolve(source)) : await packFromOptions(options);
+  if (source) await embedInFolder(resolve(source), manifest, files);
   manifest.format ??= ONE_FORMAT;
   manifest.version ??= ONE_VERSION;
   const deflate = options.store ? null : (data) => new Uint8Array(deflateRawSync(data, { level: 9 }));
@@ -197,6 +278,12 @@ async function verify(path) {
       console.log(`FAIL  ${name}  (in one.json, not in the container)`);
     }
   });
+  // A model that names files the container does not hold opens without them.
+  for (const name of one.entries.keys()) {
+    const missing = /\.glb$/i.test(name) ? glbExternalFiles(await one.readFile(name))
+      : /\.gltf$/i.test(name) ? gltfDependencies(name, await one.readFile(name)).filter((path) => !one.has(path)) : [];
+    missing.forEach((uri) => console.warn(`warning: ${name} names ${uri}, not in the container`));
+  }
   if (failures) {
     console.error(`${failures} problem(s)`);
     process.exit(1);
