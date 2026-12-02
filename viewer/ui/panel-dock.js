@@ -163,6 +163,9 @@ export function installPanelDock() {
     const open = new Set(panels);
 
     panels.forEach((panel) => {
+      // On a phone, a panel that minimized itself as it appeared (the point
+      // cloud's, the volume's: they would cover the model) stays its icon.
+      const asIcon = narrow && !watched.has(panel) && panel.classList.contains("is-minimized");
       if (!watched.has(panel)) {
         watched.add(panel);
         panelObserver.observe(panel, { attributes: true, attributeFilter: ["class", "data-panel-busy"] });
@@ -173,7 +176,8 @@ export function installPanelDock() {
         stack.append(panel);
       }
       // Just opened (its toolbar button): it comes forward.
-      if (!previous.has(panel)) bringForward(panel);
+      if (asIcon) order = [panel, ...order];
+      else if (!previous.has(panel)) bringForward(panel);
     });
     previous = open;
     order = order.filter((panel) => open.has(panel));

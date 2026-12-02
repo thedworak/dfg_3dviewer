@@ -568,7 +568,9 @@ const viewerConfig = {
   // they administer the repository it is connected to (ui/admin-panel.js).
   input: { 'dfg_3dviewer-module': 'viewer/main.js', exadmin: 'viewer/exadmin/main.js', intro: 'viewer/intro/intro.js' },
   treeshake: {
-    moduleSideEffects: false,
+    // init.js is there for its side effect too (window.THREE), dropped
+    // otherwise: its export is three's own namespace.
+    moduleSideEffects: (id) => /[\\/]viewer[\\/]init\.js$/.test(id),
     propertyReadSideEffects: false,
     tryCatchDeoptimization: false
   },

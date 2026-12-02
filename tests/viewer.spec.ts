@@ -11447,7 +11447,11 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
   expect(JSON.stringify(scene)).not.toContain('/examples/tempietto/');
 
   // Opened again: nothing but the .one4d comes from the server.
-  const page2 = await page.context().newPage();
+  // The first page goes: with software rendering, two viewers drawing at
+  // once take longer than the wait below.
+  const context = page.context();
+  await page.close();
+  const page2 = await context.newPage();
   const fetched = [];
   page2.on('request', (request) => {
     if (/examples\/(tempietto|box)/.test(request.url())) fetched.push(request.url());
