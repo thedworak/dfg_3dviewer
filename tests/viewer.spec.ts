@@ -4927,14 +4927,19 @@ test('menus on a phone: the model in view above the open menu, a tall sheet sett
   await context.close();
 });
 
-test('volume settings on a desktop: open in the side stack, not modal', async ({ page }) => {
+test('volume settings on a desktop: open in the dock, folded by their icon, not modal', async ({ page }) => {
   await openViewer(page, '/examples/volumes/capsid.mrc');
   await waitForModel(page, 40_000);
   const panel = page.locator('#viewerVolumePanel');
   await expect(panel.locator('.viewer-pointcloud-panel_body')).toBeVisible();
   await expect(panel).not.toHaveClass(/is-minimized|is-modal-open/);
-  await panel.locator('.tool-panel-chrome_minimize').click();
-  await panel.locator('.tool-panel-chrome_pip').click();
+  // The dock's icon folds the drawer away and brings it back.
+  const icon = page.locator('.viewer-panel-dock-rail .viewer-panel-dock-button');
+  await expect(icon).toHaveCount(1);
+  await icon.click();
+  await expect(panel).toBeHidden();
+  await icon.click();
+  await expect(panel.locator('.viewer-pointcloud-panel_body')).toBeVisible();
   await expect(panel).not.toHaveClass(/is-modal-open/);
   await expect(page.locator('.tool-panel-chrome_backdrop')).toHaveCount(0);
 });
@@ -6665,7 +6670,7 @@ test('example manifests: one folded group per model, its manifests named by what
   });
   const panel = page.locator('#examplesPanel');
   const groups = panel.locator('details.examples-panel-group');
-  await expect(groups.locator('summary > span:first-child')).toHaveText(['Pagoda (own model)', 'Tempietto', 'Wolpa Synagogue', 'ExPlora4D showcase', 'Angel (Gaussian splats)']);
+  await expect(groups.locator('summary > span:first-child')).toHaveText(['Pagoda (own model)', 'Tempietto', 'Wolpa Synagogue', 'ExPlora4D showcase', 'Angel (Gaussian splats)', 'Sounds', 'Images (2D)']);
   await expect(panel.locator('details[data-group="aim3d:showcase"] .examples-panel-count')).toHaveText('15');
   // Folded at first; open, only the variants under the model's name.
   const wolpa = panel.locator('details[data-group="aim3d:wolpa"]');
@@ -7212,7 +7217,9 @@ test('toolbar menus on a phone: tabs along the bottom, a sheet, then a rail once
   await expect(toolbar).toHaveAttribute('data-mode', 'rail');
   const turning = await page.evaluate(() => document.querySelector('.viewer-menus_tab-icon')?.getAnimations().length ?? 0);
   expect(turning).toBeGreaterThan(0);
-  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+  // The menus' own (the header's first-run pulse never ends); one replaced
+  // by the next on the same tab is over too.
+  await toolbar.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((animation) => animation.finished)));
   const first = await toolbar.locator('.viewer-menus_tab[data-menu="look"]').boundingBox();
   const last = await toolbar.locator('.viewer-menus_tab[data-menu="more"]').boundingBox();
   expect(last.y).toBeGreaterThan(first.y + 100);
@@ -9745,7 +9752,13 @@ test('suggested scene, language model: read on a click, then by itself where the
 
 test('suggested scene from a manifest: the window open on load, for its purpose; the examples read as they say', async ({ page }) => {
   const examples = fs.readdirSync('viewer/manifesto/examples').filter((file) => file.includes('-scene-'));
-  expect(examples).toHaveLength(5);
+  // Those read below among them; each one checked.
+  expect(examples).toEqual(expect.arrayContaining([
+    'tempietto-aim3d-scene-winter.json',
+    'tempietto-aim3d-scene-object.json',
+    'wolpa-synagogue-aim3d-local-scene-interior.json',
+    'wolpa-synagogue-aim3d-local-scene-documentation.json',
+  ]));
   examples.forEach((file) => {
     const manifest = JSON.parse(fs.readFileSync(`viewer/manifesto/examples/${file}`, 'utf8'));
     expect(validateAIM3DManifest(manifest).errors).toEqual([]);
