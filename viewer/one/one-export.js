@@ -1,7 +1,8 @@
 // "Save as .one4d": the model shown, with everything the viewer knows about
 // it, in one The One container (docs/one-format.md):
 // - the model file as it was opened (a GLB, with its lighter
-//   <name>.preview.glb as a coarser level when the server has one; a point
+//   <name>.preview.glb as a coarser level when the server has one, the
+//   textures and buffers they name beside them put inside; a point
 //   cloud or splats as they are; other formats as the GLB three.js exports
 //   from the scene) - or, for a .one4d, its parts as they are;
 // - the scene as an AIM3D manifest (Viewer.build3IFManifest: annotations,
@@ -17,6 +18,7 @@ import { isSplatPly } from "../loaders.js";
 import { ifcPropertiesUrlForModel } from "../ifc-properties.js";
 import { captureViewPng } from "../editor/thumbnail-capture.js";
 import { modelBasename } from "../model-extension.js";
+import { embedGlbFiles } from "./one-glb.js";
 import { ONE_FORMAT, ONE_MANIFEST, ONE_VERSION, partLods, platformDeflate, writeOneContainer } from "./one-container.js";
 
 const SCENE_PATH = "meta/scene.json";
@@ -85,13 +87,28 @@ async function modelParts(problems) {
   }
 
   if (ext === "glb") {
-    const full = await original();
+    // Files the GLB names beside it go inside: opened from the container it
+    // has nothing beside it. One that cannot be had stays a link, reported.
+    const linked = [];
+    const whole = async (bytes, url) => {
+      const absolute = (uri) => (url ? new URL(uri, url).href : uri);
+      const result = await embedGlbFiles(bytes, async (uri) => {
+        if (!url && !/^https?:/i.test(uri)) throw new Error("not among the files opened");
+        return fetchBytes(absolute(uri));
+      }, { link: absolute });
+      result.missing.forEach(({ uri, reason }) => {
+        linked.push({ url: absolute(uri), reason });
+        problems.push(`${uri}: not put into the model (${reason})`);
+      });
+      return result.bytes;
+    };
+    const full = await whole(await original(), sourceUrl);
     const lods = [];
     const files = {};
     if (sourceUrl) {
       const previewUrl = sourceUrl.replace(/\.glb(?=$|[?#])/i, ".preview.glb");
       try {
-        files[`mesh/${base}.preview.glb`] = await fetchBytes(previewUrl);
+        files[`mesh/${base}.preview.glb`] = await whole(await fetchBytes(previewUrl), previewUrl);
         lods.push({ path: `mesh/${base}.preview.glb` });
       } catch (_error) {
         // No lighter level on the server: one level.
@@ -99,7 +116,7 @@ async function modelParts(problems) {
     }
     files[`mesh/${base}.glb`] = full;
     lods.push({ path: `mesh/${base}.glb` });
-    return { parts: [{ id: "model", kind: "mesh", role: "primary", lods }], files, sourceUrl };
+    return { parts: [{ id: "model", kind: "mesh", role: "primary", lods }], files, sourceUrl, linked };
   }
   if (POINT_EXTENSIONS.includes(ext)) {
     const path = `points/${base}.${ext}`;
@@ -177,7 +194,7 @@ async function previewImage(png) {
 
 export async function buildOneExport(Viewer) {
   const problems = [];
-  const { parts, files, sourceUrl, carried = {} } = await modelParts(problems);
+  const { parts, files, sourceUrl, carried = {}, linked: linkedByModel = [] } = await modelParts(problems);
 
   // The scene as the viewer would export it now.
   let scene = Viewer.build3IFManifest?.();
@@ -189,7 +206,7 @@ export async function buildOneExport(Viewer) {
 
   // The files the scene links to, into res/.
   const embedded = [];
-  const linked = [];
+  const linked = [...linkedByModel];
   const byUrl = new Map();
   let total = Object.values(files).reduce((sum, data) => sum + data.byteLength, 0);
   for (const resource of findResources(scene)) {

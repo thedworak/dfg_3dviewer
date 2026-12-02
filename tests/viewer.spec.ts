@@ -11457,12 +11457,57 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
     if (/examples\/(tempietto|box)/.test(request.url())) fetched.push(request.url());
   });
   await page2.route('**/examples/exported.one4d', (route) => route.fulfill({ status: 200, body: bytes }));
+  const failed = [];
+  page2.on('console', (message) => {
+    if (/Couldn't load texture/.test(message.text())) failed.push(message.text());
+  });
   await page2.addInitScript(() => { window.__E2E__ = true; });
   await page2.goto('/?e2eModel=%2Fexamples%2Fexported.one4d&ui=classic');
   await page2.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.getPhotos().length, null, { timeout: 60_000 });
   expect(await page2.evaluate(() => window.Viewer.getPhotos()[0].src)).toMatch(/^blob:/);
   expect(await page2.evaluate(() => window.Viewer.timelineState?.visualStages?.length)).toBe(exported.stages);
   expect(fetched).toEqual([]);
+  // The model's textures too, files beside the GLB on the server.
+  expect(failed).toEqual([]);
+  expect(await page2.evaluate(() => {
+    const images = new Set();
+    window.Viewer.resolveObjectByTargetId('m0:root').traverse((object) => {
+      [object.material].flat().filter(Boolean).forEach((material) => Object.values(material).forEach((value) => {
+        if (value?.isTexture && (value.image?.width || value.source?.data?.width)) images.add(value.source.uuid);
+      }));
+    });
+    return images.size;
+  })).toBeGreaterThanOrEqual(3);
+});
+
+test('a GLB that names files beside it made whole; one that cannot be had is reported and kept as a link', async () => {
+  const { embedGlbFiles } = await import('../viewer/one/one-glb.js');
+  const { NodeIO } = await import('@gltf-transform/core');
+  const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+  const { MeshoptDecoder } = await import('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const read = (uri) => new Uint8Array(fs.readFileSync(`viewer/examples/tempietto/${uri}`));
+  const original = read('Tempietto.glb');
+  const whole = await embedGlbFiles(original, async (uri) => read(uri));
+  expect(whole.missing).toEqual([]);
+  expect(whole.embedded.sort()).toEqual(['tex/base_ao.webp', 'tex/glass.png', 'tex/normal.webp']);
+  // A valid GLB: its textures the files' bytes, its geometry as before.
+  const root = (await io.readBinary(whole.bytes)).getRoot();
+  for (const name of ['base_ao.webp', 'normal.webp', 'glass.png']) {
+    const texture = root.listTextures().find((item) => item.getName() === name.split('.')[0]);
+    expect(Buffer.compare(Buffer.from(texture.getImage()), Buffer.from(read(`tex/${name}`))), name).toBe(0);
+  }
+  const positions = (document) => document.getRoot().listMeshes().flatMap((mesh) => mesh.listPrimitives().map((prim) => prim.getAttribute('POSITION').getCount()));
+  expect(positions(await io.readBinary(whole.bytes))).toEqual(positions(await io.read('viewer/examples/tempietto/Tempietto.glb')));
+  // Whole already: the same bytes.
+  expect((await embedGlbFiles(whole.bytes, async () => { throw new Error('not asked'); })).bytes).toBe(whole.bytes);
+  const partly = await embedGlbFiles(original, async (uri) => {
+    if (uri.endsWith('.png')) throw new Error('HTTP 404');
+    return read(uri);
+  }, { link: (uri) => `https://example.org/${uri}` });
+  expect(partly.missing).toEqual([{ uri: 'tex/glass.png', reason: 'HTTP 404' }]);
+  expect(Buffer.from(partly.bytes).toString('latin1')).toContain('https://example.org/tex/glass.png');
 });
 
 test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from the example list, with its live log', async ({ page }) => {

@@ -471,6 +471,10 @@ writes the model shown with all the viewer knows about it:
 
 Opened again, such a file needs nothing from the server it came from.
 
+A GLB that names files beside it (textures, buffers by `uri`) is made
+whole: they are fetched and put inside it. One that cannot be had stays a
+link to its full address, and the save says so.
+
 ## The viewer's capabilities and the format
 
 What the viewer can show or do, and where it lives in a `.one4d`.

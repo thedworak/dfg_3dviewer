@@ -346,7 +346,8 @@ function moduleWorkers() {
         const resolved = await this.resolve(match[2], id);
         if (!resolved) this.error(`Worker not found: ${match[2]} (from ${id})`);
         const ref = this.emitFile({ type: 'chunk', id: resolved.id, name: path.basename(match[2], '.js') });
-        result = result.replace(match[0], `new URL(import.meta.ROLLUP_FILE_URL_${ref})`);
+        // A function: a reference may hold "$", special in a replacement string.
+        result = result.replace(match[0], () => `new URL(import.meta.ROLLUP_FILE_URL_${ref})`);
       }
       return result === code ? null : { code: result, map: null };
     },
