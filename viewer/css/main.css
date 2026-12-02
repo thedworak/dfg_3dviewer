@@ -51,7 +51,8 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   visibility: hidden;
 }
 
-.mainContainer, canvas {
+.mainContainer,
+.mainContainer canvas {
   box-sizing: border-box;
 }
 
@@ -124,7 +125,9 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   border-radius: 6px;
 }
 
-canvas {
+/* Only the viewer's own canvases: the page may carry others (Mirador,
+   OpenSeadragon) that must keep their own look. */
+.mainContainer canvas {
   display: block;
   z-index: 10;
   background: radial-gradient(circle, #ffffff 0%, #999999 100%);
@@ -2414,7 +2417,7 @@ html.presentation-mode body,
 html.presentation-mode #DFG_3DViewer,
 html.presentation-mode .mainContainer,
 html.presentation-mode .mainCanvas,
-html.presentation-mode canvas,
+html.presentation-mode .mainContainer canvas,
 .presentation-mode,
 .presentation-mode body {
   background: transparent !important;
