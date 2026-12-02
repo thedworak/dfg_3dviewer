@@ -399,24 +399,36 @@ inside included, 1-4 s after it.
 The same split made by `one-shell.mjs --gltfpack <gltfpack 1.3>
 --gltfpack-flags "-cc -kn -km -ke -vpf -vtf -tc"`: the halves packed as
 the server's conversion packs a model, textures in KTX2 (BasisU). The
-outside in full detail is 4.58 MB (against 21.5 MB with the original
-JPEG/PNG textures), the inside 1.88 MB more; the textures look as the
-original's, a shade darker. Since this series the split also takes the
-triangles sharing a corner with one seen from outside (`--ring 1`, the
-default): faces under the eaves no sampled ray reached showed as holes
-until the inside came; the outside is now 45% of the triangles instead of
-30%. Desktop with a GPU, median of three runs:
+textures look as the original's, a shade darker.
+
+Since this series the split takes a second look at the triangles sharing
+a corner with one seen from outside: each is tested again with four times
+the rays and more points on it, and joins the outside if one of them
+escapes (`--ring 1`, the default). Small faces under the eaves, which the
+first test missed, had shown as holes until the inside came; a ring
+without that test took every inner wall touching an outer one (the
+outside 45% of the triangles instead of 30%). With it, the outside is
+33% of the triangles, 3.17 MB, and the inside 3.32 MB more; one sliver
+under an eave stays a hole until the inside comes (a second ring changes
+nothing). Desktop with a GPU, median of three runs:
 
 | Network | GLB, in full | Outside in full detail | Inside in too | Read in all |
 |---|---:|---:|---:|---:|
-| 50 Mb/s | 10.0 s | **7.3 s** | 11.7 s | 6.4 MB |
-| 10 Mb/s | 36.0 s | **10.8 s** | 16.3 s | 6.4 MB |
-| 4G | 39.7 s | **11.2 s** | 16.9 s | 6.4 MB |
+| 50 Mb/s | 10.0 s | **7.1 s** | 10.7 s | 6.5 MB |
+| 10 Mb/s | 36.0 s | **8.5 s** | 14.6 s | 6.5 MB |
+| 4G | 39.7 s | **10.0 s** | 16.0 s | 6.5 MB |
+| 3G | 3 min 28 s * | **30.2 s** | 50.3 s | 6.5 MB |
+| Slow 3G | 13 min 38 s * | **1 min 40 s** | 2 min 50 s | 6.5 MB |
 
-Everything, the inside included, is in 2.4 times sooner than the GLB on
+\* from the earlier series (software rendering, one run): the GLB was not
+measured on the desktop there.
+
+Everything, the inside included, is in 2.5 times sooner than the GLB on
 10 Mb/s and 4G, reading a sixth of its bytes; on 50 Mb/s the browser's
 work, not the line, sets the pace. (The GLB is the original, uncompressed
 textures; the comparison is of deliveries, the KTX2 textures lossy.)
+On 3G and Slow 3G everything is in four to five times sooner than the
+GLB of the earlier series; the model is usable after 5.0 s and 14.2 s.
 
 ## What this says
 

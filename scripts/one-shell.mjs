@@ -231,10 +231,30 @@ for (let t = 0; t < T; t += 1) {
   if (free) seen[t] = 1;
 }
 // One ring more: a triangle sharing a corner with one seen from outside
-// (the place, not the vertex index) - small faces under eaves and in
-// joints, which no sampled point sees but a camera at a grazing angle
-// does, would otherwise show as holes until the inside comes. --ring 0
-// turns it off.
+// (the place, not the vertex index) is tested again, with four times the
+// rays and more points on it - small faces under eaves and in joints,
+// which the first test missed but a camera at a grazing angle sees, would
+// otherwise show as holes until the inside comes; an inner wall that only
+// touches an outer one stays inside. --ring 0 turns it off.
+const denser = Array.from({ length: RAYS * 4 }, () => {
+  const z = 2 * random() - 1;
+  const angle = 2 * Math.PI * random();
+  const r = Math.sqrt(1 - z * z);
+  return [r * Math.cos(angle), r * Math.sin(angle), z];
+});
+const seenAgain = (t) => {
+  const i = t * 9;
+  const points = [...samplesOf(t), ...Array.from({ length: 12 }, () => {
+    let a = random();
+    let b = random();
+    if (a + b > 1) [a, b] = [1 - a, 1 - b];
+    return [a, b];
+  })];
+  return points.some(([a, b]) => {
+    const origin = [0, 1, 2].map((k) => P[i + k] * (1 - a - b) + P[i + 3 + k] * a + P[i + 6 + k] * b);
+    return denser.some((direction) => !blocked(origin, direction, t));
+  });
+};
 const RING = Number(option("ring", 1));
 const keyOf = (t, k) => {
   const i = t * 9 + k * 3;
@@ -246,7 +266,7 @@ for (let pass = 0; pass < RING; pass += 1) {
   for (let t = 0; t < T; t += 1) if (seen[t]) for (let k = 0; k < 3; k += 1) corners.add(keyOf(t, k));
   const grown = [];
   for (let t = 0; t < T; t += 1) {
-    if (!seen[t] && [0, 1, 2].some((k) => corners.has(keyOf(t, k)))) grown.push(t);
+    if (!seen[t] && [0, 1, 2].some((k) => corners.has(keyOf(t, k))) && seenAgain(t)) grown.push(t);
   }
   grown.forEach((t) => { seen[t] = 1; });
 }

@@ -411,15 +411,14 @@ part (with a scene manifest and its files beside it).
 `node scripts/build-pagoda-one.mjs --4d`) is the 4D model alone: its two
 levels and its timeline - the quick look, on a phone too.
 
-`viewer/examples/pagoda/Pagoda_Inside.one4d` (3.4 MB,
+`viewer/examples/pagoda/Pagoda_Inside.one4d` (3.3 MB,
 `GLTFPACK_BIN=/path/to/gltfpack node scripts/build-pagoda-one.mjs --inside`:
 the halves packed by gltfpack from the JPEG model, KTX2 textures) is
 today's model outside first (*Outside first, inside later*): the preview,
-then the outside in full detail (79% of the triangles, 2.44 MB - the whole
+then the outside in full detail (87% of the triangles, 2.45 MB - the whole
 model is 3.14 MB), then the inside - the altar, pillars and coffered
-ceiling, the floors and stairs, 0.22 MB more - once the outside is in, as
-soon as the camera goes inside, or when a section cuts the model. Without
-gltfpack the script packs with glTF-Transform (2.53 MB and 0.24 MB). The
+ceiling, the floors and stairs, 0.16 MB more - once the outside is in, as
+soon as the camera goes inside, or when a section cuts the model. The
 pagoda is mostly outside, so it gains little: it shows how the inside
 comes.
 

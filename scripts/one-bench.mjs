@@ -37,7 +37,7 @@
 //   time is not measured): for big models on slow networks.
 
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { zipSync } from "fflate";
@@ -93,6 +93,12 @@ const browserPath = existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/
 
 if (!existsSync(join(DIST, "index.html"))) {
   console.error(`${DIST}/index.html missing: build the viewer first (pnpm run build:test)`);
+  process.exit(2);
+}
+// A build from before .one4d (the one in the repository) never loads the
+// model: the runs would wait out their timeout without a word.
+if (!existsSync(join(DIST, "assets")) || !readdirSync(join(DIST, "assets")).some((file) => /^one-viewer-.*\.js$/.test(file))) {
+  console.error(`${DIST} is a build without .one4d support: build the viewer first (pnpm run build:test)`);
   process.exit(2);
 }
 if (!existsSync(PREVIEW)) {
