@@ -11399,9 +11399,10 @@ test('COPC in the viewer: a .copc.laz and a COPC part of a .one4d, their points 
     await page.addInitScript(() => { window.__E2E__ = true; });
     await page.goto(`/?e2eModel=%2Fexamples%2F${name}&ui=classic`);
     await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    // The whole sample in the first view (the budget holds it).
     await expect.poll(() => page.evaluate(() => {
       let loaded = 0;
-      window.viewer.scene.traverse((object) => { if (object.userData?.pointCloud) loaded = object.userData.pointCloud.loadedPoints || 0; });
+      window.viewer.scene.traverse((object) => { if (object.userData?.copcStream?.classCounts) loaded = object.userData.pointCloud.loadedPoints || 0; });
       return loaded;
     }), { timeout: 30_000 }).toBe(100_000);
     // Never the whole file: closed ranges (and, for the .one4d, its
@@ -11410,6 +11411,66 @@ test('COPC in the viewer: a .copc.laz and a COPC part of a .one4d, their points 
     expect(asked.every((range) => /^bytes=\d+-\d*$/.test(range)), `${name}: ${asked.join(' ')}`).toBe(true);
     await page.unroute(`**/examples/${name}`);
   }
+});
+
+// A COPC cloud streamed by the camera (pointcloud-copc-stream.js): under a
+// point budget, the nodes where the camera looks are read and shown, the
+// others hidden; the panel works on the cloud as a whole.
+test('COPC streamed by the camera: the nodes in view within the point budget, others hidden', async ({ page }) => {
+  test.setTimeout(120_000);
+  // The sample: a root of 66,272 points and four children (12,121, 12,347,
+  // 4,571 and 4,689): the root and one big child fit in 80,000.
+  await page.route('**/viewer-settings.json', async (route) => {
+    const json = await (await route.fetch()).json();
+    json.viewer.pointCloud = { ...(json.viewer.pointCloud || {}), maxPoints: 80_000 };
+    await route.fulfill({ json });
+  });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fpoints.copc.laz&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+  const shown = () => page.evaluate(() => {
+    let cloud = null;
+    window.viewer.scene.traverse((object) => { if (object.userData?.copcStream?.classCounts) cloud = object.parent; });
+    return cloud.children.filter((child) => child.userData.copcNode && child.visible).map((child) => child.userData.copcNode).sort();
+  });
+  const lookAt = (sx: number, sy: number, height = 0.05) => page.evaluate(([sx, sy, height]) => {
+    let proxy = null;
+    window.viewer.scene.traverse((object) => { if (object.userData?.copcStream?.classCounts) proxy = object; });
+    const box = proxy.geometry.boundingBox.clone().applyMatrix4(proxy.matrixWorld);
+    const center = box.getCenter(proxy.position.clone());
+    const size = box.getSize(proxy.position.clone());
+    // The file's +x is the viewer's +x, its +y the viewer's -z.
+    center.x += sx * size.x * 0.3;
+    center.z -= sy * size.z * 0.3;
+    const { camera, controls } = window.Viewer;
+    window.Viewer.cameraTween?.stop?.();
+    controls.autoRotate = false;
+    controls.enableDamping = false;
+    camera.position.set(center.x, center.y + size.y * height + 5, center.z + 5);
+    controls.target.copy(center);
+    controls.update();
+  }, [sx, sy, height]);
+  expect(await page.evaluate(() => window.Viewer.pointCloudState?.points.length)).toBe(1);
+  await waitForCameraIdle(page);
+  // Over the +x half: one of its two big-enough children; over the -x half, its own.
+  await lookAt(1, 0);
+  await expect.poll(async () => (await shown()).join(' '), { timeout: 15_000 }).toMatch(/^0-0-0-0 1-1-[01]-0$/);
+  await lookAt(-1, 0);
+  await expect.poll(async () => (await shown()).join(' '), { timeout: 15_000 }).toMatch(/^0-0-0-0 1-0-[01]-0$/);
+  // The panel's colour modes on the whole cloud: classes from the nodes read.
+  const state = await page.evaluate(() => ({
+    modes: window.Viewer.pointCloudState.modes,
+    classes: window.Viewer.pointCloudState.classes.size,
+  }));
+  expect(state.modes).toContain('classification');
+  expect(state.classes).toBeGreaterThan(1);
+  await page.evaluate(() => window.Viewer.setPointCloudColorMode('height'));
+  // Picked on the GPU: a point of a node, at the centre of a view from above.
+  await lookAt(0, 0, 3);
+  await page.waitForTimeout(500);
+  const hit = await pickAtCanvasCenter(page);
+  expect(hit?.isPointCloudHit).toBe(true);
+  expect(hit.classification).toBeGreaterThanOrEqual(0);
 });
 
 test('.one4d levels of detail: chosen by the size on screen, or by the geometric error, with hysteresis', () => {
@@ -11491,6 +11552,59 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
     });
     return images.size;
   })).toBeGreaterThanOrEqual(3);
+});
+
+// "Save .one4d to the repository": the container goes to the worker like an
+// upload, the metadata form filled from its one.json, and a repository
+// model's stored metadata goes into one.json.
+test('Save .one4d to the repository: uploaded in pieces, the form filled from one.json', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route('**/api/auth/config', (route) =>
+    route.fulfill({ json: { mode: 'off', registration: 'closed', maxUploadBytes: 104857600 } })
+  );
+  const uploadId = 'b'.repeat(32);
+  let start = null;
+  const received = new Map();
+  await page.route('**/api/model/upload/start', (route) => {
+    start = route.request().postDataJSON();
+    return route.fulfill({ json: { uploadId, chunkBytes: 4 * 1024 * 1024 } });
+  });
+  await page.route(`**/api/model/upload/${uploadId}?offset=*`, (route) => {
+    received.set(Number(new URL(route.request().url()).searchParams.get('offset')), route.request().postDataBuffer());
+    return route.fulfill({ json: { received: 0 } });
+  });
+  await page.route(`**/api/model/upload/${uploadId}/finish`, (route) =>
+    route.fulfill({ json: { entity_id: 'onejob', status: 'started' } })
+  );
+  let metadata = null;
+  await page.route('**/api/jobs/onejob/metadata', (route) => {
+    metadata = route.request().postDataJSON();
+    return route.fulfill({ json: { status: 'ok', metadata } });
+  });
+  await page.route('**/api/model/status/onejob', (route) =>
+    route.fulfill({ json: { status: 'failed', progress: 100, message: 'stop here' } })
+  );
+
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fpagoda%2FPagoda_4D.one4d');
+  await waitForModel(page, 60_000);
+  expect(await page.evaluate(() => window.Viewer.canUploadToRepository())).toBe(true);
+  const run = page.evaluate(() => window.Viewer.uploadOneContainer());
+  const form = page.locator('.model-metadata-dialog');
+  await expect(form).toBeVisible({ timeout: 60_000 });
+  await expect(form.locator('input[name="name"]')).toHaveValue('Pagoda 4D - The One');
+  await expect(form.locator('select[name="license"]')).toHaveValue('CC0-1.0');
+  await form.locator('select[name="type"]').selectOption('building');
+  await form.locator('button[type="submit"]').click();
+  expect(await run).toBe(true);
+
+  await expect.poll(() => metadata).toMatchObject({ name: 'Pagoda 4D - The One', type: 'building', license: 'CC0-1.0' });
+  expect(start).toMatchObject({ name: 'Pagoda_4D.one4d', private: false });
+  const bytes = Buffer.concat([...received.keys()].sort((a, b) => a - b).map((offset) => received.get(offset)));
+  expect(bytes.length).toBe(start.size);
+  const one = await openOneContainer(bufferSource(new Uint8Array(bytes)));
+  expect(one.manifest.title).toBe('Pagoda 4D - The One');
+  expect(one.manifest.parts.map((part) => part.id)).toEqual(['pagoda-4d']);
 });
 
 // A terrain of `n` x `n` quads in `c` x `c` islands of one atlas, far from

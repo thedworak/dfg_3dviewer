@@ -371,6 +371,10 @@ function prepareOutlineClipping(_object) {
     // A volume's box is not its surface: no fill for it (volume.js, where
     // the planes cut the rays instead).
     else if (child.isMesh && child.userData?.isVolume) extras.push(child);
+    // Points have no cut faces to fill: a copy would draw the cloud twice
+    // while a section is on (and a streamed cloud's copy would stay as it
+    // was when copied, pointcloud-copc-stream.js).
+    else if (child.isPoints) extras.push(child);
   });
   extras.forEach((child) => child.removeFromParent());
   // The cut faces: a neutral dark fill (an architect's poché) by default,

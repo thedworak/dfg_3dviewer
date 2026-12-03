@@ -183,6 +183,42 @@ function createMaterial(params, colorUniforms = null) {
   return colorUniforms ? addColorModes(material, colorUniforms) : material;
 }
 
+// The uniforms a node of a streamed cloud shares with the cloud's own
+// material: what the panel and the Eye-Dome Lighting pass set once.
+const LINKED_UNIFORMS = ["uMinPointSize", "uEdlTexture", "uEdlResolution", "uEdlRadius", "uEdlDepthPass"];
+
+// A material for one node of a streamed cloud (pointcloud-copc-stream.js):
+// its own point size and pick id, the colour modes, filters and EDL of
+// `source` (the cloud's material, the one the panel changes) shared.
+export function createLinkedPointMaterial(source) {
+  const material = createMaterial({
+    vertexColors: source.vertexColors,
+    size: source.size,
+    minPointSize: source.minPointSize,
+    transparent: source.transparent,
+    opacity: source.opacity,
+    pointShape: source.pointShape,
+  }, source.userData.colorModes);
+  LINKED_UNIFORMS.forEach((name) => {
+    material.uniforms[name] = source.uniforms[name];
+  });
+  material.edlStrength = source.edlStrength;
+  return material;
+}
+
+// What a node's material follows of the cloud's before it is drawn:
+// `sizeFactor` scales an adaptive (world) size by the node's own spacing.
+export function syncLinkedPointMaterial(material, source, sizeFactor = 1) {
+  if (material.pointShape !== source.pointShape) material.pointShape = source.pointShape;
+  if (material.edlStrength !== source.edlStrength) material.edlStrength = source.edlStrength;
+  material.size = source.size * sizeFactor;
+  material.minPointSize = source.minPointSize;
+  material.opacity = source.opacity;
+  material.transparent = source.transparent;
+  material.clippingPlanes = source.clippingPlanes;
+  material.clipIntersection = source.clipIntersection;
+}
+
 // The cloud's material as a PointCloudMaterial with GPU colour modes (once;
 // later calls return it). Keeps the colours, opacity and clipping planes of
 // the material it replaces.
@@ -305,26 +341,33 @@ function getEdlTarget(renderer) {
   return edlTarget;
 }
 
+// The depth pass draws `points` - or, when its userData.edlMembers() gives
+// them, those objects (the visible nodes of a streamed cloud, in one pass,
+// so their edges are shaded against each other).
 function attachEdlPass(points) {
   const group = new THREE.Group();
   // The world matrices are up to date from the render in progress.
   group.matrixWorldAutoUpdate = false;
-  let depthMaterial = null;
 
   points.onBeforeRender = (renderer, _scene, camera) => {
     const material = points.material;
     if (edlPassActive || PICKING_PASS.value || !material?.isPointCloudMaterial || material.edlStrength <= 0) return;
     if (!renderer.isWebGLRenderer || renderer.xr?.isPresenting) return;
 
-    // With the cloud's filters (classes, profile), so hidden points cast no edges.
-    depthMaterial ??= createMaterial({ size: 0 }, material.userData.colorModes);
-    depthMaterial.pointShape = material.pointShape;
-    depthMaterial.size = material.size;
-    depthMaterial.minPointSize = material.minPointSize;
-    depthMaterial.edlStrength = material.edlStrength;
-    depthMaterial.clippingPlanes = material.clippingPlanes;
-    depthMaterial.clipIntersection = material.clipIntersection;
-    depthMaterial.uniforms.uEdlDepthPass.value = true;
+    const members = points.userData.edlMembers?.() || [points];
+    const drawn = members.map((member) => {
+      const own = member.material;
+      // With the cloud's filters (classes, profile), so hidden points cast no edges.
+      const depthMaterial = member.userData.edlDepthMaterial ??= createMaterial({ size: 0 }, own.userData.colorModes);
+      depthMaterial.pointShape = own.pointShape;
+      depthMaterial.size = own.size;
+      depthMaterial.minPointSize = own.minPointSize;
+      depthMaterial.edlStrength = own.edlStrength;
+      depthMaterial.clippingPlanes = own.clippingPlanes;
+      depthMaterial.clipIntersection = own.clipIntersection;
+      depthMaterial.uniforms.uEdlDepthPass.value = true;
+      return [member, own, depthMaterial];
+    });
 
     const target = getEdlTarget(renderer);
     const previousTarget = renderer.getRenderTarget();
@@ -332,9 +375,11 @@ function attachEdlPass(points) {
     renderer.getClearColor(clearColor);
 
     edlPassActive = true;
-    points.material = depthMaterial;
     group.children.length = 0;
-    group.children.push(points);
+    drawn.forEach(([member, , depthMaterial]) => {
+      member.material = depthMaterial;
+      group.children.push(member);
+    });
     try {
       renderer.setRenderTarget(target);
       renderer.setClearColor(0x000000, 0);
@@ -342,7 +387,9 @@ function attachEdlPass(points) {
       renderer.render(group, camera);
     } finally {
       group.children.length = 0;
-      points.material = material;
+      drawn.forEach(([member, own]) => {
+        member.material = own;
+      });
       renderer.setRenderTarget(previousTarget);
       renderer.setClearColor(clearColor, previousAlpha);
       edlPassActive = false;

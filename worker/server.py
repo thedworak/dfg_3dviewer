@@ -72,7 +72,8 @@ pcd xyz amf kmz vox lwo, and Gaussian splats: spz splat ksplat sog rad, and a
 .ply of splats - turned into a level-of-detail .rad by splats.py when build-lod
 is installed), image stacks - Leica .lif (lif.py), TIFF / OME-TIFF
 (tiff_stack.py), NRRD, NIfTI and MetaImage (raw_volume.py), DICOM series
-(dicom_series.py) - turned into volumes, plus .zip/.rar/.tar/.xz/.gz archives of any of these (a .nii.gz is
+(dicom_series.py) - turned into volumes, .one4d containers (one4d.py:
+checked, their preview made the thumbnail, served as uploaded), plus .zip/.rar/.tar/.xz/.gz archives of any of these (a .nii.gz is
 a NIfTI file, not an archive).
 
 This process is single-node and keeps in-flight job state (progress/status
@@ -117,6 +118,7 @@ import volumes
 import mailer
 import manifests
 import model_metadata
+import one4d
 import optimize
 import reports
 import remote_fetch
@@ -223,6 +225,10 @@ VIEWER_NATIVE_FORMATS |= AUDIO_FORMATS
 # images stays a volume's slices (worker/image_slices.py).
 IMAGE_FORMATS = {"jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"}
 VIEWER_NATIVE_FORMATS |= IMAGE_FORMATS
+# The One (.one4d, docs/one-format.md): checked (one4d.py) and served as
+# uploaded - the viewer reads its parts by range from /files/.
+VIEWER_NATIVE_FORMATS |= one4d.FORMATS
+mimetypes.add_type("model/vnd.one4d+zip", ".one4d")
 # Point clouds become a streamed 3D Tiles tileset (worker/pointcloud.py);
 # a .ply without faces joins them at run time (is_point_cloud()).
 POINTCLOUD_FORMATS = pointcloud.POINTCLOUD_FORMATS
@@ -895,6 +901,35 @@ def convert_and_render(job_id: str, work_path: Path, ext: str, is_archive: bool,
     return glb_path, image_urls
 
 
+def store_one_metadata(job_id: str, fields: dict, source: Path) -> None:
+    """metadata.json from a .one4d's manifest (one4d.model_metadata_from),
+    when the job has none: the name falls back to the file's, the type to
+    "other". The viewer's form, saved later, replaces it."""
+    job_dir = JOBS_DIR / job_id
+    if model_metadata.read(job_dir) is not None:
+        return
+    candidate = {"name": source.stem.replace("_", " "), "type": "other", **fields}
+    try:
+        clean = model_metadata.validate(candidate)
+    except model_metadata.MetadataError as exc:
+        print(f"[job {job_id}] .one4d metadata skipped: {exc}", file=sys.stderr)
+        return
+    owner = read_owner(job_id) or {}
+    stored = {**clean, "updatedAt": int(time.time()), "updatedBy": owner.get("username")}
+    # Linked into place only if nothing is there yet: the form's metadata,
+    # saved meanwhile, is never overwritten.
+    partial = model_metadata.path(job_dir).with_name("metadata.json.one.tmp")
+    try:
+        partial.write_text(json.dumps(stored, ensure_ascii=False), "utf-8")
+        os.link(partial, model_metadata.path(job_dir))
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        print(f"[job {job_id}] .one4d metadata not stored: {exc}", file=sys.stderr)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def run_pipeline(job_id: str, input_path: Path, original_ext: str) -> None:
     job_root = input_path.parent
     try:
@@ -990,6 +1025,37 @@ def run_pipeline(job_id: str, input_path: Path, original_ext: str) -> None:
                 progress=100,
                 message=f"{len(converted['series'])} image stack(s) converted to volumes",
                 model_url=f"/files/{job_id}/{manifest.relative_to(job_root)}",
+                image_urls=image_urls,
+            )
+            return
+
+        if ext in one4d.FORMATS:
+            set_job(job_id, status="processing", progress=30, message="Checking the .one4d container...")
+            try:
+                summary = one4d.check(work_path)
+            except one4d.OneError as exc:
+                raise RuntimeError(f"Not a valid .one4d file: {exc}") from exc
+            print(f"[job {job_id}] .one4d: {len(summary['parts'])} part(s), {summary['files']} file(s), "
+                  f"{summary['checked']} checksum(s) verified", file=sys.stderr)
+            # The model's metadata from one.json, unless some is stored
+            # already (the viewer's form, sent while the file was checked).
+            store_one_metadata(job_id, summary["metadata"], work_path)
+            # The container's own preview is the thumbnail (no Blender render).
+            image_urls = []
+            try:
+                preview = one4d.write_preview(
+                    work_path, job_root / "views" / f"{work_path.stem}_side45.png", summary["preview"],
+                )
+                if preview:
+                    image_urls = [thumbnail_url(job_id, preview, job_root)]
+            except Exception as exc:  # noqa: BLE001 - thumbnails are best-effort
+                print(f"[job {job_id}] .one4d preview failed: {exc}", file=sys.stderr)
+            set_job(
+                job_id,
+                status="ready",
+                progress=100,
+                message=f"Uploaded .one4d ({len(summary['parts'])} part(s), checked)",
+                model_url=f"/files/{job_id}/{work_path.relative_to(job_root)}",
                 image_urls=image_urls,
             )
             return

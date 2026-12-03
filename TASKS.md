@@ -3,6 +3,16 @@
 ## Active
 
 - [ ] **2D images: deep zoom** - tiles from a IIIF Image API service or a pyramidal TIFF for images beyond one texture; IIIF Presentation 3 manifests of images as a set; RTI / PTM relighting; a single-page TIFF as a 2D image
+- [ ] **.one4d: upload to the server** - started 2026-12-03: the upload panel and the worker take a `.one4d` (`worker/one4d.py`: container, manifest and SHA-256 checked, a damaged file refused; the preview made the thumbnail; served as uploaded and read by range, nginx caches it in 1 MB slices). 2026-12-03 also: "Save .one4d to the repository" (the container built in the viewer sent as an upload); the model's metadata filled from `one.json` (the form, and the worker when none is given) and written into `one.json` on export (`viewer/one/one-model-metadata.js`). Still to do: a .one4d inside a .zip; checking on a deployed server (Cloudflare and nginx with ranges); a "private" choice for "Save .one4d to the repository" 
+- [ ] **.one4d: geometry refined by level** - progressive meshes / meshlets, so the preview and the full model are not downloaded and parsed both (3G: 28.7 s against 25.2 s for the GLB alone)
+- [ ] **.one4d: ZIP64 and signatures** - files over 4 GB (version 0.2), signed containers
+- [ ] **.one4d: point clouds and paged splats by range** - 2026-12-03: COPC streamed by the camera (nodes by screen-space spacing within the point budget, loaded as the camera moves, far nodes released), from a URL, the device or inside the container. Still to do: `.rad` splat pages read from inside the container instead of whole
+- [ ] **.one4d: several scenes, variants, comparisons** - further parts with `hidden: true`, scenes naming parts
+- [ ] **.one4d: volumes, audio and 2D images** - the reserved kinds `volume` (the `.dfgvol` as it is), `audio`, `image`
+- [ ] **.one4d: thumbnails from the server** - the server's set of views in the container, not one picture
+- [ ] **.one4d: certainty of the parts** - the parts' own levels coloured by the certainty view; per-surface certainty as a texture mask
+- [ ] **.one4d: 4D as vertex animation textures** - one mesh and a texture of positions per stage for a deforming object
+- [ ] **Tiles: what `one-tile.mjs` cannot cut yet** - animated, skinned and instanced models, KTX2 sources; tiling textures copied into every tile (Wołpa); outside images of another tiler's glTF tiles not read from the container; the darkest KTX2 shadows a shade purple on Malbork
 - [ ] **Volumes: OME-Zarr** - archive format written by the worker, and streamed level-of-detail rendering (bricks) for scans above 512 voxels per axis (micro-CT is often 2000³+)
 
 

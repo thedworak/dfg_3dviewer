@@ -348,7 +348,10 @@ export function decodeLazBuffer(buffer, { maxPoints, emit }) {
 // server's .proxyrc.cjs), else next to this module.
 let lazPerfModule = null;
 let lazPerfWasmUrl = null;
-async function createLazPerfModule() {
+export function setLazPerfWasm(url) {
+  if (url) lazPerfWasmUrl = url;
+}
+export async function createLazPerfModule() {
   if (!lazPerfModule) {
     lazPerfModule = (async () => {
       const lazPerf = await import("laz-perf");

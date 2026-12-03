@@ -63,8 +63,11 @@ export function attachPointCloudPanel(Viewer) {
       const isTiled = Boolean(root?.userData?.isTiledModel && tiles);
       const points = [];
       root?.traverse?.((child) => {
-        if (child.isPoints) points.push(child);
+        // A streamed COPC cloud (pointcloud-copc-stream.js): its nodes follow
+        // the cloud's own material, the one changed here.
+        if (child.isPoints && !child.userData.copcNode) points.push(child);
       });
+      const stream = points.find((object) => object.userData.copcStream)?.userData.copcStream || null;
       const plugin = isTiled ? getPointCloudPlugin() : null;
       const potree = core.tiledModel?.format === "potree";
       if (!points.length && !potree) return false;
@@ -98,7 +101,7 @@ export function attachPointCloudPanel(Viewer) {
         colorUniforms: isTiled ? createColorUniforms() : null,
         // Classes present (id -> point count; streamed: found as tiles load)
         // and those switched off; the profile (point-cloud-tools.js).
-        classes: isTiled ? new Map() : Viewer.countPointClasses(points),
+        classes: isTiled ? new Map() : stream ? stream.classCounts() : Viewer.countPointClasses(points),
         hiddenClasses: new Set(),
         profile: null,
         profilePicking: null,
@@ -107,6 +110,20 @@ export function attachPointCloudPanel(Viewer) {
         ui: null,
       };
       Viewer.pointCloudState = state;
+      // The classes of a streamed cloud's nodes as they come in.
+      if (stream) {
+        let pending = false;
+        state.stopStream = stream.onChange(() => {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(() => {
+            pending = false;
+            if (Viewer.pointCloudState !== state) return;
+            state.classes = stream.classCounts();
+            Viewer.renderPointCloudClassList?.();
+          });
+        });
+      }
 
       // 3D Tiles: from each tile's point spacing (tilePointSize); Potree
       // sizes its points itself.
@@ -159,6 +176,7 @@ export function attachPointCloudPanel(Viewer) {
     disposePointCloudControls() {
       const hadState = Boolean(Viewer.pointCloudState);
       Viewer.removePointCloudProfileLine?.();
+      Viewer.pointCloudState?.stopStream?.();
       Viewer.pointCloudState?.ui?.root.remove();
       Viewer.pointCloudState = null;
       if (hadState) Viewer.updateEditorToolbarState?.();
@@ -203,7 +221,9 @@ export function attachPointCloudPanel(Viewer) {
       if (has("color") && info?.colorMode !== "intensity" && info?.colorMode !== "height") modes.push("rgb");
       if (has("intensity")) modes.push("intensity");
       modes.push("height");
-      const classification = points[0]?.geometry.getAttribute("classification");
+      const stream = points[0]?.userData?.copcStream;
+      const classification = stream ? null : points[0]?.geometry.getAttribute("classification");
+      if (stream?.classCounts().size > 1) modes.push("classification");
       if (classification) {
         const values = new Set();
         for (let i = 0; i < classification.count && values.size < 2; i += 97) values.add(classification.getX(i));
@@ -475,7 +495,7 @@ export function attachPointCloudPanel(Viewer) {
       Viewer.syncPointCloudToolRows();
 
       const info = state.points[0]?.userData?.pointCloud;
-      if (state.kind === "tiles") {
+      if (state.kind === "tiles" || info?.streamed) {
         ui.summary.textContent = t("pointCloud.streamed", "Streamed: detail loads as you zoom in.");
       } else if (info) {
         ui.summary.textContent = info.skip > 1

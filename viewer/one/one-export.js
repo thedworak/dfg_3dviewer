@@ -11,7 +11,10 @@
 //   thumbnails, the environment map, shared metadata), fetched and put
 //   under res/, the links rewritten to them; what cannot be fetched stays
 //   a link and is reported;
-// - a building's properties (<name>_ifc.json) and a picture of the view.
+// - a building's properties (<name>_ifc.json) and a picture of the view;
+// - a repository model's metadata (name, author, licence... of the form,
+//   ui/model-metadata.js) as the manifest's title and metadata
+//   (one-model-metadata.js), over what an opened .one4d carried.
 
 import { core } from "../core.js";
 import { isSplatPly } from "../loaders.js";
@@ -19,6 +22,7 @@ import { ifcPropertiesUrlForModel } from "../ifc-properties.js";
 import { captureViewPng } from "../editor/thumbnail-capture.js";
 import { modelBasename } from "../model-extension.js";
 import { embedGlbFiles } from "./one-glb.js";
+import { oneMetadataFromModel } from "./one-model-metadata.js";
 import { ONE_FORMAT, ONE_MANIFEST, ONE_VERSION, partLods, platformDeflate, writeOneContainer } from "./one-container.js";
 
 const SCENE_PATH = "meta/scene.json";
@@ -192,9 +196,22 @@ async function previewImage(png) {
   return new Uint8Array(await (blob?.type === "image/webp" ? blob : png).arrayBuffer());
 }
 
+// The stored metadata of the repository model shown, or null (a local
+// file, an example, a backend without metadata).
+async function repositoryMetadata(Viewer) {
+  const jobId = Viewer.currentRepositoryJobId?.();
+  if (!jobId || !Viewer.fetchModelMetadata) return null;
+  try {
+    return (await Viewer.fetchModelMetadata(jobId))?.metadata || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 export async function buildOneExport(Viewer) {
   const problems = [];
   const { parts, files, sourceUrl, carried = {}, linked: linkedByModel = [] } = await modelParts(problems);
+  const repository = oneMetadataFromModel(await repositoryMetadata(Viewer));
 
   // The scene as the viewer would export it now.
   let scene = Viewer.build3IFManifest?.();
@@ -265,8 +282,8 @@ export async function buildOneExport(Viewer) {
     version: ONE_VERSION,
     generator: "ExPlora4D viewer",
     created: new Date().toISOString(),
-    title: carried.title || label || core.fileObject.basename || "Model",
-    units: carried.units || "m",
+    title: repository.title || carried.title || label || core.fileObject.basename || "Model",
+    units: repository.units || carried.units || "m",
     upAxis: carried.upAxis || "Y",
     ...(preview ? { preview } : {}),
     scene: SCENE_PATH,
@@ -276,6 +293,7 @@ export async function buildOneExport(Viewer) {
     metadata: {
       ...(carried.metadata || {}),
       ...(scene.rights ? { rights: scene.rights } : {}),
+      ...repository.metadata,
       provenance: [
         ...(carried.metadata?.provenance || []),
         {
@@ -303,9 +321,13 @@ function download(bytes, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function oneExportFileName() {
+  return `${safeName(modelBasename(core.fileObject.basename || "model")) || "model"}.one4d`;
+}
+
 export async function exportOneContainer(Viewer, { save = true } = {}) {
   const result = await buildOneExport(Viewer);
-  const fileName = `${safeName(modelBasename(core.fileObject.basename || "model")) || "model"}.one4d`;
+  const fileName = oneExportFileName();
   if (save) download(result.bytes, fileName);
   result.problems.forEach((problem) => console.warn(`[one export] ${problem}`));
   return { ...result, fileName };

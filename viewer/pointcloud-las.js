@@ -140,6 +140,10 @@ function setBounds(geometry, [min, max]) {
 // its part of a .one4d at `offset`, or a File sliced.
 // lazPerfWasm: the URL of laz-perf's wasm (COPC).
 export function loadLasPointCloud(url, { name = "Point cloud", onProgress, compressed, copc = null, lazPerfWasm = null } = {}) {
+  // COPC: streamed by the camera, node by node (pointcloud-copc-stream.js).
+  if (copc || /\.copc\.laz(\?|#|$)/i.test(String(url || ""))) {
+    return import("./pointcloud-copc-stream.js").then(({ loadCopcStreamed }) => loadCopcStreamed(url, { name, copc: copc || {}, lazPerfWasm }));
+  }
   const { maxPoints, pointSize } = getPointCloudOptions();
   let resolveFirst;
   let rejectFirst;

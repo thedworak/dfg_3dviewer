@@ -4892,6 +4892,32 @@ Viewer.exportOneContainer = async function exportOneContainer({ save = true } = 
     return null;
   }
 };
+// "Save .one4d to the repository": the same container, sent to the worker
+// as an upload (ui/upload-panel.js uploadFileToRepository) with the
+// metadata form filled from it; the uploaded model then opens.
+Viewer.uploadOneContainer = async function uploadOneContainer() {
+  if (!Viewer.canUploadToRepository()) return false;
+  toastHelper("oneUploadPreparing", "info", { key: "one-export", replace: true });
+  let result;
+  try {
+    const { buildOneExport, oneExportFileName } = await import("./one/one-export.js");
+    result = await buildOneExport(Viewer);
+    result.fileName = oneExportFileName();
+  } catch (error) {
+    if (error?.extension) toastHelper("oneExportUnsupported", "warning", { key: "one-export", replace: true, extension: error.extension });
+    else reportViewerError(error, { context: "Saving as .one4d failed" });
+    return false;
+  }
+  result.problems.forEach((problem) => console.warn(`[one export] ${problem}`));
+  const file = new File([result.bytes], result.fileName, { type: "model/vnd.one4d+zip" });
+  const { modelMetadataFromOne } = await import("./one/one-model-metadata.js");
+  return Viewer.uploadFileToRepository(file, { initial: modelMetadataFromOne(result.manifest) });
+};
+// Where models can be uploaded: a worker behind the page and its upload
+// button (not the Drupal module, an embed or the sandbox).
+Viewer.canUploadToRepository = function canUploadToRepository() {
+  return Boolean(Viewer.uploadModel && hasRemote() && typeof Viewer.uploadFileToRepository === "function");
+};
 attachRakingLight(Viewer);
 attachSceneLights(Viewer);
 attachLightsPanel(Viewer);

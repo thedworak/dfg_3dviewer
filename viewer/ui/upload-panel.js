@@ -9,14 +9,18 @@ import { hidePreviewBadge, showPreviewBadge } from "../loaders.js";
 import { clearExampleModelSelection } from "../example-models.js";
 import { nameFromFileName } from "./model-metadata.js";
 import { modelExtension } from "../model-extension.js";
+import { ONE_EXTENSIONS, blobSource, openOneContainer } from "../one/one-container.js";
+import { modelMetadataFromOne } from "../one/one-model-metadata.js";
 
 // Mirrors worker/server.py's SUPPORTED_FORMATS: Blender importers, STEP/IGES/3MF
 // converted without Blender, and formats the viewer reads directly (kept as
 // uploaded, no thumbnails), point clouds turned into 3D Tiles
-// (worker/pointcloud.py), audio files (kept as uploaded, audio.js), plus the .zip archive support the standalone
-// worker adds on top - see worker/README.md.
+// (worker/pointcloud.py), audio files (kept as uploaded, audio.js), .one4d
+// containers (checked by worker/one4d.py, read by range from the server), plus
+// the .zip archive support the standalone worker adds on top - see worker/README.md.
 const SUPPORTED_EXTENSIONS = [
   "abc", "dae", "fbx", "obj", "ply", "stl", "wrl", "x3d", "ifc", "blend", "gml", "glb",
+  "one4d", "one",
   "usd", "usda", "usdc", "usdz",
   "step", "stp", "iges", "igs", "3mf",
   "gltf", "3ds", "pcd", "xyz", "amf", "kmz", "vox", "lwo",
@@ -199,8 +203,44 @@ async function sendFileInPieces(file, onProgress, { isPrivate = false } = {}) {
   return fetch(apiUrl(`/api/model/upload/${uploadId}/finish`), { method: "POST", headers });
 }
 
+// The metadata a .one4d file gives for the form (one.json's title, creator,
+// rights...); {} for other files or one that cannot be read.
+async function oneFileMetadata(file) {
+  if (!ONE_EXTENSIONS.includes(modelExtension(file.name))) return {};
+  try {
+    const container = await openOneContainer(blobSource(file));
+    return modelMetadataFromOne(container.manifest);
+  } catch (_error) {
+    // The worker says what is wrong with it.
+    return {};
+  }
+}
+
 export function attachUploadPanel(Viewer) {
   Object.assign(Viewer, {
+    // A file made in the viewer (e.g. "Save as .one4d to the repository",
+    // one/one-export.js) sent like one chosen in the panel, without it: the
+    // login, the size limit and the metadata form, then the upload
+    // followed to the opened model. `initial`: the form's starting values.
+    // Resolves to true once the upload started.
+    async uploadFileToRepository(file, { initial = {}, isPrivate = false } = {}) {
+      await this.refreshAuthState?.();
+      if (this.authState?.required && !this.authState?.user) {
+        toastHelper("uploadLoginRequired", "warning");
+        this.openLoginPanel?.();
+        return false;
+      }
+      const maxBytes = this.authState?.maxUploadBytes;
+      if (maxBytes && file.size > maxBytes) {
+        toastHelper("uploadTooLargeLimit", "error", { size: Math.round(maxBytes / 1048576) });
+        return false;
+      }
+      const metadata = await this.askUploadMetadata(file.name, initial);
+      if (!metadata) return false;
+      await this.sendUploadRequest((onProgress) => sendFileInPieces(file, onProgress, { isPrivate }), "/api/model/create", metadata);
+      return true;
+    },
+
     renderUploadHint() {
       const hint = this.uploadInputs?.hint;
       if (!hint) return;
@@ -593,7 +633,7 @@ export function attachUploadPanel(Viewer) {
         return;
       }
 
-      const metadata = await this.askUploadMetadata(file.name);
+      const metadata = await this.askUploadMetadata(file.name, await oneFileMetadata(file));
       if (!metadata) return;
       const isPrivate = this.isUploadPrivate();
       await this.sendUploadRequest((onProgress) => sendFileInPieces(file, onProgress, { isPrivate }), "/api/model/create", metadata);
@@ -601,8 +641,8 @@ export function attachUploadPanel(Viewer) {
 
     // The metadata form (ui/model-metadata.js) once the file or link is
     // checked, before anything is sent; null when cancelled. The name
-    // starts as the file's.
-    askUploadMetadata(fileName) {
+    // starts as the file's; `initial` (e.g. a .one4d's own) goes over it.
+    askUploadMetadata(fileName, initial = {}) {
       let name = fileName;
       try {
         name = decodeURIComponent(fileName);
@@ -610,7 +650,7 @@ export function attachUploadPanel(Viewer) {
         // Not URL-encoded: as it is.
       }
       return this.openModelMetadataDialog({
-        initial: { name: nameFromFileName(name) },
+        initial: { name: nameFromFileName(name), ...initial },
         title: t("modelMetadata.title", "Describe the model"),
         submitLabel: t("modelMetadata.upload", "Upload & convert"),
       });
@@ -624,7 +664,7 @@ export function attachUploadPanel(Viewer) {
     // values, stored for the new job once it exists.
     async sendUploadRequest(request, endpoint, metadata = null) {
       const fromUrl = endpoint.endsWith("-from-url");
-      this.uploadInputs.submit.disabled = true;
+      if (this.uploadInputs?.submit) this.uploadInputs.submit.disabled = true;
       this.setUploadStatusText(
         fromUrl ? t("uploadPanel.downloading", "Downloading the file...") : t("uploadPanel.uploading", "Uploading..."),
         "info"

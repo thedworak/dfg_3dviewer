@@ -350,9 +350,14 @@ node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 
 A `points` part that is a COPC file (`.copc.laz`: LAZ 1.4 with its octree
 inside) is read node by node, by range, from the container itself: the
-COPC header and hierarchy first, then the octree's levels from the
-coarsest, each shown as soon as it is decoded, down to the viewer's point
-budget (`viewer.pointCloud.maxPoints`). The writer keeps `.copc.laz`
+COPC header and the whole hierarchy first, then the octree nodes the
+camera needs. Each frame the viewer picks the nodes by their spacing on
+screen (`viewer.pointCloud.copcScreenSpacing` pixels, 2 by default), the
+coarsest first, within the point budget (`viewer.pointCloud.maxPoints`):
+fine detail where the camera looks and is close, coarse levels elsewhere,
+loaded as the camera moves (four nodes at a time, decoded in a Web
+Worker); nodes out of view are hidden and, above 1.5 times the budget,
+released, the longest unused first. The writer keeps `.copc.laz`
 stored, so a node is a range of the `.one4d`; a file opened from this
 device is sliced the same way. A `.copc.laz` opened on its own (by URL or
 from the device) is read the same way. Decoding uses laz-perf's
@@ -411,10 +416,27 @@ Tiles must carry their textures (b3dm, glb): a glTF tile naming outside
 images is not read from the container. A file shown this way has that one
 part (with a scene manifest and its files beside it).
 
+## In the repository
+
+The server takes a `.one4d` as it is: `worker/one4d.py` checks the
+container, the manifest and every file's SHA-256 (a damaged file is
+refused with the reason), makes the preview the thumbnail and fills the
+model's metadata (name, author, licence, date, place, description, type,
+unit) from `title`, `units` and `metadata` - `creator`, `rights` (a
+Creative Commons URL becomes the licence, other text the copyright line),
+`date`, `location`, `description`, `type` - unless the uploader's form
+gave it. The viewer reads the file by range from `/files/`.
+
+In the viewer, **Save .one4d to the repository** (next to *Save as
+.one4d*, where models can be uploaded) sends the container it builds to
+the server as an upload, the metadata form filled from it; a model opened
+from the repository takes its stored metadata into `one.json` the other
+way (`viewer/one/one-model-metadata.js`). A `.one4d` chosen in the upload
+window fills the form the same way.
+
 ## What this version does not do yet
 
-- Upload: the server does not accept `.one4d` files yet; the viewer opens
-  them from the device or by URL.
+- A `.one4d` inside a `.zip` upload is not looked for specially.
 - Levels that refine the geometry itself (progressive meshes, meshlets):
   levels share files (*Levels that share their files*), not triangles.
 - ZIP64 (files over 4 GB), signatures.
@@ -513,7 +535,7 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 |---|---|---|
 | Meshes (glTF, and everything converted to it) | `parts[kind=mesh]` | ✓ |
 | Progressive loading (`.preview.glb` first) | a part's `lods` | ✓ any number of levels, chosen by the size on screen (or `geometricError`) as the camera moves |
-| Point clouds (LAS/LAZ) | `parts[kind=points]` | ✓ whole file; COPC hierarchy by range from inside the container: planned |
+| Point clouds (LAS/LAZ) | `parts[kind=points]` | ✓ whole file; COPC streamed by the camera, by range from inside the container |
 | Streamed point clouds (Potree 2, 3D Tiles from the server) | - | ✗ thousands of files; a COPC part is the way in |
 | Gaussian splats (SPZ, SPLAT, KSPLAT, SOG, PLY) and their lighting volume | `parts[kind=splats]`, `lighting` | ✓ |
 | Paged splats (`.rad`, read by range) | `parts[kind=splats]` | ✓ read whole; by range from inside the container: planned |
