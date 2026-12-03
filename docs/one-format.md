@@ -371,8 +371,37 @@ streaming renderer, as from a server: only the tiles, or the octree nodes,
 the camera needs are read from the container - a node of `octree.bin` is
 a range of the file, as the writer keeps `octree.bin`, `hierarchy.bin`
 and `.copc.laz` stored (never deflated) for that. For photogrammetry too
-big to read whole (Malbork Castle), a tileset made by a tiler (e.g.
-Obj2Tiles, Cesium's) packed as one file:
+big to read whole (Malbork Castle), `scripts/one-tile.mjs` cuts a GLB into
+a tileset and packs it as one file:
+
+```sh
+node --max-old-space-size=16000 scripts/one-tile.mjs model.glb -o model.one4d
+```
+
+The triangles are split in space, four ways a level; the leaves are the
+model's own triangles with their textures at full resolution, the tiles
+above the same places simplified, each with its own piece of the textures
+in an atlas. Cut edges are kept, so neighbours of different levels meet.
+Textures that repeat cannot be cut and go into every tile that uses them:
+the tool warns when that is most of the model (the Wołpa synagogue), for
+which *Outside first, inside later* is the better way. Not for animated,
+skinned or instanced models, nor KTX2 sources.
+
+`--gltfpack /path/to/gltfpack` makes the tiles' textures KTX2 (BasisU): a
+bigger file, but about a third of the graphics memory.
+
+Malbork Castle (4.3 million triangles, six 8192 px textures, 272 MB as the
+original GLB) becomes 213 tiles on five levels: 224 MB with KTX2 textures
+in 252 s (on 20 threads), 161 MB with WebP in 132 s. With KTX2, read from
+this computer, drawn in software (one run): shown after 2.3 s and 23 MB
+against 15 s and 272 MB for the GLB; 122 MB read after a walk from the
+whole castle to a roof close up, which looks as in the original (the
+darkest shadows a shade purple), 0.4 GB of tiles in memory. WebP tiles
+held 1.4 GB there; `viewer.tiles.memory` (docs/viewer-settings.md) is
+1500 MB on a desktop, 400 MB on a phone.
+
+A tileset of another tiler (e.g. Obj2Tiles, Cesium's) is packed as a
+folder, its manifest naming it:
 
 ```json
 "parts": [{ "id": "castle", "kind": "tiles", "role": "primary", "path": "tiles/tileset.json" }]
@@ -388,7 +417,6 @@ part (with a scene manifest and its files beside it).
   them from the device or by URL.
 - Levels that refine the geometry itself (progressive meshes, meshlets):
   levels share files (*Levels that share their files*), not triangles.
-- A tiler of its own: tilesets come from the tools that make them.
 - ZIP64 (files over 4 GB), signatures.
 
 ## The example: the Pagoda in one file

@@ -1,6 +1,8 @@
 .git
 **/node_modules
 dist
+# Working files of this computer (models, measurements).
+local
 viewer/node_modules
 worker/data
 *.log

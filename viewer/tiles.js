@@ -70,9 +70,41 @@ export function getActiveTiles() {
 }
 
 // Called from the render loop.
+// Until the viewer's camera is placed for a new model it stands wherever it
+// was - at the start, in the middle of the model, for which the finest
+// tiles all round would be fetched. This one, the whole model in view,
+// chooses the tiles meanwhile (releaseTilesCamera).
+let standIn = null;
+
+function placeStandIn() {
+  const sphere = new THREE.Sphere();
+  if (!activeTiles.getBoundingSphere(sphere) || !(sphere.radius > 0)) return;
+  sphere.applyMatrix4(activeTiles.group.matrixWorld);
+  const { fov = 45, aspect = 1 } = core.camera;
+  standIn.fov = fov;
+  standIn.aspect = aspect;
+  const half = THREE.MathUtils.degToRad(fov) / 2;
+  const distance = sphere.radius / Math.sin(Math.min(half, Math.atan(Math.tan(half) * aspect)));
+  standIn.position.set(-0.45, 0.28, 0.85).normalize().multiplyScalar(distance).add(sphere.center);
+  standIn.near = distance / 100;
+  standIn.far = distance * 4;
+  standIn.lookAt(sphere.center);
+  standIn.updateProjectionMatrix();
+  standIn.updateMatrixWorld();
+}
+
+// The viewer's camera is in place: it chooses the tiles from here on.
+export function releaseTilesCamera() {
+  if (!standIn || !activeTiles) return;
+  activeTiles.deleteCamera(standIn);
+  standIn = null;
+  activeTiles.setCamera(core.camera);
+}
+
 export function updateTiles() {
   if (!activeTiles || !core.camera || !core.renderer) return;
-  activeTiles.setResolutionFromRenderer(core.camera, core.renderer);
+  if (standIn) placeStandIn();
+  activeTiles.setResolutionFromRenderer(standIn || core.camera, core.renderer);
   activeTiles.update();
 }
 
@@ -81,6 +113,7 @@ export function disposeTiles() {
   boundsProxy?.geometry.dispose();
   boundsProxy = null;
   pointCloudPlugin = null;
+  standIn = null;
   activeTiles.group.removeFromParent();
   activeTiles.dispose();
   activeTiles = null;
@@ -89,10 +122,21 @@ export function disposeTiles() {
   core.tiledModel = null;
 }
 
+// Tiles in view that do not fit are refused, and a close-up stays at a
+// coarser level: textured meshes (photogrammetry) need more than the
+// renderer's own 0.4 GB, which phones keep (navigator.deviceMemory says 8
+// at most, and nothing outside Chromium: told by the pointer then).
+export function tileMemory(nav = globalThis.navigator, coarse = globalThis.matchMedia?.("(pointer: coarse)").matches === true) {
+  const memory = Number(nav?.deviceMemory) || (coarse ? 4 : 8);
+  if (coarse) return 400;
+  return memory >= 8 ? 1500 : memory >= 4 ? 800 : 400;
+}
+
 // Settings (viewer-settings.json -> viewer.tiles): errorTarget (screen-space
 // error in px, default 6; lower = more detail), pointShape (square | round |
 // sphere), edlStrength (Eye-Dome Lighting, default 0.4; 0 disables it),
-// pointScale (Potree point size factor, default 1), georeferenced (true:
+// pointScale (Potree point size factor, default 1), memory (MB of tiles kept
+// on the graphics card; unset: by the device, see tileMemory), georeferenced (true:
 // Earth-centred, laid flat on the globe; false: local / projected, Z up;
 // unset: guessed - see isGeocentric).
 function getTilesOptions() {
@@ -103,6 +147,7 @@ function getTilesOptions() {
     pointShape: ["square", "round", "sphere"].includes(config.pointShape) ? config.pointShape : "round",
     edlStrength: number(config.edlStrength, 0.4),
     pointScale: number(config.pointScale, 1),
+    memory: number(config.memory, 0) > 0 ? number(config.memory, 0) : tileMemory(),
     georeferenced: typeof config.georeferenced === "boolean" ? config.georeferenced : null,
   };
 }
@@ -193,8 +238,11 @@ export async function loadTiledModel({ url, format, configureGLTFLoader, onModel
   // Potree has no tileset.json: the plugin turns metadata.json into one.
   const tiles = new TilesRenderer(format === "potree" ? null : url);
   tiles.errorTarget = options.errorTarget;
-  tiles.setCamera(core.camera);
-  tiles.setResolutionFromRenderer(core.camera, core.renderer);
+  tiles.lruCache.maxBytesSize = options.memory * 1e6;
+  tiles.lruCache.minBytesSize = options.memory * 0.75e6;
+  standIn = new THREE.PerspectiveCamera();
+  tiles.setCamera(standIn);
+  tiles.setResolutionFromRenderer(standIn, core.renderer);
   extraPlugins.forEach((plugin) => tiles.registerPlugin(plugin));
 
   // Draco / Meshopt / KTX2 like standalone GLBs (loaders.js).

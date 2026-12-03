@@ -11493,6 +11493,157 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
   })).toBeGreaterThanOrEqual(3);
 });
 
+// A terrain of `n` x `n` quads in `c` x `c` islands of one atlas, far from
+// the origin; the islands moved by whole textures, those of the first column
+// over its left edge. Its colour says where in the texture (red across,
+// green down, a full wave each, so it goes on over the edge).
+async function terrainGlb(n, c, size) {
+  const { Document, NodeIO } = await import('@gltf-transform/core');
+  const step = n / c;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (let k = 0; k < c * c; k += 1) {
+    const [cx, cy, base] = [k % c, Math.floor(k / c), positions.length / 3];
+    for (let j = 0; j <= step; j += 1) {
+      for (let i = 0; i <= step; i += 1) {
+        const [x, y] = [cx * step + i, cy * step + j];
+        positions.push(x, 3 * Math.sin(x / 9) * Math.cos(y / 7), -y);
+        uvs.push((cx - 0.3 + (0.96 * i) / step) / c + (k % 3) - 1, (cy + 0.02 + (0.96 * j) / step) / c - (k % 2) * 2);
+      }
+    }
+    for (let j = 0; j < step; j += 1) {
+      for (let i = 0; i < step; i += 1) {
+        const a = base + j * (step + 1) + i;
+        indices.push(a, a + 1, a + step + 2, a, a + step + 2, a + step + 1);
+      }
+    }
+  }
+  const wave = (t) => Math.round(127.5 + 120 * Math.sin(2 * Math.PI * t));
+  const pixels = Buffer.alloc(size * size * 3);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) pixels.set([wave((x + 0.5) / size), wave((y + 0.5) / size), 90], (y * size + x) * 3);
+  const image = await sharp(pixels, { raw: { width: size, height: size, channels: 3 } }).png().toBuffer();
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const accessor = (type, array) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const prim = document.createPrimitive()
+    .setMaterial(document.createMaterial('atlas').setBaseColorTexture(document.createTexture('atlas').setImage(new Uint8Array(image)).setMimeType('image/png')))
+    .setIndices(accessor('SCALAR', Uint32Array.from(indices)))
+    .setAttribute('POSITION', accessor('VEC3', Float32Array.from(positions)))
+    .setAttribute('TEXCOORD_0', accessor('VEC2', Float32Array.from(uvs)));
+  document.createScene().addChild(document.createNode().setTranslation([500_000, 100, -200_000]).setMesh(document.createMesh().addPrimitive(prim)));
+  return { bytes: await new NodeIO().writeBinary(document), triangles: indices.length / 3 };
+}
+
+test('one-tile: a model cut into tiles, its own triangles in the leaves, shown by the streaming renderer', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const { NodeIO } = await import('@gltf-transform/core');
+  const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+  const { MeshoptDecoder } = await import('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-tile-'));
+  try {
+    const terrain = await terrainGlb(96, 8, 512);
+    fs.writeFileSync(path.join(dir, 'terrain.glb'), terrain.bytes);
+    const out = path.join(dir, 'terrain.one4d');
+    execFileSync(process.execPath, ['scripts/one-tile.mjs', path.join(dir, 'terrain.glb'), '-o', out, '--triangles', '700', '--texture', '128'], { stdio: 'ignore' });
+    const bytes = new Uint8Array(fs.readFileSync(out));
+    const one = await openOneContainer(bufferSource(bytes));
+    const tileset = await one.readJSON('tiles/tileset.json');
+    let leaves = 0;
+    let tiles = 0;
+    let worst = 0;
+    const wave = (t) => 127.5 + 120 * Math.sin(2 * Math.PI * t);
+    // A leaf's triangles' middles: the tile's texture there against the
+    // model's, known from the place.
+    const compare = async (root) => {
+      const node = root.listNodes().find((item) => item.getMesh());
+      const matrix = node.getWorldMatrix();
+      for (const prim of node.getMesh().listPrimitives()) {
+        const texture = prim.getMaterial().getBaseColorTexture();
+        const { data, info } = await sharp(texture.getImage()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        // Not the whole atlas of the model.
+        expect(Math.min(info.width, info.height)).toBeLessThan(512);
+        const [position, coordinates, indices] = [prim.getAttribute('POSITION'), prim.getAttribute('TEXCOORD_0'), prim.getIndices()];
+        for (let t = 0; t < indices.getCount(); t += 3) {
+          const corners = [0, 1, 2].map((k) => indices.getScalar(t + k));
+          const mean = (accessor, axis) => corners.reduce((sum, i) => sum + accessor.getElement(i, [])[axis], 0) / 3;
+          const x = mean(position, 0) * matrix[0] + matrix[12] + 48;
+          const y = 48 - (mean(position, 2) * matrix[10] + matrix[14]);
+          const across = (Math.floor(x / 12) - 0.3 + 0.96 * ((x % 12) / 12)) / 8;
+          const down = (Math.floor(y / 12) + 0.02 + 0.96 * ((y % 12) / 12)) / 8;
+          const at = Math.min(info.height - 1, Math.floor(mean(coordinates, 1) * info.height)) * info.width + Math.min(info.width - 1, Math.floor(mean(coordinates, 0) * info.width));
+          worst = Math.max(worst, Math.abs(data[at * 3] - wave(across)), Math.abs(data[at * 3 + 1] - wave(down)));
+        }
+      }
+    };
+    const visit = async (tile) => {
+      tiles += 1;
+      const root = (await io.readBinary(await one.readFile(`tiles/${tile.content.uri}`))).getRoot();
+      const prims = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
+      const triangles = prims.reduce((sum, prim) => sum + prim.getIndices().getCount() / 3, 0);
+      expect(root.listTextures().every((texture) => texture.getImage() && texture.getMimeType() === 'image/webp')).toBe(true);
+      if (!tile.children) {
+        for (const prim of prims) {
+          const coordinates = prim.getAttribute('TEXCOORD_0');
+          expect(Math.min(...coordinates.getMinNormalized([]))).toBeGreaterThan(-0.01);
+          expect(Math.max(...coordinates.getMaxNormalized([]))).toBeLessThan(1.01);
+        }
+        leaves += triangles;
+        await compare(root);
+        expect(tile.geometricError).toBe(0);
+        return;
+      }
+      expect(triangles).toBeLessThanOrEqual(700 * 1.5);
+      expect(root.listTextures().every((texture) => Math.max(...texture.getSize()) <= 128)).toBe(true);
+      const { box } = tile.boundingVolume;
+      for (const child of tile.children) {
+        // Finer than its parent, inside its box.
+        expect(child.geometricError).toBeLessThan(tile.geometricError);
+        [[0, 3], [1, 7], [2, 11]].forEach(([at, half]) => {
+          expect(Math.abs(child.boundingVolume.box[at] - box[at]) + child.boundingVolume.box[half]).toBeLessThanOrEqual(box[half] + 1e-3);
+        });
+        await visit(child);
+      }
+    };
+    await visit(tileset.root);
+    expect(leaves).toBe(terrain.triangles);
+    expect(worst).toBeLessThan(20);
+    expect(tiles).toBeGreaterThan(5);
+    expect(tileset.root.transform.slice(12, 14)).toEqual([500_048, 200_048]);
+
+    await page.route('**/examples/terrain.one4d', (route) => {
+      const [, from, to] = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || '') || [];
+      if (from === undefined) return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+      const end = to ? Number(to) : bytes.length - 1;
+      return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${bytes.length}` } });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto('/?e2eModel=%2Fexamples%2Fterrain.one4d&ui=classic');
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    const shown = await page.evaluate(() => {
+      const box = new window.THREE.Box3().setFromObject(window.Viewer.resolveObjectByTargetId('m0:root'));
+      return { size: box.getSize(new window.THREE.Vector3()).toArray().map(Math.round), y: Math.round(box.min.y), errors: window.viewer.errors ?? [] };
+    });
+    expect(shown).toEqual({ size: [96, 6, 96], y: 0, errors: [] });
+    // Only what the view of the whole needs was read: none of it chosen by
+    // a camera not placed yet, in the middle of the model.
+    const stats = await page.evaluate(() => {
+      let tiles = null;
+      window.viewer.scene.traverse((object) => { tiles ??= object.tilesRenderer ?? null; });
+      return { extra: tiles.stats.loaded - tiles.stats.used, cameras: tiles.cameras.length, own: tiles.cameras[0] === window.viewer.camera };
+    });
+    expect(stats).toMatchObject({ cameras: 1, own: true });
+    expect(stats.extra).toBeLessThanOrEqual(0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('one-pack: the files a model names go with it, from its own folders only; verify tells of those missing', async () => {
   const { execFileSync, spawnSync } = await import('child_process');
   const os = await import('os');

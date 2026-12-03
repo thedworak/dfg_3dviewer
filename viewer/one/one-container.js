@@ -199,6 +199,7 @@ export async function streamSource(url, {
   let waiting = [];
   // How far the stream goes when no read waits (want()).
   let limit = Infinity;
+  let scattered = false;
   // The log hears of the stream as reads are served: the bytes since the
   // last report, and the time they took.
   let reported = 0;
@@ -303,10 +304,18 @@ export async function streamSource(url, {
       stop();
       settle(failure);
     },
+    // From here on the reads are scattered (tiles): each a range of its own,
+    // the bytes between them not read.
+    scatter() {
+      if (!ranges) return;
+      scattered = true;
+      if (!waiting.length) stop();
+    },
     async read(offset, length) {
       const end = offset + length;
       if (end <= received) return bytes.subarray(offset, end);
       if (closed) throw failure;
+      if (scattered) return rangeRead(offset, length);
       // Further on than the stream: a range of its own (when the stream
       // stopped, a new request either way: the bytes between are not read).
       if (ranges && (offset > received + ahead || (!streaming && offset > received))) return rangeRead(offset, length);

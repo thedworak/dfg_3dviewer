@@ -368,6 +368,7 @@ export function containerTilesUrl(one, path) {
 // byte range a Potree reader asks of octree.bin and hierarchy.bin (from
 // the archive itself when the file is stored: one Range request).
 export function containerTilesPlugin(one) {
+  one.source.scatter?.();
   return {
     name: "ONE4D_CONTAINER",
     fetchData(url, options = {}) {

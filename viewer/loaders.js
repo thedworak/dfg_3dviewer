@@ -65,7 +65,7 @@ import { applyUpAxis, getUpAxis } from "./up-axis.js";
 import { loadIfcProperties, ifcPropertiesUrlForModel, setIfcModel } from "./ifc-properties.js";
 import { reportViewerError, showToast, toastHelper } from "./viewer-utils.js";
 import { t } from "./i18n-utils.js";
-import { detectTiledFormat, loadTiledModel } from "./tiles.js";
+import { detectTiledFormat, loadTiledModel, releaseTilesCamera } from "./tiles.js";
 import { detectFileUnit } from "./editor/model-units.js";
 import { modelNeedsWebGL } from "./renderer-backend.js";
 import { maybeShowFirstRunHints } from "./ui/first-run-hints.js";
@@ -1321,6 +1321,7 @@ export async function loadModel() {
             onProgress: (value) => updateLoadingStage("loadingLog.loadingModel", value),
           });
           await afterLoad({ object });
+          releaseTilesCamera();
           window.viewer.fullModelLoaded = true;
           break;
         }
@@ -1420,6 +1421,7 @@ export async function loadModel() {
           object.name = `one-${tiled.part.id}`;
           core.oneContainer = one;
           await afterLoad({ object });
+          releaseTilesCamera();
           hidePoster();
           one.log?.shown();
           await applyOneScene(one, window.Viewer);
