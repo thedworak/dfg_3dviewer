@@ -599,9 +599,15 @@ export function validateOneManifest(manifest, entries = null) {
     if (!ONE_PART_KINDS.includes(part.kind)) warning(`${label}: kind "${part.kind}" is unknown, the part is skipped`);
     const lods = partLods(part);
     if (!lods.length) error(`${label} has neither path nor lods`);
-    lods.forEach((lod) => {
+    lods.forEach((lod, index) => {
       if (!lod.path) error(`${label}: a level of detail has no path`);
       else if (!exists(lod.path)) error(`${label}: ${lod.path} is not in the container`);
+      // A level that refines another (a .oneref) names a level before it.
+      if (lod.refines !== undefined && !(Number.isInteger(lod.refines) && lod.refines >= 0 && lod.refines < index)) {
+        error(`${label}: level ${index} refines ${JSON.stringify(lod.refines)}, not a level before it`);
+      } else if (lod.refines === undefined && /\.oneref$/i.test(lod.path || "")) {
+        error(`${label}: ${lod.path} is a refinement but names no level it refines (refines)`);
+      }
     });
   });
   const timeline = manifest.timeline;
@@ -715,7 +721,7 @@ export function containerOrder(manifest, paths, filesOf = () => []) {
 const COMPRESSED = /\.(laz|spz|sog|rad|png|jpe?g|webp|avif|gif|mp3|ogg|oga|opus|m4a|aac|weba|flac|zip|gz|br|zst)$/i;
 // Read by range, a node at a time (Potree 2's octree and hierarchy, COPC):
 // kept stored, so a range of the file is a range of the archive.
-const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz)$/i;
+const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh)$/i;
 // Deflated only when it saves at least this share.
 const DEFLATE_GAIN = 0.1;
 
@@ -908,6 +914,8 @@ export function gltfDependencies(path, bytes) {
 const MEDIA_TYPES = {
   glb: "model/gltf-binary",
   bin: "application/octet-stream",
+  oneref: "application/octet-stream",
+  onemesh: "application/octet-stream",
   gltf: "model/gltf+json",
   las: "application/vnd.las",
   laz: "application/vnd.laszip",

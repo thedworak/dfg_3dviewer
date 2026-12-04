@@ -430,6 +430,49 @@ textures; the comparison is of deliveries, the KTX2 textures lossy.)
 On 3G and Slow 3G everything is in four to five times sooner than the
 GLB of the earlier series; the model is usable after 5.0 s and 14.2 s.
 
+## Levels that refine: the model not sent twice (2026-12-03)
+
+The Pagoda as a coarse level and its refinement (`scripts/one-refine.mjs
+viewer/examples/pagoda/Pagoda.glb -o pagoda.one4d`, docs/one-format.md
+*Levels that refine*): a 0.18 MB coarse level (6 365 of 113 392
+triangles, 256 px WebP textures), then a 2.5 MB refinement with the
+vertices and triangles it adds and the full-size JPEG textures; 2.68 MB
+in all. The others as above (`Pagoda-progressive.glb`, Meshopt and KTX2,
+and its preview). `node scripts/one-bench.mjs --refine pagoda.one4d
+--scenarios glb,glb+prev,one4d-deflate,one4d-refine,one4d-refine-stream`;
+median of 3 runs.
+
+| Network | Delivery | Requests | Shown after | Bytes until shown | Full model after | Bytes in all |
+|---|---|---:|---:|---:|---:|---:|
+| fast | GLB | 1 | 3.1 s | 3.14 MB | 5.2 s | 3.14 MB |
+| fast | GLB + preview.glb | 3 | 1.8 s | 0.64 MB | 6.8 s | 3.78 MB |
+| fast | .one4d, 2 LoD, deflated | 3 | 1.6 s | 0.60 MB | 7.9 s | 3.01 MB |
+| fast | .one4d, refined, by range | 3 | 1.0 s | 0.24 MB | 6.3 s | 2.74 MB |
+| fast | .one4d, refined, one stream | 2 | 1.0 s | 0.19 MB | 6.8 s | 2.68 MB |
+| 4G | GLB | 1 | 6.1 s | 3.14 MB | 8.3 s | 3.14 MB |
+| 4G | GLB + preview.glb | 3 | 3.1 s | 0.64 MB | 10.6 s | 3.78 MB |
+| 4G | .one4d, 2 LoD, deflated | 3 | 3.1 s | 0.60 MB | 9.3 s | 3.01 MB |
+| 4G | .one4d, refined, by range | 3 | 1.8 s | 0.24 MB | 7.6 s | 2.74 MB |
+| 4G | .one4d, refined, one stream | 2 | 1.6 s | 0.18 MB | 7.0 s | 2.68 MB |
+| 3G | GLB | 1 | 22.3 s | 3.14 MB | 24.8 s | 3.14 MB |
+| 3G | GLB + preview.glb | 3 | 10.8 s | 0.64 MB | 32.4 s | 3.78 MB |
+| 3G | .one4d, 2 LoD, deflated | 3 | 10.7 s | 0.60 MB | 28.0 s | 3.01 MB |
+| 3G | .one4d, refined, by range | 3 | 5.3 s | 0.24 MB | 21.0 s | 2.74 MB |
+| 3G | .one4d, refined, one stream | 2 | 4.6 s | 0.18 MB | 20.8 s | 2.68 MB |
+
+**The price of showing something early is gone on slow lines.** On 3G
+the full model comes 3.8 s *sooner* than with the GLB alone (21.0 s
+against 24.8 s), and 11 s sooner than with GLB + preview.glb; on 4G
+0.7-1.3 s sooner. Something is on screen twice as soon as with the
+preview (4.6-5.3 s against 10.8 s on 3G), its coarse level being a third
+of the preview's bytes. On the fast line the full model is 1.1-1.6 s
+later than the GLB alone: there the bytes cost little and the work
+counts - growing the model is cheap, but the refinement's JPEG textures
+are decoded where the GLB's are KTX2 (the refinement does not take KTX2
+yet), and the viewer waits for the camera to stand still before going
+to the finer level. Still sooner than GLB + preview.glb (6.3 s against
+6.8 s).
+
 ## What this says
 
 **Shown twice as fast as a plain GLB or a ZIP, on every network.** The
@@ -455,8 +498,9 @@ when it saves 10% or more.
 full model and parses both: the full model comes later than with the GLB
 alone (3G: 28.7 s against 25.2 s, fast: 7.1 s against 5.2 s). This is the
 price of showing something early, the same as today's preview.glb. Levels
-that refine one another instead of replacing one another (planned:
-geometry streamed by level, as in 3D Tiles or COPC) would remove it.
+that refine one another instead of replacing one another remove it:
+see *Levels that refine* above (3G: 21.0 s against 24.8 s for the GLB
+alone).
 
 **The files.** One file instead of two (or of a model, a preview, a
 manifest, sounds, photos, a data table, a properties file... for a full

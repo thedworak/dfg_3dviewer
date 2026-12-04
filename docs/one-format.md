@@ -235,6 +235,124 @@ files of the container, next to it (`mesh/model.gltf` naming
 `textures/abc.jpg` is `mesh/textures/abc.jpg`), written right after it.
 A texture two levels or two parts name is one file, read once.
 
+### Levels that refine
+
+A level may refine the level before it instead of replacing it: then it
+holds only what the finer model has more, and the full model is never in
+the file - or on the line - twice.
+
+```json
+"lods": [
+  { "path": "mesh/model.coarse.glb", "geometricError": 0.25 },
+  { "path": "mesh/model.r1.oneref", "refines": 0, "geometricError": 0 }
+]
+```
+
+The coarse level is an ordinary GLB, made by simplifying the full mesh:
+meshoptimizer's simplifier keeps the vertices it uses, so every mesh of
+the coarse level holds a prefix of the full mesh's vertices. The
+refinement (`.oneref`, `viewer/one/one-refine.js`) brings the vertices
+that follow and the finer level's triangles, Meshopt-coded, and the
+textures at full size (the coarse level's are small WebPs). The viewer
+builds the coarse level and grows it in place: the vertex buffers
+extended, the triangles and the images replaced - nothing parsed twice.
+`refines` names a level before it; a refinement may refine another
+(`--levels 0.02,0.2`: three levels). Meshes and images are matched by
+`extras.oneRefine` in the coarse GLB.
+
+A `.oneref`: `"ONER"`, version (u32, 1), the JSON's length (u32), the
+JSON (padded to 4 bytes), the binary. The JSON lists, per mesh, its id,
+the vertices the level before has (`start`) and has after (`count`), each
+attribute's place in the binary, type and encoding (`meshopt`, or `raw`
+for a vertex size Meshopt cannot take), and the indices; per image, its
+id, place and media type.
+
+```sh
+node scripts/one-refine.mjs model.glb -o model.one4d [--levels 0.05] [--error 0.02] [--texture 256] [--sloppy]
+node scripts/one-refine.mjs model.glb --out folder/     # one.json and the levels, for one-pack
+```
+
+Textures: PNG, JPEG and WebP are made small as WebP (sharp); a KTX2
+texture keeps in the coarse level only its own mip levels of at most
+`--texture` px (BasisLZ's image descriptors with them: the same encoding,
+nothing encoded again), and the refinement brings the whole KTX2, which
+the viewer reads with its KTX2 loader. The Pagoda from its KTX2 version
+(`Pagoda-progressive.glb`): a 0.36 MB coarse level - ETC1S keeps one
+codebook for all of an image's levels - and 3.07 MB in all. The
+geometry is stored as floats (the refinement appends to what the viewer
+decoded), Meshopt-coded and deflated in the container. Each level's
+`geometricError` comes from the simplifier. The Pagoda (113 392 triangles,
+6.35 MB as a plain GLB): a 0.18 MB coarse level (6 365 triangles,
+256 px textures) and a 2.5 MB refinement, 2.68 MB in all - against
+3.29 MB + 0.67 MB for the compressed GLB and its preview. See
+docs/one-format-benchmarks.md.
+
+### Meshlets: refined by region
+
+A refinement grows the whole model at once. For a model too large for
+that - a scan of millions of triangles - the last level may be a
+cluster hierarchy (`.onemesh`, `viewer/one/one-clusters.js`) instead:
+the surface cut into clusters of up to 128 triangles, read by range
+from inside the container as the camera needs them, as COPC nodes are.
+
+```json
+"lods": [
+  { "path": "mesh/model.coarse.glb", "geometricError": 0.25 },
+  { "path": "mesh/model.onemesh", "refines": 0, "geometricError": 0 }
+]
+```
+
+```sh
+node scripts/one-refine.mjs model.glb --clusters -o model.one4d [--levels 0.01]
+```
+
+How it is built (`scripts/one-clusters-build.mjs`, meshoptimizer): the
+mesh is cut into clusters; neighbouring clusters (sharing vertices) are
+grouped by up to 8, each group simplified to half with its border
+locked and cut into clusters again, round after round, down to a few
+clusters - the roots. A group remembers its error (never below the
+errors of the groups it was made from) and a sphere holding everything
+below it. When what is left cannot be simplified with its border locked
+(thin parts: roof tiles, planks), the last groups use the sloppy
+simplifier, its error counted in. The coarse level (`--levels`, a share
+of the triangles) is a cut of the same hierarchy, written as an
+ordinary GLB, so the viewer shows something at once.
+
+What is drawn: a group is refined when its error, projected on the
+screen, is above `viewer.meshlets.screenError` pixels (default `1`) and
+the groups it was made of are refined too; a cluster is drawn when the
+group that consumed it is refined (or it has none) and the group it came
+out of is not (or it is a first-level cluster) - no cracks between
+regions of different detail, since a group's border never moved. Groups
+are refined nearest-error-first across all meshes within
+`viewer.meshlets.maxTriangles` (default `3000000`). The groups missing
+are read in batches of neighbouring byte ranges (the file orders groups
+by depth, then in space); clusters out of view for long are released
+when twice the budget is loaded.
+
+A `.onemesh`: `"ONEM"`, version (u32, 1), the JSON's length (u32), the
+JSON (padded to 4 bytes: the meshes and their vertex attributes, the
+counts, where the data starts, the images), a groups table (error and
+sphere: 5 floats each), a clusters table (mesh, producer and consumer
+group, vertices, triangles, byte offset and length: u32 each), then the
+clusters: each its own vertices (floats, interleaved) and 16-bit indices,
+the textures at the end. It is stored in the container, never deflated,
+to be read by range.
+
+Measured: a 2-million-triangle terrain (`56 MB` as a GLB) gives a
+0.30 MB coarse level and a 64 MB `.onemesh`, built in 21 s; framed, the
+viewer read 1.3 MB and drew 23 000 triangles, near the ground 2.9 MB and
+58 000. On the small Pagoda it does not pay: a cluster repeats its
+border vertices and the levels above add half again, so the geometry is
+about 2.6 times the plain mesh's - meshlets are for models too large to
+download whole.
+
+Limits: the clusters are floats (not quantized yet); a mesh with morph
+targets or skinning stays as the coarse level; the triangles change as
+the camera moves, so a face's index is not stable (picking works on
+what is drawn); the section fill of the clipping tool shows the geometry
+of the moment it was made.
+
 ### Outside first, inside later
 
 A building's model is mostly what cannot be seen from outside: walls,
@@ -434,11 +552,20 @@ from the repository takes its stored metadata into `one.json` the other
 way (`viewer/one/one-model-metadata.js`). A `.one4d` chosen in the upload
 window fills the form the same way.
 
+Every model converted to a GLB gets a `.one4d` beside it too
+(`worker/one4d_build.py`, `scripts/one-refine.mjs --clusters-above
+1000000`): a coarse level and a refinement of the whole model, or, from a
+million triangles on, meshlets. The viewer opens `<model>.levels.one4d` instead
+of `<model>.glb` when it is there (`viewer.progressive.one4d`, `?one4d=0`
+to skip it); the GLB stays the model the repository keeps and gives for
+download. A refinement keeps the faces in their order, so annotations made
+on the GLB stay on the same faces; on meshlets the viewer offers none.
+See worker/README.md, "Levels of detail in a .one4d".
+
 ## What this version does not do yet
 
 - A `.one4d` inside a `.zip` upload is not looked for specially.
-- Levels that refine the geometry itself (progressive meshes, meshlets):
-  levels share files (*Levels that share their files*), not triangles.
+- Quantized meshlets: a `.onemesh` stores its vertices as floats.
 - ZIP64 (files over 4 GB), signatures.
 
 ## The example: the Pagoda in one file
@@ -534,7 +661,7 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 | Capability | In the format | Status |
 |---|---|---|
 | Meshes (glTF, and everything converted to it) | `parts[kind=mesh]` | ✓ |
-| Progressive loading (`.preview.glb` first) | a part's `lods` | ✓ any number of levels, chosen by the size on screen (or `geometricError`) as the camera moves |
+| Progressive loading (`.preview.glb` first) | a part's `lods` | ✓ any number of levels, chosen by the size on screen (or `geometricError`) as the camera moves; a level may refine the one before (`.oneref`), not replace it; meshlets (`.onemesh`) streamed by the camera |
 | Point clouds (LAS/LAZ) | `parts[kind=points]` | ✓ whole file; COPC streamed by the camera, by range from inside the container |
 | Streamed point clouds (Potree 2, 3D Tiles from the server) | - | ✗ thousands of files; a COPC part is the way in |
 | Gaussian splats (SPZ, SPLAT, KSPLAT, SOG, PLY) and their lighting volume | `parts[kind=splats]`, `lighting` | ✓ |

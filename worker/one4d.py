@@ -104,11 +104,17 @@ def manifest_problems(manifest, names: set) -> list:
         lods = _lods(part)
         if not lods:
             errors.append(f"{label} has neither path nor lods")
-        for lod in lods:
+        for index, lod in enumerate(lods):
             if not lod.get("path"):
                 errors.append(f"{label}: a level of detail has no path")
             elif _normal(lod["path"]) not in names:
                 errors.append(f"{label}: {lod['path']} is not in the container")
+            # A level that refines another (a .oneref) names a level before it.
+            refines = lod.get("refines")
+            if "refines" in lod and not (type(refines) is int and 0 <= refines < index):
+                errors.append(f"{label}: level {index} refines {json.dumps(refines)}, not a level before it")
+            elif "refines" not in lod and str(lod.get("path") or "").lower().endswith(".oneref"):
+                errors.append(f"{label}: {lod['path']} is a refinement but names no level it refines (refines)")
     if not any(isinstance(part, dict) and part.get("kind") in PART_KINDS for part in parts):
         errors.append("no part of a kind this version shows (" + ", ".join(sorted(PART_KINDS)) + ")")
     stages = (manifest.get("timeline") or {}).get("stages") if isinstance(manifest.get("timeline"), dict) else None

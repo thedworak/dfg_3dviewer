@@ -845,6 +845,14 @@ export function attachAnnotations(Viewer) {
         toastHelper("tiledAnnotationBlocked", "info");
         return true;
       }
+      // Meshlets (a .one4d's .onemesh, one/one-cluster-stream.js): the
+      // triangles drawn change with the camera.
+      let clustered = false;
+      core.scene?.traverse?.((object) => { if (object.userData?.oneClusters?.requests !== undefined) clustered = true; });
+      if (clustered) {
+        toastHelper("meshletAnnotationBlocked", "info");
+        return true;
+      }
       if (!core.progressiveLoad) return false;
       toastHelper("previewAnnotationBlocked", "info");
       return true;

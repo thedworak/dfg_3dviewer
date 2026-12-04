@@ -77,6 +77,19 @@ let environmentTextureCache = {};
 // One KTX2 (Basis Universal) transcoder for the page - it owns a worker pool.
 let ktx2LoaderPromise = null;
 
+// The KTX2 loader all glTF loaders share (and the .one4d's refinements).
+function sharedKtx2Loader() {
+  if (!ktx2LoaderPromise) {
+    ktx2LoaderPromise = (async () => {
+      const KTX2Loader = await loadKTX2Loader();
+      return new KTX2Loader()
+        .setTranscoderPath(normalizeWasmPath(`${getModuleAssetBasePath()}/basis/`))
+        .detectSupport(core.renderer);
+    })();
+  }
+  return ktx2LoaderPromise;
+}
+
 // Decoders for compressed glTF: Draco (KHR_draco_mesh_compression, what
 // Blender exports), Meshopt (EXT_meshopt_compression) and KTX2/Basis
 // textures (KHR_texture_basisu) - the latter two are what the worker's
@@ -90,18 +103,9 @@ async function createGLTFDecoders() {
     dracoLoader.setDecoderConfig({ type: 'js' });
   }
   dracoLoader.setDecoderPath(dracoBase);
-
-  if (!ktx2LoaderPromise) {
-    ktx2LoaderPromise = (async () => {
-      const KTX2Loader = await loadKTX2Loader();
-      return new KTX2Loader()
-        .setTranscoderPath(normalizeWasmPath(`${getModuleAssetBasePath()}/basis/`))
-        .detectSupport(core.renderer);
-    })();
-  }
   return {
     dracoLoader,
-    ktx2Loader: await ktx2LoaderPromise,
+    ktx2Loader: await sharedKtx2Loader(),
     meshoptDecoder: await loadMeshoptDecoder(),
     dispose: () => dracoLoader.dispose(),
   };
@@ -143,6 +147,39 @@ async function resolvePreviewModelUrl(rawModelPath) {
     const response = await fetch(candidate, { method: 'HEAD', cache: 'no-cache', signal: controller.signal });
     const type = response.headers.get('content-type') || '';
     // Single-page hosts answer unknown paths with index.html.
+    return response.ok && !type.includes('text/html') ? candidate : null;
+  } catch (_error) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A "<name>.levels.one4d" next to the model (written by the worker, see
+// worker/one4d_build.py: a coarse level and what refines it, or meshlets
+// read as the camera needs them) is opened instead of the GLB and its
+// preview: the model shows from the coarse level and is not downloaded
+// twice. Settings: viewer.progressive.one4d (default true wherever the
+// preview is looked for); URL: ?one4d=0 to skip it.
+async function resolveSiblingOneUrl(rawModelPath) {
+  if (core.PRESENTATION_MODE || core.fileObject.filename.startsWith('blob:')) return null;
+  const params = new URLSearchParams(window.location.search);
+  const asked = params.get('one4d');
+  if (asked === '0' || asked === 'false') return null;
+  const progressive = core.CONFIG?.viewer?.progressive || {};
+  if (progressive.one4d === false) return null;
+  const probeByDefault = ENV_BUILD !== 'drupal';
+  if (asked !== '1' && progressive.one4d !== true && (progressive.enabled === false || (progressive.enabled !== true && !probeByDefault))) return null;
+  if (params.get('preview') && params.get('preview') !== '1' && params.get('preview') !== 'true') return null;
+  if (!/\.(glb|gltf)(?=($|[?#]))/i.test(rawModelPath) || /\.preview\.glb/i.test(rawModelPath)) return null;
+  let candidate = rawModelPath.replace(/\.(glb|gltf)(?=($|[?#]))/i, '.levels.one4d');
+  if (core.CONFIG.entity?.proxyPath !== undefined) candidate = core.getProxyPath(candidate);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(candidate, { method: 'HEAD', cache: 'no-cache', signal: controller.signal });
+    const type = response.headers.get('content-type') || '';
     return response.ok && !type.includes('text/html') ? candidate : null;
   } catch (_error) {
     return null;
@@ -1007,7 +1044,16 @@ export async function loadModel() {
       toastHelper("webglOnlyModel", "error", { duration: 10000 });
       throw new Error(`${core.fileObject.filename} needs the WebGL renderer (open the viewer with ?renderer=webgl)`);
     }
-    switch (core.fileObject.extension.toLowerCase()) {
+    let extension = core.fileObject.extension.toLowerCase();
+    // The worker's .one4d of this GLB, when there is one: opened instead.
+    if (extension === "glb" || extension === "gltf") {
+      const oneUrl = await resolveSiblingOneUrl(getGLTFModelPath().rawPath);
+      if (oneUrl) {
+        modelPath = oneUrl;
+        extension = "one4d";
+      }
+    }
+    switch (extension) {
       case "obj": {
         const object = await loadOBJWithMTL();
         await afterLoad({ object });
@@ -1442,6 +1488,9 @@ export async function loadModel() {
           gltf: (partUrl) => loadGLTFModel(partUrl, () => {}),
           las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, { ...options, lazPerfWasm: lazPerfWasmUrl() }),
           splats: async (buffer, options) => (await loadSplats()).buildSplatModel(buffer, options),
+          ktx2: sharedKtx2Loader,
+          // viewer.meshlets: { screenError, maxTriangles } (one/one-cluster-stream.js).
+          meshletOptions: () => core.CONFIG?.viewer?.meshlets || {},
         }, { sectioned: () => !core.PRESENTATION_MODE && (core.activeClippingPlanes?.length || 0) > 0 });
         const root = await lod.rootFor(lod.firstLevels());
         window.viewer.oneDeferredLoaded = lod.deferredDone();

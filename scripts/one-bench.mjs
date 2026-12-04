@@ -24,7 +24,7 @@
 //   node scripts/one-bench.mjs [--dist dist/test] [--runs 3]
 //     [--model viewer/examples/pagoda/Pagoda-progressive.glb]
 //     [--profiles fast,10m,4g,3g,slow3g] [--scenarios glb,one4d-deflate] [--json out.json]
-//     [--tiny model.tiny.glb] [--until shown]
+//     [--tiny model.tiny.glb] [--refine model.one4d] [--until shown]
 //     [--shell out/model.shell.gltf --inside out/model.inside.gltf [--shell-lighter out/model.shell.t512.gltf]]
 //   --shell-lighter (one-shell.mjs --texture-level): one4d-shell-tex, levels
 //   [tiny, the outside with small textures, the outside] sharing one .bin,
@@ -33,6 +33,9 @@
 //   one4d-tiny-stream file (or one4d-stream without --tiny) with its
 //   finest level only the outside, the inside a part loaded later; "inside
 //   after" is when that part is in.
+//   --refine model.one4d (scripts/one-refine.mjs): one4d-refine and
+//   one4d-refine-stream, a coarse level and a refinement that adds only
+//   what the full model has more - not the model again.
 //   --until shown: each run ends once the model is shown (the full model's
 //   time is not measured): for big models on slow networks.
 
@@ -68,6 +71,7 @@ const LEVELS = FULL ? 3 : 2;
 const SHELL = args.shell ? resolve(args.shell) : null;
 const INSIDE = args.inside ? resolve(args.inside) : null;
 const SHELL_LIGHTER = args["shell-lighter"] ? resolve(args["shell-lighter"]) : null;
+const REFINE = args.refine ? resolve(args.refine) : null;
 // A .gltf and the files it names, as container paths under mesh/.
 function gltfWithFiles(file) {
   const folder = dirOf(file);
@@ -171,6 +175,7 @@ async function prepare() {
       writeFileSync(join(BENCH_DIR, `${name}-shell-tex.one4d`), textured);
     }
   }
+  if (REFINE) copyFileSync(REFINE, join(BENCH_DIR, `${name}-refine.one4d`));
   return { full, preview, one: bytes, oneDeflated: deflated, zip: readFileSync(join(BENCH_DIR, `${name}.zip`)) };
 }
 
@@ -184,6 +189,10 @@ const ALL_SCENARIOS = [
   ...(TINY ? [
     { id: "one4d-tiny", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), deflated`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=ranges" },
     { id: "one4d-tiny-stream", label: `.one4d, ${LEVELS + 1} LoD (lighter level 0), one stream`, model: `/examples/one-bench/${name}-tiny.one4d`, query: "&oneRead=stream" },
+  ] : []),
+  ...(REFINE ? [
+    { id: "one4d-refine", label: ".one4d, a coarse level and its refinement, deflated", model: `/examples/one-bench/${name}-refine.one4d`, query: "&oneRead=ranges" },
+    { id: "one4d-refine-stream", label: ".one4d, a coarse level and its refinement, one stream", model: `/examples/one-bench/${name}-refine.one4d`, query: "&oneRead=stream" },
   ] : []),
   ...(SHELL && INSIDE ? [
     { id: "one4d-shell", label: `.one4d, ${LEVELS + (TINY ? 1 : 0)} LoD, the finest only the outside, the inside later, one stream`, model: `/examples/one-bench/${name}-shell.one4d`, query: "&oneRead=stream", inside: true },

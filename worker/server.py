@@ -119,6 +119,7 @@ import mailer
 import manifests
 import model_metadata
 import one4d
+import one4d_build
 import optimize
 import reports
 import remote_fetch
@@ -814,6 +815,21 @@ def optimize_converted_glb(job_id: str, glb_path: Path, work_path: Path) -> Path
     return result["model"]
 
 
+def build_converted_one4d(job_id: str, glb_path: Path) -> None:
+    """Writes <name>.levels.one4d next to the served GLB (one4d_build.py), which the
+    viewer opens instead: the coarse level first, the rest refining it.
+    Best effort: on failure only the GLB is served, as before."""
+    if not one4d_build.enabled():
+        return
+    set_job(job_id, status="processing", progress=65, message="Building levels of detail...")
+    try:
+        result = one4d_build.build_one4d(glb_path, log_prefix=f"[job {job_id}]")
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+        print(f"[job {job_id}] .one4d skipped: {exc}", file=sys.stderr)
+        return
+    print(f"[job {job_id}] .one4d: {result.stat().st_size if result else 'skipped, the model is small'}", file=sys.stderr)
+
+
 def convert_and_render(job_id: str, work_path: Path, ext: str, is_archive: bool, job_root: Path):
     """Converts work_path to GLB (unless it already is one) and renders its
     thumbnails. Returns (glb_path, image_urls). Runs inside a conversion
@@ -871,6 +887,7 @@ def convert_and_render(job_id: str, work_path: Path, ext: str, is_archive: bool,
 
     if optimizing:
         glb_path = optimize_converted_glb(job_id, glb_path, work_path)
+    build_converted_one4d(job_id, glb_path)
 
     if not SKIP_RENDER:
         set_job(job_id, status="rendering", progress=70, message="Rendering thumbnails...")

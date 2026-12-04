@@ -8,7 +8,8 @@
 //       [--points scan.laz] [--splats capture.spz] [--preview preview.webp] \
 //       [--scene manifest.json] [--title "..."] [--timeline timeline.json] -o model.one4d
 //       One.json written from the options: the --mesh files are the levels
-//       of detail of one mesh part, coarsest first.
+//       of detail of one mesh part, coarsest first; a .oneref refines the
+//       level before it (scripts/one-refine.mjs).
 //   A model that names files beside it (textures, buffers) gets them: a GLB
 //   inside it, a .gltf as files next to it in the container. Only images
 //   and .bin files, from the model's folder or the one above it (from the
@@ -172,7 +173,7 @@ async function packFromOptions(options) {
       const folder = dirname(resolve(path));
       if (/\.glb$/i.test(name)) files[name] = (await wholeGlb(files[name], name, folder, dirname(folder))).bytes;
       else if (/\.gltf$/i.test(name)) addGltfFiles(files, name, folder);
-      lods.push({ path: name });
+      lods.push(/\.oneref$/i.test(name) ? { path: name, refines: lods.length - 1 } : { path: name });
     }
     parts.push({ id: "model", kind: "mesh", role: "primary", lods });
   }
@@ -245,7 +246,7 @@ async function inspect(path) {
       const size = manifest.files?.[lod.path]?.size;
       // A .gltf level: its bytes in the file with the files it names.
       const withFiles = Number.isFinite(lod.bytes) ? `  ${formatSize(lod.bytes)} with its files (in the file)` : "";
-      console.log(`      ${lods.length > 1 ? `LoD ${index}: ` : ""}${lod.path}${withFiles || (size != null ? `  ${formatSize(size)}` : "")}`);
+      console.log(`      ${lods.length > 1 ? `LoD ${index}: ` : ""}${lod.path}${Number.isInteger(lod.refines) ? ` (refines LoD ${lod.refines})` : ""}${withFiles || (size != null ? `  ${formatSize(size)}` : "")}`);
     });
   });
   if (manifest.timeline?.stages?.length) {

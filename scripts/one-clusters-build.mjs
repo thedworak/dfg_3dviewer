@@ -1,0 +1,191 @@
+// The cluster hierarchy of one triangle list, for a .onemesh
+// (viewer/one/one-clusters.js, docs/one-format.md "Meshlets"):
+// clusters of up to MAX_TRIANGLES triangles, grouped with their neighbours,
+// each group simplified to half with its border locked and cut into
+// clusters again, up to a few clusters. Used by scripts/one-refine.mjs
+// --clusters. meshoptimizer's clusterizer and simplifier, ready.
+
+export const MAX_VERTICES = 128;
+export const MAX_TRIANGLES = 128;
+const GROUP_SIZE = 8;
+// A group that simplifies to more than this share of its triangles is
+// left for the next round (its neighbours differ there).
+const STALLED = 0.85;
+const MAX_ROUNDS = 40;
+
+function sphereOf(indices, positions) {
+  let min = [Infinity, Infinity, Infinity];
+  let max = [-Infinity, -Infinity, -Infinity];
+  for (const v of indices) {
+    for (let k = 0; k < 3; k += 1) {
+      const value = positions[v * 3 + k];
+      if (value < min[k]) min[k] = value;
+      if (value > max[k]) max[k] = value;
+    }
+  }
+  const centre = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
+  let radius = 0;
+  for (const v of indices) {
+    radius = Math.max(radius, Math.hypot(positions[v * 3] - centre[0], positions[v * 3 + 1] - centre[1], positions[v * 3 + 2] - centre[2]));
+  }
+  return [...centre, radius];
+}
+
+// A sphere holding all of `spheres` ([x, y, z, r] each).
+function mergeSpheres(spheres) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const s of spheres) {
+    for (let k = 0; k < 3; k += 1) {
+      min[k] = Math.min(min[k], s[k] - s[3]);
+      max[k] = Math.max(max[k], s[k] + s[3]);
+    }
+  }
+  const centre = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
+  let radius = 0;
+  for (const s of spheres) radius = Math.max(radius, Math.hypot(s[0] - centre[0], s[1] - centre[1], s[2] - centre[2]) + s[3]);
+  return [...centre, radius];
+}
+
+// Morton code of a point in a box: clusters seeded in space order.
+function morton(p, min, size) {
+  let code = 0;
+  const q = [0, 1, 2].map((k) => Math.min(1023, Math.max(0, Math.floor(((p[k] - min[k]) / (size[k] || 1)) * 1024))));
+  for (let bit = 9; bit >= 0; bit -= 1) {
+    for (let k = 0; k < 3; k += 1) code = code * 2 + ((q[k] >> bit) & 1);
+  }
+  return code;
+}
+
+// { clusters: [{ indices (global vertex ids), producer, consumer }],
+//   groups: [{ error, sphere, inputs, outputs }] } of one triangle list.
+// positions: Float32Array (x y z per vertex); indices: Uint32Array.
+export function buildClusterHierarchy(positions, indices, { MeshoptClusterizer, MeshoptSimplifier }) {
+  const clusters = [];
+  const groups = [];
+  const remap = MeshoptSimplifier.generatePositionRemap(positions, 3);
+  // The sloppy simplifier's error is relative to the mesh's size.
+  const meshScale = MeshoptSimplifier.getScale(positions, 3);
+
+  const split = (list, producer) => {
+    const buffers = MeshoptClusterizer.buildMeshlets(list, positions, 3, MAX_VERTICES, MAX_TRIANGLES, 0);
+    const ids = [];
+    for (let m = 0; m < buffers.meshletCount; m += 1) {
+      const meshlet = MeshoptClusterizer.extractMeshlet(buffers, m);
+      const global = new Uint32Array(meshlet.triangles.length);
+      for (let i = 0; i < global.length; i += 1) global[i] = meshlet.vertices[meshlet.triangles[i]];
+      if (!global.length) continue;
+      ids.push(clusters.push({ indices: global, producer, consumer: -1, sphere: sphereOf(global, positions) }) - 1);
+    }
+    return ids;
+  };
+  // A cluster's sphere for its group: the sphere of the group it came out
+  // of, else its own - so a group's sphere holds those below it.
+  const boundOf = (c) => (clusters[c].producer >= 0 ? groups[clusters[c].producer].sphere : clusters[c].sphere);
+  const errorOf = (c) => (clusters[c].producer >= 0 ? groups[clusters[c].producer].error : 0);
+
+  // Neighbouring clusters (sharing a vertex position), by up to GROUP_SIZE.
+  const partition = (ids) => {
+    const byVertex = new Map();
+    ids.forEach((c) => {
+      for (const v of new Set(Array.from(clusters[c].indices, (index) => remap[index]))) {
+        if (!byVertex.has(v)) byVertex.set(v, []);
+        byVertex.get(v).push(c);
+      }
+    });
+    const neighbours = new Map(ids.map((c) => [c, new Map()]));
+    for (const list of byVertex.values()) {
+      if (list.length < 2) continue;
+      for (const a of list) for (const b of list) if (a !== b) neighbours.get(a).set(b, (neighbours.get(a).get(b) || 0) + 1);
+    }
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    ids.forEach((c) => clusters[c].sphere.slice(0, 3).forEach((value, k) => { min[k] = Math.min(min[k], value); max[k] = Math.max(max[k], value); }));
+    const size = [0, 1, 2].map((k) => max[k] - min[k]);
+    const order = [...ids].sort((a, b) => morton(clusters[a].sphere, min, size) - morton(clusters[b].sphere, min, size));
+    const assigned = new Set();
+    const parts = [];
+    for (const seed of order) {
+      if (assigned.has(seed)) continue;
+      const part = [seed];
+      assigned.add(seed);
+      const score = new Map();
+      const absorb = (c) => neighbours.get(c).forEach((shared, n) => { if (!assigned.has(n)) score.set(n, (score.get(n) || 0) + shared); });
+      absorb(seed);
+      while (part.length < GROUP_SIZE && score.size) {
+        let best = -1;
+        let bestScore = -1;
+        score.forEach((value, n) => { if (value > bestScore) { best = n; bestScore = value; } });
+        score.delete(best);
+        part.push(best);
+        assigned.add(best);
+        absorb(best);
+      }
+      parts.push(part);
+    }
+    return parts;
+  };
+
+  let current = split(indices, -1);
+  // Down to one cluster of at most a few dozen triangles.
+  const done = () => current.length === 1 && clusters[current[0]].indices.length <= 3 * 32;
+  let whole = false;
+  for (let round = 0; round < MAX_ROUNDS && !done(); round += 1) {
+    const next = [];
+    let progress = false;
+    // After a round without progress: all that is left, as one group.
+    const parts = whole ? [current] : partition(current);
+    for (const part of parts) {
+      if (part.length < 2 && current.length > 1) {
+        next.push(...part);
+        continue;
+      }
+      let count = 0;
+      part.forEach((c) => { count += clusters[c].indices.length; });
+      const merged = new Uint32Array(count);
+      let at = 0;
+      part.forEach((c) => { merged.set(clusters[c].indices, at); at += clusters[c].indices.length; });
+      const target = Math.max(3, Math.floor(merged.length / 6) * 3);
+      let [simplified, error] = MeshoptSimplifier.simplify(merged, positions, 3, target, 3.4e38, ["LockBorder", "Sparse", "ErrorAbsolute", "Permissive"]);
+      // The whole of what is left of the mesh, and its border holds it
+      // (thin open parts, planks, roof tiles): the border may move too, and
+      // parts merge (meshoptimizer's sloppy simplifier, which ignores the
+      // topology - a roof of tiles stays a roof, not tiles left out). Its
+      // error counts the move, so a gap at the border stays under the
+      // pixels the cut allows.
+      if ((!simplified.length || simplified.length > merged.length * STALLED) && part.length === current.length) {
+        const [sloppy, relative] = MeshoptSimplifier.simplifySloppy(merged, positions, 3, null, target, 3.4e38);
+        simplified = sloppy;
+        error = relative * meshScale;
+      }
+      if (!simplified.length || simplified.length > merged.length * STALLED) {
+        next.push(...part);
+        continue;
+      }
+      const g = groups.length;
+      groups.push({
+        error: Math.max(error, ...part.map(errorOf)),
+        sphere: mergeSpheres(part.map(boundOf)),
+        inputs: part,
+        outputs: [],
+      });
+      part.forEach((c) => { clusters[c].consumer = g; });
+      groups[g].outputs = split(simplified, g);
+      next.push(...groups[g].outputs);
+      progress = true;
+    }
+    current = next;
+    if (!progress) {
+      if (whole || current.length < 2) break;
+      whole = true;
+    } else whole = false;
+  }
+  return { clusters, groups };
+}
+
+// The triangles drawn when every group with an error above `error` is
+// refined (a cut the same everywhere: the coarse level's).
+export function cutAt({ clusters, groups }, error) {
+  return clusters.filter((cluster) => (cluster.consumer < 0 || groups[cluster.consumer].error > error)
+    && (cluster.producer < 0 || groups[cluster.producer].error <= error));
+}

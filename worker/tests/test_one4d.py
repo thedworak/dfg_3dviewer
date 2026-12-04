@@ -129,6 +129,15 @@ class CheckTest(unittest.TestCase):
         with self.assertRaisesRegex(one4d.OneError, "no part of a kind"):
             one4d.check(write_container(self.dir / "box.one4d", files, manifest))
 
+    def test_refinement_names_a_level_before(self):
+        files = {"mesh/box.glb": GLB, "mesh/box.r1.oneref": b"ONER" + b"\0" * 60}
+        good = manifest_for(files, parts=[{"id": "box", "kind": "mesh", "lods": ["mesh/box.glb", {"path": "mesh/box.r1.oneref", "refines": 0}]}])
+        one4d.check(write_container(self.dir / "good.one4d", files, good))
+        for lods in (["mesh/box.glb", "mesh/box.r1.oneref"], ["mesh/box.glb", {"path": "mesh/box.r1.oneref", "refines": 1}]):
+            bad = manifest_for(files, parts=[{"id": "box", "kind": "mesh", "lods": lods}])
+            with self.assertRaises(one4d.OneError):
+                one4d.check(write_container(self.dir / "bad.one4d", files, bad))
+
     @unittest.skipUnless(Image is not None, "Pillow not installed")
     def test_preview_becomes_png(self):
         files = {"mesh/box.glb": GLB, "meta/preview.png": png_bytes()}

@@ -367,6 +367,10 @@ Set via environment variables on the `worker` container (see
 | `WORKER_GLTFPACK_JOBS`     | one per CPU    | Textures gltfpack encodes at once; each can take a few GB for a large texture. A run killed for lack of memory is tried again with `1`; set it lower on a machine with little memory |
 | `WORKER_PREVIEW_RATIO`     | `0.1`          | Triangle ratio of the progressive-loading preview; `0` disables previews |
 | `WORKER_PREVIEW_TEXTURE_SIZE` / `_MAX_ERROR` / `_MIN_BYTES` | `512` / `0.05` / `2097152` | Preview texture limit (px), allowed simplification error, and the optimized model size below which no preview is made |
+| `WORKER_ONE4D`             | `auto`         | `.one4d` step (see "Levels of detail in a .one4d"): `auto` = on when Node.js and `scripts/one-refine.mjs` are there (they are in the image), `true`, `false` |
+| `WORKER_ONE4D_CLUSTERS_ABOVE` | `1000000`   | Triangles from which the `.one4d` holds meshlets (streamed by the camera) instead of a refinement of the whole model; `0` = always |
+| `WORKER_ONE4D_MIN_BYTES` / `_TIMEOUT` / `_MEMORY_MB` | `1048576` / `1800` / `8192` | Served GLB size below which no `.one4d` is written, seconds per run, Node.js heap limit |
+| `WORKER_NODE_BIN`          | `node`         | Node.js executable |
 
 `SPATH` and `BLENDER_BIN` are set in the image itself (`/app`, `blender`) -
 you don't need `scripts/.env` inside the container.
@@ -423,6 +427,16 @@ After conversion, `worker/optimize.py` runs [gltfpack](https://github.com/zeux/m
 - Only new conversions are optimized. Annotations store face indices, which gltfpack reorders, so do not re-run it on models that already have annotations.
 - Standalone use, e.g. from the Drupal pipeline: `python3 worker/optimize.py model.glb --preview` (needs `gltfpack` on `PATH` or `WORKER_GLTFPACK_BIN`).
 - Example: a 40.6 MB photogrammetry GLB became 6.7 MB, with a 1.4 MB preview, in about 6 s.
+
+### Levels of detail in a .one4d
+
+After the optimization, `worker/one4d_build.py` runs `scripts/one-refine.mjs` on the served GLB and writes `<name>.levels.one4d` next to it (a name of its own: a `.one4d` made by hand next to a GLB is not taken for it) ([docs/one-format.md](../docs/one-format.md), "Levels that refine" and "Meshlets"). The viewer looks for it first and opens it instead of the GLB and its preview: a coarse level (about 5% of the triangles, small textures) on screen at once, then the rest of the model - never downloaded twice.
+
+- Up to `WORKER_ONE4D_CLUSTERS_ABOVE` triangles (1 million): a refinement (`.oneref`) that grows the coarse level into the full model. The faces keep their order, so annotations stay where they are. The Pagoda (3.3 MB as gltfpack's GLB): a 3.1 MB `.one4d` with a 0.5 MB coarse level.
+- From there on: meshlets (`.onemesh`), read by range as the camera needs them - of a 2-million-triangle terrain about 1-3 MB, not 64. Their triangles change with the camera, so the viewer offers no annotations on them (open the model with `?one4d=0` to annotate the GLB).
+- Best effort: on a failure (logged) only the GLB is served, as before. Every model served as a GLB gets one (whatever it was uploaded as), unless the GLB is under 1 MB.
+- The GLB stays the model: downloads, the repository's files and the Drupal pipeline use it. The `.one4d` adds about the GLB's size again to the job's storage (meshlets: two to three times it).
+- For models uploaded before: `python3 worker/one4d_build.py --jobs /data/jobs` (in the container: `docker compose exec worker python3 /app/worker/one4d_build.py --jobs /data/jobs`) writes the missing ones; `--again` rewrites all. One model: `python3 worker/one4d_build.py model.glb`.
 
 ### Model validation
 

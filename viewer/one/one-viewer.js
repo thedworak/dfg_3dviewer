@@ -25,6 +25,8 @@ import {
 } from "./one-container.js";
 import { chooseLevel, screenMeasure } from "./one-lod.js";
 import { createOneLog } from "./one-log.js";
+import { applyRefinement, isRefinementPath } from "./one-refine.js";
+import { isClustersPath } from "./one-clusters.js";
 
 const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
@@ -284,6 +286,14 @@ async function readLevel(one, path) {
   const [data] = await Promise.all([readCached(one, path), levelFiles(one, path).then((files) => Promise.all(files.map((file) => readCached(one, file))))]);
   return data;
 }
+// A mesh level's bytes, with those of the level it refines (and so on).
+// A cluster mesh is read by its stream, by the camera: only what it refines.
+function readMeshLevel(one, lods, level) {
+  const lod = lods[level];
+  const base = Number.isInteger(lod.refines) && lod.refines >= 0 && lod.refines < level ? readMeshLevel(one, lods, lod.refines) : null;
+  if (isClustersPath(lod.path)) return Promise.resolve(base);
+  return Promise.all([readLevel(one, lod.path), base]).then(([data]) => data);
+}
 // A URL the glTF loader opens: the .glb's bytes, or the .gltf with every
 // file it names turned into the URL of that file from the container (a
 // texture two levels or two parts share is read once).
@@ -324,10 +334,17 @@ const INTERMEDIATE_BYTES = 0.1;
 
 // A level's bytes still to read (as stored: deflated or not). A .gltf's
 // files: those not read yet, once its JSON is in; before, the level's
-// `bytes` in one.json (the writer counts them).
-function levelBytes(one, lod) {
+// `bytes` in one.json (the writer counts them). A level that refines
+// another: its own bytes and those of the level it grows that are not in.
+function levelBytes(one, lods, level) {
+  const lod = lods[level];
   const stored = (file) => one.manifest.files?.[file]?.length ?? one.manifest.files?.[file]?.size ?? 0;
   const path = lod.path;
+  if (Number.isInteger(lod.refines) && lod.refines >= 0 && lod.refines < level) {
+    // A cluster mesh: its first clusters, a few per cent of it.
+    const own = isClustersPath(path) ? Math.min(stored(path), 256 * 1024) : stored(path);
+    return (one.bytesReady?.has(path) ? 0 : own) + levelBytes(one, lods, lod.refines);
+  }
   if (extensionOf(path) !== "gltf") return one.bytesReady?.has(path) ? 0 : stored(path);
   const files = one.levelFilesOf?.get(path);
   if (!files) return Number.isFinite(lod.bytes) ? lod.bytes : stored(path);
@@ -396,8 +413,61 @@ export const needsWebGL = (manifest) => shownParts(manifest).some((part) => part
 
 const extensionOf = (path) => String(path).split(".").pop().toLowerCase();
 
+// A mesh level's object: a glTF read from the container, or - a level that
+// refines another (`refines`, a .oneref: one-refine.js) - that level's
+// object built afresh (from its bytes read before) and grown in place.
+async function buildMeshLevel(one, part, level, loaders) {
+  const lods = partLods(part);
+  const lod = lods[level];
+  if (Number.isInteger(lod.refines)) {
+    if (!(lod.refines >= 0 && lod.refines < level)) throw new Error(`${lod.path}: refines level ${lod.refines}, not one before it`);
+    const [base, data, { MeshoptDecoder }] = await Promise.all([
+      buildMeshLevel(one, part, lod.refines, loaders),
+      isClustersPath(lod.path) ? null : readCached(one, lod.path),
+      import("three/examples/jsm/libs/meshopt_decoder.module.js"),
+    ]);
+    await MeshoptDecoder.ready;
+    const ktx2Loader = await loaders.ktx2?.().catch(() => null);
+    if (isClustersPath(lod.path)) {
+      // Meshlets: read by the camera, cluster by cluster, by range when the
+      // file is stored in the container (one-cluster-stream.js).
+      const where = await one.locate(lod.path);
+      // Read as one stream so far: from here on each read a range of its
+      // own, not the stream going on through clusters nobody looks at.
+      if (where?.stored) one.source?.scatter?.();
+      const read = where?.stored
+        ? (offset, length) => one.readRange(lod.path, offset, length)
+        : async (offset, length) => (await readCached(one, lod.path)).subarray(offset, offset + length);
+      const { attachClusterStream } = await import("./one-cluster-stream.js");
+      const { header } = await attachClusterStream(base.object, {
+        read,
+        three: THREE,
+        decoder: MeshoptDecoder,
+        ktx2Loader,
+        log: (text) => one.log?.event(`${part.id}: ${text}`),
+        ...(loaders.meshletOptions?.() || {}),
+      });
+      one.log?.event(`${part.id}: level ${level} streams level ${lod.refines}'s meshes by the camera (${header.json.clusterCount} clusters${where?.stored ? ", read by range" : ""})`);
+      return { object: base.object, size: base.size };
+    }
+    const result = await applyRefinement(base.object, data, { three: THREE, decoder: MeshoptDecoder, ktx2Loader });
+    one.log?.event(`${part.id}: level ${level} refines level ${lod.refines} (${result.primitives} meshes grown, ${result.images} textures full size${result.skipped ? `, ${result.skipped} left as they were` : ""})`);
+    return { object: base.object, size: base.size + data.byteLength };
+  }
+  if (isRefinementPath(lod.path)) throw new Error(`${lod.path}: a refinement names the level it refines (refines)`);
+  const ext = extensionOf(lod.path);
+  if (!["glb", "gltf"].includes(ext)) throw new Error(`${lod.path}: a mesh part is glTF (.glb, .gltf) in this version`);
+  const data = await readLevel(one, lod.path);
+  const { url, size } = await levelUrl(one, lod.path, data);
+  try {
+    return { object: await loaders.gltf(url), size };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 // The object of one level of a part. `loaders`: the viewer's loaders
-// ({ gltf(url), las(url, options), splats(buffer, options) }).
+// ({ gltf(url), las(url, options), splats(buffer, options), ktx2(): the shared KTX2Loader }).
 async function buildLevel(one, part, level, loaders) {
   if (level < 0) {
     // Not loaded yet (a part loaded later): an empty place for it.
@@ -408,23 +478,15 @@ async function buildLevel(one, part, level, loaders) {
   }
   const lod = partLods(part)[level];
   // A COPC point cloud is read node by node by its worker, not here.
-  const data = part.kind === "mesh" ? await readLevel(one, lod.path)
+  const data = part.kind === "mesh" ? null
     : part.kind === "points" && /\.copc\.laz$/i.test(lod.path) ? new Uint8Array(0)
       : await readCached(one, lod.path);
   const ext = extensionOf(lod.path);
-  let size = data.byteLength;
+  let size = data?.byteLength ?? 0;
   const name = `one-${part.id}`;
   let object;
   if (part.kind === "mesh") {
-    if (!["glb", "gltf"].includes(ext)) throw new Error(`${lod.path}: a mesh part is glTF (.glb, .gltf) in this version`);
-    const level = await levelUrl(one, lod.path, data);
-    const { url } = level;
-    size = level.size;
-    try {
-      object = await loaders.gltf(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    ({ object, size } = await buildMeshLevel(one, part, level, loaders));
   } else if (part.kind === "points") {
     if (!["las", "laz"].includes(ext)) throw new Error(`${lod.path}: a point cloud part is LAS/LAZ (COPC) in this version`);
     const where = /\.copc\.laz$/i.test(lod.path) ? await one.locate(lod.path) : null;
@@ -556,7 +618,7 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
         const target = wanted[index];
         if (target <= current + 1 || !(speed > 0)) return target;
         const lods = partLods(part);
-        const bytes = (level) => levelBytes(one, lods[level]);
+        const bytes = (level) => levelBytes(one, lods, level);
         const seconds = (level) => bytes(level) / speed / 1000;
         const finest = seconds(target);
         if (finest <= DIRECT_SECONDS) return target;
@@ -581,7 +643,7 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
         const path = partLods(part)[level]?.path;
         if (!path) return null;
         if (isCopcPath(path)) return null;
-        return (part.kind === "mesh" ? readLevel(one, path) : readCached(one, path)).catch(() => null);
+        return (part.kind === "mesh" ? readMeshLevel(one, partLods(part), level) : readCached(one, path)).catch(() => null);
       }));
     },
     // On the way to `wanted` through `target`: the wanted levels' bytes
@@ -611,7 +673,7 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
         const info = one.manifest.files?.[lods[next].path];
         one.log?.event(`${part.id}: level ${next} prefetching in the background (${sizeText(info?.length ?? info?.size ?? 0)})`);
         if (isCopcPath(lods[next].path)) return null;
-        return (part.kind === "mesh" ? readLevel(one, lods[next].path) : readCached(one, lods[next].path)).catch(() => null);
+        return (part.kind === "mesh" ? readMeshLevel(one, lods, next) : readCached(one, lods[next].path)).catch(() => null);
       }));
     },
     // Why each part wants its level now: for the log.
@@ -669,6 +731,9 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
       const lods = partLods(part);
       const current = shown.get(part.id);
       if (current && !isShown(current.object)) return current.level;
+      // A cluster mesh chooses its detail by the camera itself, near or
+      // far: gone to once the coarse level is shown, and kept.
+      if (current && isClustersPath(lods[lods.length - 1]?.path)) return lods.length - 1;
       const sphere = sphereOf.get(part.id);
       if (!current || !sphere || sphere.isEmpty() || !Number.isFinite(sphere.radius)) return current?.level ?? 0;
       const worldScale = current.object.getWorldScale(new THREE.Vector3()).x;

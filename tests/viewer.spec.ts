@@ -405,8 +405,9 @@ for (const format of tempiettoFormats) {
     if (isIfc) {
       test.setTimeout(60_000);
     }
-    // Not the probe for a progressive preview (*.preview.glb), which has none.
-    const watched = (url) => url.includes('/examples/tempietto/') && !url.endsWith('.preview.glb');
+    // Not the probes for a progressive preview (*.preview.glb) and the
+    // worker's levels (*.levels.one4d), which it has none of.
+    const watched = (url) => url.includes('/examples/tempietto/') && !/\.(preview\.glb|levels\.one4d)$/.test(url);
     const failed = [];
     page.on('response', (response) => {
       if (watched(response.url()) && response.status() >= 400) failed.push(response.url());
@@ -11753,6 +11754,239 @@ test('one-tile: a model cut into tiles, its own triangles in the leaves, shown b
     });
     expect(stats).toMatchObject({ cameras: 1, own: true });
     expect(stats.extra).toBeLessThanOrEqual(0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one-refine: the coarse level grown into the full model by its refinement, the model never sent again', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const { validateOneManifest } = await import('../viewer/one/one-container.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-refine-'));
+  const file = path.join(dir, 'pagoda.one4d');
+  try {
+    execFileSync(process.execPath, ['scripts/one-refine.mjs', 'viewer/examples/pagoda/Pagoda.glb', '-o', file, '--texture', '128']);
+    const bytes = new Uint8Array(fs.readFileSync(file));
+    const one = await openOneContainer(bufferSource(bytes));
+    const [part] = one.manifest.parts;
+    expect(part.lods.map((lod) => [lod.path, lod.refines])).toEqual([['mesh/Pagoda.coarse.glb', undefined], ['mesh/Pagoda.r1.oneref', 0]]);
+    expect(part.lods[0].geometricError).toBeGreaterThan(0);
+    expect(part.lods[1].geometricError).toBe(0);
+    expect(validateOneManifest(one.manifest, one.entries)).toEqual([]);
+    // Smaller than the model alone: it is not in the file twice.
+    expect(bytes.byteLength).toBeLessThan(fs.statSync('viewer/examples/pagoda/Pagoda.glb').size / 2);
+
+    let requests = 0;
+    await page.route('**/examples/pagoda-refine.one4d', (route) => {
+      requests += 1;
+      return route.fulfill({ status: 200, body: Buffer.from(bytes), contentType: 'application/octet-stream' });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto('/?e2eModel=%2Fexamples%2Fpagoda-refine.one4d&ui=classic');
+    await waitForModel(page, 60_000);
+    // Unique geometries: their triangles, their vertices, the largest texture.
+    const state = () => page.evaluate(() => {
+      const geometries = new Set();
+      let level = null;
+      let texture = 0;
+      window.viewer.scene.traverse((object) => {
+        if (object.userData.onePart) level = object.userData.onePart.level;
+        if (object.isMesh && Number.isInteger(object.geometry?.userData?.oneRefine)) {
+          geometries.add(object.geometry);
+          texture = Math.max(texture, object.material?.map?.image?.width || 0);
+        }
+      });
+      const list = [...geometries];
+      return {
+        level,
+        triangles: list.reduce((sum, g) => sum + g.index.count / 3, 0),
+        whole: list.every((g) => Object.values(g.attributes).every((a) => a.count === g.attributes.position.count)
+          && g.index.array.every((i) => i < g.attributes.position.count)),
+        texture,
+      };
+    });
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    // The full model: every triangle of the original, the textures full size.
+    await expect.poll(state, { timeout: 20_000 }).toEqual({ level: 1, triangles: 113392, whole: true, texture: 2048 });
+
+    // Far away the coarse level again, near the refined one: from the bytes read before.
+    const moveCamera = (factor) => page.evaluate((f) => {
+      const { camera } = window.viewer;
+      const target = window.Viewer.controls.target;
+      window.Viewer.controls.maxDistance = Infinity;
+      camera.position.sub(target).multiplyScalar(f).add(target);
+      camera.far = Math.max(camera.far, camera.position.distanceTo(target) * 4);
+      camera.updateProjectionMatrix();
+      window.Viewer.controls.update();
+    }, factor);
+    await moveCamera(40);
+    await expect.poll(async () => (await state()).level, { timeout: 20_000 }).toBe(0);
+    const coarse = await state();
+    expect(coarse.triangles).toBeLessThan(113392 / 10);
+    expect(coarse.texture).toBeLessThanOrEqual(128);
+    await moveCamera(1 / 40);
+    await expect.poll(state, { timeout: 20_000 }).toEqual({ level: 1, triangles: 113392, whole: true, texture: 2048 });
+    expect(requests).toBe(1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one-refine --clusters: the meshlets streamed by the camera, a few at a time, by range', async ({ page }) => {
+  test.setTimeout(150_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const { validateOneManifest } = await import('../viewer/one/one-container.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-clusters-'));
+  const file = path.join(dir, 'pagoda.one4d');
+  try {
+    execFileSync(process.execPath, ['scripts/one-refine.mjs', 'viewer/examples/pagoda/Pagoda.glb', '--clusters', '-o', file, '--texture', '128']);
+    const bytes = new Uint8Array(fs.readFileSync(file));
+    const one = await openOneContainer(bufferSource(bytes));
+    const [part] = one.manifest.parts;
+    expect(part.lods.map((lod) => [lod.path, lod.refines])).toEqual([['mesh/Pagoda.coarse.glb', undefined], ['mesh/Pagoda.onemesh', 0]]);
+    expect(validateOneManifest(one.manifest, one.entries)).toEqual([]);
+    expect((await one.locate('mesh/Pagoda.onemesh')).stored).toBe(true);
+
+    // The file served by range, as a server or a CDN does.
+    let ranges = 0;
+    let served = 0;
+    await page.route('**/examples/pagoda-clusters.one4d', (route) => {
+      const range = route.request().headers().range;
+      const headers = { 'accept-ranges': 'bytes', 'content-type': 'application/octet-stream' };
+      if (!range) return route.fulfill({ status: 200, body: Buffer.from(bytes), headers });
+      const [, a, b] = range.match(/bytes=(\d+)-(\d*)/);
+      const start = Number(a);
+      const end = b ? Math.min(Number(b), bytes.length - 1) : bytes.length - 1;
+      ranges += 1;
+      served += end - start + 1;
+      return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(start, end + 1)), headers: { ...headers, 'content-range': `bytes ${start}-${end}/${bytes.length}` } });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto('/?e2eModel=%2Fexamples%2Fpagoda-clusters.one4d&ui=classic&oneRead=ranges');
+    await waitForModel(page, 60_000);
+    const state = () => page.evaluate(() => {
+      let stats = null;
+      let level = null;
+      window.viewer.scene.traverse((object) => {
+        if (object.userData.onePart) level = object.userData.onePart.level;
+        if (object.userData.oneClusters?.requests > (stats?.requests || 0)) stats = object.userData.oneClusters;
+      });
+      return { level, ...(stats || {}) };
+    });
+    await expect.poll(async () => (await state()).drawnTriangles || 0, { timeout: 30_000 }).toBeGreaterThan(0);
+    const framed = await state();
+    expect(framed.level).toBe(1);
+    // Never the whole model: the clusters the view needs.
+    expect(framed.drawnTriangles).toBeLessThan(113392);
+
+    const moveCamera = (factor) => page.evaluate((f) => {
+      const { camera } = window.viewer;
+      const target = window.Viewer.controls.target;
+      window.Viewer.controls.minDistance = 0;
+      camera.position.sub(target).multiplyScalar(f).add(target);
+      camera.near = 0.01;
+      camera.updateProjectionMatrix();
+      window.Viewer.controls.update();
+    }, factor);
+    // Near: finer clusters read, more triangles drawn, still not all of them.
+    await moveCamera(0.15);
+    await expect.poll(async () => (await state()).drawnTriangles, { timeout: 30_000 }).toBeGreaterThan(framed.drawnTriangles);
+    const near = await state();
+    expect(near.drawnTriangles).toBeLessThan(113392);
+    expect(near.requests).toBeGreaterThan(framed.requests);
+    expect(ranges).toBeGreaterThan(2);
+    // Less than the whole file read.
+    expect(served).toBeLessThan(bytes.byteLength);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an uploaded GLB with the worker\'s .one4d beside it: the .one4d opened instead, its faces those of the GLB', async ({ page }) => {
+  test.setTimeout(150_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-upload-'));
+  const file = path.join(dir, 'Pagoda.one4d');
+  try {
+    // As the worker does (one4d_build.py), from gltfpack's output.
+    const glbPath = 'viewer/examples/pagoda/Pagoda-progressive.glb';
+    execFileSync(process.execPath, ['scripts/one-refine.mjs', glbPath, '-o', file, '--clusters-above', '1000000']);
+    const glb = fs.readFileSync(glbPath);
+    const one = fs.readFileSync(file);
+    const asked = { glb: 0, one: 0, preview: 0 };
+    await page.route('**/examples/upload/Pagoda.glb', (route) => {
+      if (route.request().method() === 'GET') asked.glb += 1;
+      return route.fulfill({ status: 200, body: glb, contentType: 'model/gltf-binary' });
+    });
+    await page.route('**/examples/upload/Pagoda.preview.glb', (route) => {
+      asked.preview += 1;
+      return route.fulfill({ status: 404, body: '' });
+    });
+    await page.route('**/examples/upload/Pagoda.levels.one4d', (route) => {
+      if (route.request().method() === 'GET') asked.one += 1;
+      return route.fulfill({ status: 200, body: one, contentType: 'model/vnd.one4d+zip' });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    // Per mesh name: its triangles and a sum weighted by the triangle's
+    // place - the faces annotations point at, in world space.
+    const faces = () => page.evaluate(() => {
+      const result = {};
+      const a = new window.THREE.Vector3();
+      window.viewer.scene.traverse((object) => {
+        if (!object.isMesh || !object.geometry?.index) return;
+        let top = object;
+        while (top.parent && top.parent !== window.viewer.scene) top = top.parent;
+        // The model only (not the gizmos, the ground, the clipping planes).
+        if (!['one-model', 'Pagoda'].includes(top.name)) return;
+        const { index, attributes } = object.geometry;
+        const position = attributes.position;
+        object.updateWorldMatrix(true, false);
+        const entry = result[object.name] || (result[object.name] = { triangles: 0, sum: 0 });
+        const count = Math.min(index.count, object.geometry.drawRange.count);
+        for (let t = 0; t < count / 3; t += 1) {
+          let centroid = 0;
+          for (let k = 0; k < 3; k += 1) {
+            a.fromBufferAttribute(position, index.getX(t * 3 + k)).applyMatrix4(object.matrixWorld);
+            centroid += a.x + a.y * 1.3 + a.z * 1.7;
+          }
+          entry.triangles += 1;
+          entry.sum += ((t % 97) + 1) * centroid;
+        }
+      });
+      return result;
+    });
+    // The GLB itself first (?one4d=0).
+    await page.goto('/?e2eModel=%2Fexamples%2Fupload%2FPagoda.glb&ui=classic&one4d=0');
+    await waitForModel(page, 60_000);
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    expect(asked.glb).toBe(1);
+    expect(asked.one).toBe(0);
+    const fromGlb = await faces();
+    const total = (result) => Object.values(result).reduce((sum, entry) => sum + entry.triangles, 0);
+    expect(total(fromGlb)).toBeGreaterThanOrEqual(113392);
+
+    // Then as the viewer opens it: the .one4d, not the GLB.
+    await page.goto('/?e2eModel=%2Fexamples%2Fupload%2FPagoda.glb&ui=classic');
+    await waitForModel(page, 60_000);
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    expect(asked.glb).toBe(1);
+    expect(asked.one).toBeGreaterThan(0);
+    expect(asked.preview).toBe(1);
+    await expect.poll(async () => total(await faces()), { timeout: 20_000 }).toBe(total(fromGlb));
+    const fromOne = await faces();
+    // The same faces, in the same order: annotations stay on them.
+    expect(Object.keys(fromOne).sort()).toEqual(Object.keys(fromGlb).sort());
+    for (const [name, entry] of Object.entries(fromGlb)) {
+      expect(fromOne[name].triangles, name).toBe(entry.triangles);
+      expect(Math.abs(fromOne[name].sum - entry.sum), name).toBeLessThanOrEqual(Math.abs(entry.sum) * 1e-4 + 1e-3);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -10,9 +10,21 @@
 #   docker build -f worker/Dockerfile \
 #     --build-context worker-base=docker-image://dfg-3dviewer-worker-base \
 #     -t dfg-3dviewer-worker .
+# Node.js and what scripts/one-refine.mjs needs, for the .one4d written
+# next to every converted model (worker/one4d_build.py). Installed in a
+# stage of its own (sharp brings its prebuilt library for linux-x64 glibc)
+# and copied in: the base image stays as it is.
+FROM node:22-bookworm-slim AS one4d-tools
+WORKDIR /tools
+COPY worker/one4d-tools/package.json ./
+RUN npm install --omit=dev --no-audit --no-fund
+
 FROM worker-base
 
 WORKDIR /app
+
+COPY --from=one4d-tools /usr/local/bin/node /usr/local/bin/node
+COPY --from=one4d-tools /tools/node_modules /app/node_modules
 
 # The Claude API SDK for the optional AI assistance (worker/ai.py, off unless
 # WORKER_AI_ENABLED=true). A layer of its own, so the base image stays as is.
@@ -46,6 +58,12 @@ COPY scripts/ /app/scripts/
 # instead, so drop it to avoid shadowing that with stale local paths.
 RUN rm -f /app/scripts/.env \
     && chmod +x /app/scripts/*.py /app/scripts/IfcConvert
+
+# The .one4d writers one-refine.mjs imports from the viewer (no imports
+# of their own); "type": "module" so Node reads them as ES modules.
+COPY viewer/one/one-container.js viewer/one/one-refine.js viewer/one/one-clusters.js /app/viewer/one/
+RUN echo '{"type":"module"}' > /app/viewer/package.json \
+    && node /app/scripts/one-refine.mjs --help 2>&1 | grep -q usage
 
 # All worker modules (server.py imports auth and mailer); listing files one
 # by one broke the image when mailer.py was added.
