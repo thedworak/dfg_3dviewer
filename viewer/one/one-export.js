@@ -14,7 +14,14 @@
 // - a building's properties (<name>_ifc.json) and a picture of the view;
 // - a repository model's metadata (name, author, licence... of the form,
 //   ui/model-metadata.js) as the manifest's title and metadata
-//   (one-model-metadata.js), over what an opened .one4d carried.
+//   (one-model-metadata.js), over what an opened .one4d carried;
+// - a light first level (one-coarse.js) for a mesh part that has only its
+//   full GLB, unless the caller says not to (`coarse: false`): the saved
+//   file then shows its model after a few MB, the rest streams in behind.
+//
+// Two steps, so that a form can ask between them (main.js
+// uploadOneContainer): prepareOneExport gathers the files, finishOneExport
+// adds the light levels and writes the container.
 
 import { core } from "../core.js";
 import { isSplatPly } from "../loaders.js";
@@ -24,6 +31,7 @@ import { modelBasename } from "../model-extension.js";
 import { embedGlbFiles } from "./one-glb.js";
 import { oneMetadataFromModel } from "./one-model-metadata.js";
 import { ONE_FORMAT, ONE_MANIFEST, ONE_VERSION, partLods, platformDeflate, writeOneContainer } from "./one-container.js";
+import { COARSE_MIN_BYTES } from "./one-coarse.js";
 
 const SCENE_PATH = "meta/scene.json";
 const PREVIEW_PATH = "meta/preview.webp";
@@ -221,7 +229,7 @@ async function repositoryMetadata(Viewer) {
   }
 }
 
-export async function buildOneExport(Viewer) {
+export async function prepareOneExport(Viewer) {
   const problems = [];
   const { parts, files, sourceUrl, carried = {}, linked: linkedByModel = [] } = await modelParts(problems);
   const repository = oneMetadataFromModel(await repositoryMetadata(Viewer));
@@ -318,8 +326,51 @@ export async function buildOneExport(Viewer) {
       ],
     },
   };
+  return { manifest, files, embedded, linked, problems };
+}
+
+// The mesh parts a light first level can be made for: one level, a GLB
+// heavier than COARSE_MIN_BYTES.
+export function coarseCandidates({ manifest, files }) {
+  return manifest.parts.filter((part) => {
+    if (part.kind !== "mesh") return false;
+    const lods = partLods(part);
+    return lods.length === 1 && /\.glb$/i.test(lods[0].path || "") && files[lods[0].path]?.byteLength >= COARSE_MIN_BYTES;
+  });
+}
+
+// `coarse`: add the light first levels. `onProgress(step)`: "coarse" while
+// they are made, "write" while the container is written.
+export async function finishOneExport(prepared, { coarse = true, onProgress = () => {} } = {}) {
+  const { manifest, files, embedded, linked, problems } = prepared;
+  if (coarse) {
+    const candidates = coarseCandidates(prepared);
+    if (candidates.length) {
+      onProgress("coarse");
+      const { buildCoarseGlb } = await import("./one-coarse.js");
+      for (const part of candidates) {
+        const fine = partLods(part)[0].path;
+        try {
+          const result = await buildCoarseGlb(files[fine]);
+          if (!result) continue;
+          const path = fine.replace(/\.glb$/i, ".coarse.glb");
+          files[path] = result.bytes;
+          // A new part object: an opened .one4d's own manifest stays as it is.
+          const { path: _path, lods: _lods, ...rest } = part;
+          manifest.parts = manifest.parts.map((item) => (item === part ? { ...rest, lods: [{ path }, { path: fine }] } : item));
+        } catch (error) {
+          problems.push(`${part.id}: no light first level (${error.message})`);
+        }
+      }
+    }
+  }
+  onProgress("write");
   const { bytes, manifest: written } = await writeOneContainer(manifest, files, { deflate: platformDeflate });
   return { bytes, manifest: written, embedded, linked, problems };
+}
+
+export async function buildOneExport(Viewer, options = {}) {
+  return finishOneExport(await prepareOneExport(Viewer), options);
 }
 
 function download(bytes, fileName) {
@@ -338,8 +389,8 @@ export function oneExportFileName() {
   return `${safeName(modelBasename(core.fileObject.basename || "model")) || "model"}.one4d`;
 }
 
-export async function exportOneContainer(Viewer, { save = true } = {}) {
-  const result = await buildOneExport(Viewer);
+export async function exportOneContainer(Viewer, { save = true, coarse = true, onProgress } = {}) {
+  const result = await buildOneExport(Viewer, { coarse, onProgress });
   const fileName = oneExportFileName();
   if (save) download(result.bytes, fileName);
   result.problems.forEach((problem) => console.warn(`[one export] ${problem}`));

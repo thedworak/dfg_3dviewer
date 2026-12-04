@@ -173,7 +173,11 @@ function describeContainer(one, source) {
   const ordinary = Object.entries(files)
     .filter(([path]) => !coarser.has(path) && path !== manifest.preview)
     .reduce((sum, [, info]) => sum + (info.size || 0), 0);
-  log.setFilesBytes(ordinary);
+  // The finest mesh levels: a GLB the browser parses before it is shown,
+  // whatever file it comes in (one-log.js adds that time to the estimate).
+  const meshes = parts.filter((part) => part.kind === "mesh")
+    .reduce((sum, part) => sum + (files[partLods(part).at(-1).path]?.size || 0), 0);
+  log.setFilesBytes(ordinary, meshes);
   const stored = (path) => files[path]?.length ?? files[path]?.size ?? 0;
   const first = parts.filter((part) => !isDeferred(part));
   log.setOneBytes(
@@ -460,7 +464,12 @@ async function buildMeshLevel(one, part, level, loaders) {
   const data = await readLevel(one, lod.path);
   const { url, size } = await levelUrl(one, lod.path, data);
   try {
-    return { object: await loaders.gltf(url), size };
+    // Timed from the bytes in hand to the object: what an ordinary GLB of
+    // the same size would take too, after its download.
+    const started = performance.now();
+    const object = await loaders.gltf(url);
+    one.log?.parsed?.(size, performance.now() - started);
+    return { object, size };
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -222,8 +222,11 @@ export function attachUploadPanel(Viewer) {
     // one/one-export.js) sent like one chosen in the panel, without it: the
     // login, the size limit and the metadata form, then the upload
     // followed to the opened model. `initial`: the form's starting values.
+    // `options`: checkboxes of the form (openModelMetadataDialog); with
+    // `finalize(options)`, `file` is only its name and an estimate of its
+    // size until the form is sent, and finalize makes the File then.
     // Resolves to true once the upload started.
-    async uploadFileToRepository(file, { initial = {}, isPrivate = false } = {}) {
+    async uploadFileToRepository(file, { initial = {}, isPrivate = false, options = [], finalize = null } = {}) {
       await this.refreshAuthState?.();
       if (this.authState?.required && !this.authState?.user) {
         toastHelper("uploadLoginRequired", "warning");
@@ -235,8 +238,16 @@ export function attachUploadPanel(Viewer) {
         toastHelper("uploadTooLargeLimit", "error", { size: Math.round(maxBytes / 1048576) });
         return false;
       }
-      const metadata = await this.askUploadMetadata(file.name, initial);
+      const metadata = await this.askUploadMetadata(file.name, initial, options);
       if (!metadata) return false;
+      if (finalize) {
+        file = await finalize(options);
+        if (!file) return false;
+        if (maxBytes && file.size > maxBytes) {
+          toastHelper("uploadTooLargeLimit", "error", { size: Math.round(maxBytes / 1048576) });
+          return false;
+        }
+      }
       await this.sendUploadRequest((onProgress) => sendFileInPieces(file, onProgress, { isPrivate }), "/api/model/create", metadata);
       return true;
     },
@@ -642,7 +653,7 @@ export function attachUploadPanel(Viewer) {
     // The metadata form (ui/model-metadata.js) once the file or link is
     // checked, before anything is sent; null when cancelled. The name
     // starts as the file's; `initial` (e.g. a .one4d's own) goes over it.
-    askUploadMetadata(fileName, initial = {}) {
+    askUploadMetadata(fileName, initial = {}, options = []) {
       let name = fileName;
       try {
         name = decodeURIComponent(fileName);
@@ -653,6 +664,7 @@ export function attachUploadPanel(Viewer) {
         initial: { name: nameFromFileName(name), ...initial },
         title: t("modelMetadata.title", "Describe the model"),
         submitLabel: t("modelMetadata.upload", "Upload & convert"),
+        options,
       });
     },
 

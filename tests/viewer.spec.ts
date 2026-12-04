@@ -797,7 +797,7 @@ test('guided tour spreads all annotations around the model', async ({ page }) =>
   await expect(panel.locator('.viewer-tour-panel_spread')).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('.one4d export after a switch: the model on screen, not the page\'s first one', async ({ page }) => {
+test('after a switch: the model\'s address, its scene manifest and its .one4d export are of the model on screen', async ({ page }) => {
   await openViewer(page, '/examples/tempietto/Tempietto.glb');
   await waitForModel(page);
   // Another example from the select (hidden in this layout: by its event).
@@ -808,6 +808,14 @@ test('.one4d export after a switch: the model on screen, not the page\'s first o
     select.dispatchEvent(new Event('change'));
   });
   await waitForModel(page);
+  // The model's address follows it: the scene manifest names it.
+  const addresses = await page.evaluate(() => ({
+    original: window.Viewer.fileObject.originalPath,
+    manifest: JSON.stringify(window.Viewer.build3IFManifest()),
+  }));
+  expect(addresses.original).toMatch(/\/examples\/animated\.glb$/);
+  expect(addresses.manifest).toContain('animated.glb');
+  expect(addresses.manifest).not.toContain('Tempietto');
 
   const fetched = [];
   page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
@@ -819,6 +827,34 @@ test('.one4d export after a switch: the model on screen, not the page\'s first o
   // The GLB put inside is the one shown.
   expect(fetched.some((path) => path.endsWith('/examples/animated.glb'))).toBe(true);
   expect(fetched.filter((path) => path.includes('/tempietto/'))).toEqual([]);
+});
+
+test('.one4d export: a heavy single-level GLB gets a light first level, made in the browser; coarse: false leaves it out', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openViewer(page, '/examples/WolpaSynagogue.glb');
+  await waitForModel(page, 60_000);
+  const result = await page.evaluate(async () => {
+    const levels = (manifest) => (manifest.parts[0].lods || [{ path: manifest.parts[0].path }]).map((lod) => ({ path: lod.path, size: manifest.files[lod.path].size }));
+    const plain = await window.Viewer.exportOneContainer({ save: false, coarse: false });
+    const coarse = await window.Viewer.exportOneContainer({ save: false });
+    window.__exported = coarse.bytes;
+    return { plain: levels(plain.manifest), coarse: levels(coarse.manifest) };
+  });
+  expect(result.plain.map((lod) => lod.path)).toEqual(['mesh/WolpaSynagogue.glb']);
+  expect(result.coarse.map((lod) => lod.path)).toEqual(['mesh/WolpaSynagogue.coarse.glb', 'mesh/WolpaSynagogue.glb']);
+  expect(result.coarse[0].size).toBeLessThan(result.coarse[1].size / 2);
+
+  // Opened: the light level on screen first, parsed, the log's estimate of
+  // the ordinary GLB with its parsing.
+  const lines = [];
+  page.on('console', (message) => { if (message.text().startsWith('[one]')) lines.push(message.text()); });
+  await page.evaluate(async () => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.openLocalFile(new File([window.__exported], 'Wolpa.one4d'));
+  });
+  await waitForModel(page, 120_000);
+  await expect.poll(() => lines.some((line) => /level 0 built \(mesh\/WolpaSynagogue\.coarse\.glb/.test(line)), { timeout: 60_000 }).toBe(true);
+  expect(lines.some((line) => /Parsed .* into the scene in/.test(line))).toBe(true);
 });
 
 test('embed options: the model on screen after a switch, its camera by axis, a preview without the page header, a window to move', async ({ page }) => {

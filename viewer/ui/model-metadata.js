@@ -132,7 +132,10 @@ export function attachModelMetadata(Viewer) {
     // null when cancelled. `initial`: values to start from; `submitLabel`:
     // the button (e.g. "Upload" while adding a model); `save`: run with the
     // values before the dialog closes - its error stays in the dialog.
-    openModelMetadataDialog({ initial = {}, title, submitLabel, save = null } = {}) {
+    // `options`: [{ name, label, hint, checked }], checkboxes under the
+    // fields for how the file is made, not metadata: each one's `checked`
+    // is set on submit, and they are not among the values resolved.
+    openModelMetadataDialog({ initial = {}, title, submitLabel, save = null, options = [] } = {}) {
       return new Promise((resolve) => {
         const backdrop = document.createElement("div");
         backdrop.className = "viewer-confirm-backdrop model-metadata-backdrop";
@@ -235,6 +238,27 @@ export function attachModelMetadata(Viewer) {
         description.value = initial.description || "";
         field("description", t("modelMetadata.fields.description", "Description"), description, { wide: true });
 
+        const optionBoxes = options.map((item) => {
+          const wrapper = document.createElement("label");
+          wrapper.className = "model-metadata-field model-metadata-field--wide model-metadata-option";
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.id = `modelMetadataOption-${item.name}`;
+          box.checked = item.checked !== false;
+          const caption = document.createElement("span");
+          caption.className = "model-metadata-label";
+          caption.textContent = item.label;
+          wrapper.append(box, caption);
+          if (item.hint) {
+            const note = document.createElement("span");
+            note.className = "model-metadata-hint";
+            note.textContent = item.hint;
+            wrapper.appendChild(note);
+          }
+          grid.appendChild(wrapper);
+          return [item, box];
+        });
+
         const status = document.createElement("p");
         status.className = "model-metadata-status";
         status.setAttribute("role", "alert");
@@ -284,6 +308,7 @@ export function attachModelMetadata(Viewer) {
             controls[missing[0]].focus();
             return;
           }
+          optionBoxes.forEach(([item, box]) => { item.checked = box.checked; });
           if (!save) {
             finish(values);
             return;

@@ -79,7 +79,10 @@ export function createOneLog(name, url = null) {
   let noticeWatch = null;
   // coarseBytes / fineBytes: what the .one4d reads before the model is
   // usable (one.json and the first levels) and after (the finer levels).
-  const race = { filesBytes: 0, coarseBytes: 0, fineBytes: 0, shownAt: null, shownBytes: 0, levelsAt: null, oneBytes: 0 };
+  // meshBytes: of filesBytes, the GLBs a browser parses before showing them;
+  // parse: the largest level parsed so far ({ bytes, ms }), the rate the
+  // ordinary files' parsing is estimated at.
+  const race = { filesBytes: 0, meshBytes: 0, parse: null, coarseBytes: 0, fineBytes: 0, shownAt: null, shownBytes: 0, levelsAt: null, oneBytes: 0 };
   const lines = [];
 
   const now = () => performance.now() - start;
@@ -216,8 +219,14 @@ export function createOneLog(name, url = null) {
     one.querySelector("em").textContent = race.shownAt != null
       ? t("oneLog.usableAt", { time: secs(race.shownAt) }, "usable {time}")
       : t("oneLog.loading", { bytes: kb(race.oneBytes) }, "{bytes}…");
-    // The ordinary files: their bytes at the measured speed.
-    const filesNeeded = bps > 0 && race.filesBytes > 0 ? race.filesBytes / bps : null;
+    // The ordinary files: their bytes at the measured speed, then their GLBs
+    // parsed at the rate measured on this file's own levels (a GLB is not
+    // usable the moment it has arrived either).
+    // Only a level of a size like theirs says how fast they parse: a light
+    // level (Meshopt, small WebP) parses at another rate per byte.
+    const parseMs = race.parse && race.parse.bytes >= race.meshBytes * 0.25
+      ? race.meshBytes * (race.parse.ms / Math.max(1, race.parse.bytes)) : 0;
+    const filesNeeded = bps > 0 && race.filesBytes > 0 ? race.filesBytes / bps + parseMs : null;
     const won = el.querySelector('[data-out="won"]');
     if (filesNeeded == null) {
       files.querySelector("em").textContent = "…";
@@ -226,6 +235,9 @@ export function createOneLog(name, url = null) {
       files.style.setProperty("--share", `${Math.round(share * 100)}%`);
       files.dataset.state = share >= 1 ? "usable" : "loading";
       files.querySelector("em").textContent = `≈ ${secs(filesNeeded)}`;
+      files.title = parseMs > 0
+        ? t("oneLog.filesSplit", { download: secs(filesNeeded - parseMs), parse: secs(parseMs) }, "{download} to download + {parse} to parse")
+        : t("oneLog.filesDownload", "Download only: the parsing is measured once a level of their size is in");
       const speedText = `${((bps * 8000) / 1e6).toFixed(1)} Mb/s`;
       const note = el.querySelector('[data-out="note"]');
       if (race.shownAt != null) {
@@ -274,8 +286,17 @@ export function createOneLog(name, url = null) {
       event(what, "read");
     },
     // What the same content would be as ordinary files (bytes).
-    setFilesBytes(bytes) {
+    // `meshBytes`: of those, the GLBs parsed before the model is shown.
+    setFilesBytes(bytes, meshBytes = 0) {
       race.filesBytes = bytes;
+      race.meshBytes = meshBytes;
+    },
+    // A mesh level parsed: its bytes and the milliseconds from bytes to
+    // object. The largest one sets the rate.
+    parsed(bytes, ms) {
+      if (!(bytes > 0 && ms > 0)) return;
+      if (!race.parse || bytes >= race.parse.bytes) race.parse = { bytes, ms };
+      event(t("oneLog.parsed", { bytes: kb(bytes), time: secs(ms) }, "Parsed {bytes} into the scene in {time}"), "level");
     },
     setOneBytes(coarse, fine) {
       race.coarseBytes = coarse;

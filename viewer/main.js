@@ -3042,7 +3042,9 @@ export const Viewer = {
     return refreshThumbnailAccess(this);
   },
 
-  async mainLoadModelWrapper() {
+  // `conversionOf`: autoPath is the converted file of the page's model (a
+  // Drupal entity's export), which stays its originalPath.
+  async mainLoadModelWrapper({ conversionOf = false } = {}) {
     // Where the model on screen comes from, as given (the embed options,
     // ui/embed-configurator.js); the first model of a scene. A file from
     // the device has none (openLocalFile).
@@ -3053,6 +3055,14 @@ export const Viewer = {
     if (core.autoPath !== '') {
       core.autoPath = Viewer.normalizeFileUrl(core.autoPath);
       core.autoPath = Viewer.normalizeArchiveModelPath(core.autoPath);
+      // The model's address follows the model opened (another example, a
+      // repository model, a remembered one): the scene manifest, the .one4d
+      // export, the units and the validation are of it. Not where the page's
+      // proxy address is built on the entity's file (utils.js getProxyPath).
+      const proxied = core.CONFIG.entity?.proxyPath !== undefined || core.isLightweight;
+      if (!conversionOf && !proxied && !(core.objectsConfig?.index > 0)) {
+        core.fileObject.originalPath = core.autoPath;
+      }
       core.fileObject.filename = core.autoPath.split('/').pop();
       // brain.nii.gz: "brain", "nii" - a volume, not a gzip archive.
       core.fileObject.basename = modelBasename(core.fileObject.filename);
@@ -4763,7 +4773,7 @@ export const Viewer = {
                   }
                 }
             }
-            await Viewer.mainLoadModelWrapper();
+            await Viewer.mainLoadModelWrapper({ conversionOf: true });
           } catch (err) {
             Viewer.reportError(err, {
               context: core.isLightweight ? "Lightweight model load error" : "Metadata load error",
@@ -4875,12 +4885,16 @@ attachAnnotationSpread(Viewer);
 attachAnnotationStack(Viewer);
 attachCertainty(Viewer);
 // "Save as .one4d" (one/one-export.js, loaded on first use). `save: false`
-// returns the container without downloading it.
-Viewer.exportOneContainer = async function exportOneContainer({ save = true } = {}) {
+// returns the container without downloading it; `coarse: false` leaves out
+// the light first level made for a heavy single-level mesh.
+const oneExportProgress = (step) => {
+  if (step === "coarse") toastHelper("oneExportCoarse", "info", { key: "one-export", replace: true });
+};
+Viewer.exportOneContainer = async function exportOneContainer({ save = true, coarse = true } = {}) {
   toastHelper("oneExportStarted", "info", { key: "one-export", replace: true });
   try {
     const { exportOneContainer: run } = await import("./one/one-export.js");
-    const result = await run(Viewer, { save });
+    const result = await run(Viewer, { save, coarse, onProgress: oneExportProgress });
     toastHelper(result.linked.length ? "oneExportedWithLinks" : "oneExported", result.linked.length ? "warning" : "success", {
       key: "one-export", replace: true, duration: 8000,
       fileName: result.fileName, parts: result.manifest.parts.length, embedded: result.embedded.length, linked: result.linked.length,
@@ -4894,24 +4908,47 @@ Viewer.exportOneContainer = async function exportOneContainer({ save = true } = 
 };
 // "Save .one4d to the repository": the same container, sent to the worker
 // as an upload (ui/upload-panel.js uploadFileToRepository) with the
-// metadata form filled from it; the uploaded model then opens.
+// metadata form filled from it; the uploaded model then opens. The files
+// are gathered first; the light first level (a checkbox of the form, on by
+// default) is made and the container written once the form is sent.
 Viewer.uploadOneContainer = async function uploadOneContainer() {
   if (!Viewer.canUploadToRepository()) return false;
   toastHelper("oneUploadPreparing", "info", { key: "one-export", replace: true });
-  let result;
+  let one;
+  let prepared;
+  let fileName;
   try {
-    const { buildOneExport, oneExportFileName } = await import("./one/one-export.js");
-    result = await buildOneExport(Viewer);
-    result.fileName = oneExportFileName();
+    one = await import("./one/one-export.js");
+    prepared = await one.prepareOneExport(Viewer);
+    fileName = one.oneExportFileName();
   } catch (error) {
     if (error?.extension) toastHelper("oneExportUnsupported", "warning", { key: "one-export", replace: true, extension: error.extension });
     else reportViewerError(error, { context: "Saving as .one4d failed" });
     return false;
   }
-  result.problems.forEach((problem) => console.warn(`[one export] ${problem}`));
-  const file = new File([result.bytes], result.fileName, { type: "model/vnd.one4d+zip" });
   const { modelMetadataFromOne } = await import("./one/one-model-metadata.js");
-  return Viewer.uploadFileToRepository(file, { initial: modelMetadataFromOne(result.manifest) });
+  const options = one.coarseCandidates(prepared).length ? [{
+    name: "coarse",
+    label: t("modelMetadata.oneCoarse", "Add a light first level (opens in seconds; the full model streams in behind it)"),
+    hint: t("modelMetadata.oneCoarseHint", "Made here, from the model's own geometry and textures: it takes a while for a big model."),
+    checked: true,
+  }] : [];
+  const size = Object.values(prepared.files).reduce((sum, data) => sum + data.byteLength, 0);
+  return Viewer.uploadFileToRepository({ name: fileName, size }, {
+    initial: modelMetadataFromOne(prepared.manifest),
+    options,
+    finalize: async (chosen) => {
+      try {
+        const coarse = chosen.find((item) => item.name === "coarse")?.checked ?? false;
+        const result = await one.finishOneExport(prepared, { coarse, onProgress: oneExportProgress });
+        result.problems.forEach((problem) => console.warn(`[one export] ${problem}`));
+        return new File([result.bytes], fileName, { type: "model/vnd.one4d+zip" });
+      } catch (error) {
+        reportViewerError(error, { context: "Saving as .one4d failed" });
+        return null;
+      }
+    },
+  });
 };
 // Where models can be uploaded: a worker behind the page and its upload
 // button (not the Drupal module, an embed or the sandbox).
