@@ -1,0 +1,2 @@
+import{createCopcService as s}from"./pointcloud-copc-service-Aqxkwi4-.js";import"./pointcloud-copc-9Ofx2l3Y.js";import"./pointcloud-las-decode-Do1-tnhm.js";import"./_node-resolve_empty-DDCmjgak.js";import"./_commonjsHelpers-CcewmdYa.js";const o=s();self.onmessage=async s=>{const[e,t]=await o.handle(s.data);self.postMessage(e,t)},self.postMessage({type:"ready"});
+//# sourceMappingURL=pointcloud-copc-worker-qosWoyKY.js.map

@@ -14,7 +14,7 @@
 # next to every converted model (worker/one4d_build.py). Installed in a
 # stage of its own (sharp brings its prebuilt library for linux-x64 glibc)
 # and copied in: the base image stays as it is.
-FROM node:22-bookworm-slim AS one4d-tools
+FROM node:26-bookworm-slim AS one4d-tools
 WORKDIR /tools
 COPY worker/one4d-tools/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund

@@ -209,7 +209,43 @@
                   "additionalProperties": true
                 },
                 "constants": { "$ref": "#/$defs/vector3" },
-                "outlineVisible": { "type": "boolean" }
+                "outlineVisible": { "type": "boolean" },
+                "fillColor": {
+                  "description": "The cut faces: neutral (dark) or in the cutting plane's colour (default: neutral).",
+                  "enum": ["neutral", "plane"]
+                },
+                "ghost": {
+                  "description": "The part cut away shown as a faint ghost (default: false).",
+                  "type": "boolean"
+                },
+                "fillPattern": {
+                  "description": "The cut faces solid or hatched with thin diagonal lines (default: solid).",
+                  "enum": ["solid", "hatch"]
+                },
+                "box": {
+                  "description": "The section box: every axis cut from both sides; low: where each axis' other side stands, as a fraction of the model's box.",
+                  "type": "object",
+                  "properties": {
+                    "enabled": { "type": "boolean" },
+                    "low": {
+                      "type": "object",
+                      "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } },
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": true
+                },
+                "face": {
+                  "description": "A section plane put to a face: point (as fractions of the model's box), normal (into the model), depth (how far it went in, as a fraction of the model's largest side), negated.",
+                  "type": "object",
+                  "properties": {
+                    "point": { "$ref": "#/$defs/vector3" },
+                    "normal": { "$ref": "#/$defs/vector3" },
+                    "depth": { "type": "number" },
+                    "negated": { "type": "boolean" }
+                  },
+                  "additionalProperties": true
+                }
               },
               "additionalProperties": true
             }
@@ -576,6 +612,13 @@
             ]
           }
         },
+        "metadata": {
+          "description": "The object's descriptive metadata, kept once for all its manifests: a metadata manifest embedded here, or its URL or relative path (\"./...\", resolved like the model URLs). Without it the manifest's own descriptive properties are the metadata.",
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/metadataManifest" }
+          ]
+        },
         "modelTransform": {
           "type": "object",
           "properties": {
@@ -634,7 +677,12 @@
               "additionalProperties": true
             },
             "constants": { "$ref": "#/$defs/vector3" },
-            "outlineVisible": { "type": "boolean" }
+            "outlineVisible": { "type": "boolean" },
+            "fillColor": { "enum": ["neutral", "plane"] },
+            "fillPattern": { "enum": ["solid", "hatch"] },
+            "ghost": { "type": "boolean" },
+            "box": { "type": "object", "additionalProperties": true },
+            "face": { "type": "object", "additionalProperties": true }
           },
           "additionalProperties": true
         }
@@ -645,6 +693,55 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "metadataManifest": {
+      "description": "A metadata manifest (manifesto/manifest-metadata.js): the IIIF descriptive and rights properties of the object, shared by its manifests. synthetic marks invented example data.",
+      "type": "object",
+      "properties": {
+        "@context": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": ["string", "object"] } }
+          ]
+        },
+        "id": { "type": "string" },
+        "type": { "const": "AIM3DMetadata" },
+        "version": { "type": "string" },
+        "label": { "$ref": "#/$defs/languageMap" },
+        "summary": { "$ref": "#/$defs/languageMap" },
+        "metadata": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "value"],
+            "properties": {
+              "label": { "$ref": "#/$defs/languageMap" },
+              "value": { "$ref": "#/$defs/languageMap" }
+            }
+          }
+        },
+        "requiredStatement": {
+          "type": "object",
+          "required": ["label", "value"],
+          "properties": {
+            "label": { "$ref": "#/$defs/languageMap" },
+            "value": { "$ref": "#/$defs/languageMap" }
+          }
+        },
+        "rights": { "type": "string" },
+        "provider": { "type": "array" },
+        "homepage": { "type": "array" },
+        "navDate": { "type": "string" },
+        "thumbnail": { "type": "array" },
+        "seeAlso": { "type": "array" },
+        "synthetic": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "object", "properties": { "note": { "$ref": "#/$defs/languageMap" } }, "additionalProperties": true }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
     "languageMap": {
       "description": "A IIIF language map ({\"pl\": [\"...\"]}) or a plain string.",
       "anyOf": [

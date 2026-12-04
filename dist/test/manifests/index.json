@@ -107,6 +107,57 @@
       "excludeFromMobile": true
     },
     {
+      "url": "./manifests/pagoda-aim3d-local-one.json",
+      "name": {
+        "en": "Pagoda - The One: everything in one .one4d file (localhost)",
+        "pl": "Pagoda - The One: wszystko w jednym pliku .one4d (localhost)",
+        "de": "Pagode - The One: alles in einer .one4d-Datei (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One: everything in one .one4d file",
+        "pl": "The One: wszystko w jednym pliku .one4d",
+        "de": "The One: alles in einer .one4d-Datei"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-one-4d.json",
+      "name": {
+        "en": "Pagoda - The One 4D: the history in one .one4d file (localhost)",
+        "pl": "Pagoda - The One 4D: historia w jednym pliku .one4d (localhost)",
+        "de": "Pagode - The One 4D: die Geschichte in einer .one4d-Datei (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One 4D: the history in one .one4d file",
+        "pl": "The One 4D: historia w jednym pliku .one4d",
+        "de": "The One 4D: die Geschichte in einer .one4d-Datei"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-one-inside.json",
+      "name": {
+        "en": "Pagoda - The One Inside: outside first, inside later (localhost)",
+        "pl": "Pagoda - The One Inside: najpierw zewnątrz, wnętrze później (localhost)",
+        "de": "Pagode - The One Inside: zuerst außen, das Innere danach (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Inside: outside first, inside later",
+        "pl": "The One Inside: najpierw zewnątrz, wnętrze później",
+        "de": "The One Inside: zuerst außen, das Innere danach"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/pagoda-aim3d-local.json",
       "name": {
         "en": "Pagoda (localhost)",
@@ -132,6 +183,20 @@
         "en": "4D: weathering and repairs 1615-2025",
         "pl": "4D: starzenie i remonty 1615-2025",
         "de": "4D: Alterung und Instandsetzungen 1615-2025"
+      }
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-live-data.json",
+      "name": {
+        "en": "Pagoda - live data: timber moisture on each storey (localhost)",
+        "pl": "Pagoda - żywe dane: wilgotność drewna na kondygnacjach (localhost)",
+        "de": "Pagode - Live-Daten: Holzfeuchte je Geschoss (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "Live data: timber moisture on each storey",
+        "pl": "Żywe dane: wilgotność drewna na kondygnacjach",
+        "de": "Live-Daten: Holzfeuchte je Geschoss"
       }
     },
     {

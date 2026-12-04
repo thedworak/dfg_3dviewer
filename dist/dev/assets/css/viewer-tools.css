@@ -1234,8 +1234,10 @@
 
 .viewer-clipping-panel_row {
   --axis-color: #e53935;
+  --from: 0%;
+  --to: 0%;
   display: grid;
-  grid-template-columns: 30px 1fr 40px 30px;
+  grid-template-columns: 30px 1fr 68px 30px;
   align-items: center;
   gap: 8px;
   padding: 3px 0;
@@ -1243,6 +1245,87 @@
 
 .viewer-clipping-panel_row[data-axis="y"] { --axis-color: #43a047; }
 .viewer-clipping-panel_row[data-axis="z"] { --axis-color: #1e88e5; }
+
+/* "2.70–10.82 m": a wider value with the section box. */
+.viewer-clipping-panel_row.is-box {
+  grid-template-columns: 30px 1fr 92px 30px;
+}
+.viewer-clipping-panel_row[data-axis="face"] { --axis-color: var(--viewer-brand-accent, #f5a524); }
+
+.viewer-clipping-panel_row[hidden] {
+  display: none;
+}
+
+/* One slider, or with the section box two on one track (the low side's
+   under the other's): only their thumbs take the pointer then. */
+.viewer-clipping-panel_track {
+  position: relative;
+  height: 22px;
+  min-width: 0;
+}
+
+.viewer-clipping-panel_track > .viewer-clipping-panel_slider {
+  position: absolute;
+  inset: 0;
+}
+
+.viewer-clipping-panel_track.is-box > .viewer-clipping-panel_slider {
+  pointer-events: none;
+}
+
+.viewer-clipping-panel_track.is-box > .viewer-clipping-panel_slider::-webkit-slider-thumb {
+  pointer-events: auto;
+}
+
+.viewer-clipping-panel_track.is-box > .viewer-clipping-panel_slider::-moz-range-thumb {
+  pointer-events: auto;
+}
+
+.viewer-clipping-panel_track > .viewer-clipping-panel_slider:not(.viewer-clipping-panel_slider--low)::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.viewer-clipping-panel_track > .viewer-clipping-panel_slider:not(.viewer-clipping-panel_slider--low)::-moz-range-track {
+  background: transparent;
+}
+
+.viewer-clipping-panel_track:not(.is-box) > .viewer-clipping-panel_slider--low {
+  display: block !important;
+  pointer-events: none;
+}
+
+.viewer-clipping-panel_track:not(.is-box) > .viewer-clipping-panel_slider--low::-webkit-slider-thumb {
+  visibility: hidden;
+}
+
+.viewer-clipping-panel_track:not(.is-box) > .viewer-clipping-panel_slider--low::-moz-range-thumb {
+  visibility: hidden;
+}
+
+/* The section box, a plane put to a face, the drawing. */
+.viewer-clipping-panel_tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.viewer-clipping-panel button.viewer-clipping-panel_tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.viewer-clipping-panel_tool-icon {
+  display: inline-flex;
+}
+
+.viewer-clipping-panel button.viewer-clipping-panel_tool[aria-pressed="true"] {
+  border-color: var(--viewer-brand-accent, #f5a524);
+  background: color-mix(in srgb, var(--viewer-brand-accent, #f5a524) 22%, transparent);
+}
 
 .viewer-clipping-panel button {
   height: 26px;
@@ -1269,31 +1352,124 @@
   color: #fff !important;
 }
 
+/* The slider drawn here: a thin track filled in the axis colour up to how
+   much is cut (--cut, clipping.js), a round thumb in the same colour - the
+   browser's own range loses its thumb against the dark panel. */
 .viewer-clipping-panel_slider {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
   min-width: 0;
-  accent-color: var(--axis-color);
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Filled in the axis colour between --from and --to (0 and the cut, or
+   the section box's two sides). Drawn on the low slider, which is under the
+   other; the other's own track is clear. */
+.viewer-clipping-panel_slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right,
+    color-mix(in srgb, currentColor 22%, transparent) var(--from), var(--axis-color) var(--from),
+    var(--axis-color) var(--to), color-mix(in srgb, currentColor 22%, transparent) var(--to));
+}
+
+.viewer-clipping-panel_slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right,
+    color-mix(in srgb, currentColor 22%, transparent) var(--from), var(--axis-color) var(--from),
+    var(--axis-color) var(--to), color-mix(in srgb, currentColor 22%, transparent) var(--to));
+}
+
+.viewer-clipping-panel_slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 2px solid var(--viewer-panel-bg, #1a1714);
+  border-radius: 50%;
+  background: var(--axis-color);
+  box-shadow: 0 0 0 1px var(--axis-color);
+}
+
+.viewer-clipping-panel_slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--viewer-panel-bg, #1a1714);
+  border-radius: 50%;
+  background: var(--axis-color);
+  box-shadow: 0 0 0 1px var(--axis-color);
 }
 
 .viewer-clipping-panel_row:not(.is-enabled) .viewer-clipping-panel_slider,
 .viewer-clipping-panel_row:not(.is-enabled) .viewer-clipping-panel_value,
 .viewer-clipping-panel_row:not(.is-enabled) .viewer-clipping-panel_flip {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
+.viewer-clipping-panel_row:not(.is-enabled) .viewer-clipping-panel_slider {
+  --axis-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+/* Where the plane stands, in metres: text until tapped, then typed in. */
 .viewer-clipping-panel_value {
-  text-align: right;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-.viewer-clipping-panel_flip[aria-pressed="true"] {
-  background: var(--viewer-gui-widget-focus-bg, #4a3d2c) !important;
-  color: #fff;
+.viewer-clipping-panel_value:hover:not(:disabled) {
+  border-color: var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+}
+
+.viewer-clipping-panel_value:focus {
+  outline: none;
+  border-color: var(--axis-color);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.viewer-clipping-panel_flip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+/* The kept half filled; flipped, it is the other half. */
+.viewer-clipping-panel_flip svg {
+  transition: transform 0.18s ease;
+}
+
+.viewer-clipping-panel_flip-kept {
+  fill: currentColor;
+  opacity: 0.55;
+}
+
+.viewer-clipping-panel_flip[aria-pressed="true"] svg {
+  transform: scaleX(-1);
+}
+
+.viewer-clipping-panel button.viewer-clipping-panel_flip:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .viewer-clipping-panel_actions {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
   margin-top: 8px;
@@ -1301,15 +1477,71 @@
   border-top: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
 }
 
-.viewer-clipping-panel_actions button {
+.viewer-clipping-panel_actions .viewer-clipping-panel_reset {
+  flex: none;
   padding: 0 10px;
 }
 
-.viewer-clipping-panel_fill {
+.viewer-clipping-panel_options {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Switches: the fill, its colour (under it), the ghost. */
+.viewer-clipping-panel_option {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   cursor: pointer;
+}
+
+.viewer-clipping-panel_option.is-sub {
+  padding-left: 14px;
+}
+
+.viewer-clipping-panel_option.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.viewer-clipping-panel_option input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  cursor: inherit;
+  transition: background 0.15s ease;
+}
+
+.viewer-clipping-panel_option input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.viewer-clipping-panel_option input:checked {
+  background: var(--viewer-brand-accent, #f5a524);
+}
+
+.viewer-clipping-panel_option input:checked::after {
+  transform: translateX(12px);
+}
+
+.viewer-clipping-panel_option input:focus-visible {
+  outline: 2px solid var(--viewer-brand-accent, #f5a524);
+  outline-offset: 2px;
 }
 
 /* Grip and minimize button in floating tool panel headers, on touch devices
@@ -1428,6 +1660,44 @@
   border-color: var(--viewer-panel-border, rgba(255, 255, 255, 0.12)) !important;
 }
 
+/* The corner that resizes a floating panel (attachToolPanelChrome's
+   `resizable`): three short diagonal lines, shown only while it floats. */
+.has-tool-chrome > .tool-panel-chrome_resize {
+  display: none;
+}
+
+.has-tool-chrome.is-undocked:not(.is-minimized):not(.is-modal-open):not(.is-peek) > .tool-panel-chrome_resize {
+  display: block;
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  border-radius: 0 0 10px 0;
+  background:
+    linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 62%, currentColor 62% 70%, transparent 70% 78%, currentColor 78% 86%, transparent 86%);
+  opacity: 0.45;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.has-tool-chrome > .tool-panel-chrome_resize:hover,
+.has-tool-chrome.is-resizing > .tool-panel-chrome_resize {
+  opacity: 0.9;
+}
+
+.has-tool-chrome.is-resizing {
+  user-select: none;
+}
+
+/* The minimize button's icon (a window going into its corner). */
+.has-tool-chrome .tool-panel-chrome_minimize {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Undocked: dragged out of the side stack into the viewer container, above
    the stack (z-index 10000). */
 .has-tool-chrome.is-undocked {
@@ -1437,29 +1707,103 @@
   box-sizing: border-box;
 }
 
-/* A modal panel restored (attachToolPanelChrome's `modal`, phones): a
-   window centred in the viewer over a dimmed backdrop, whatever its place
-   docked or as an icon; a tap on the backdrop minimizes it again. */
-.tool-panel-chrome_backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 10002;
-  background: rgba(10, 8, 6, 0.45);
-  touch-action: none;
-}
-
+/* A modal panel restored (attachToolPanelChrome's `modal`, phones): a sheet
+   along the foot of the viewer, no backdrop - the model stays in view (and
+   in reach) above it, moved to the middle of that part (scene-inset.js).
+   It is as tall as its content, at most --tool-sheet-height (half or nearly
+   all of the viewer, its grabber drags it between them). */
 .has-tool-chrome.is-modal-open {
   position: absolute;
   z-index: 10003;
-  left: 50% !important;
-  top: 50% !important;
-  width: min(380px, calc(100% - 24px)) !important;
+  left: 0 !important;
+  right: 0;
+  top: auto !important;
+  bottom: 0;
+  width: 100% !important;
   max-width: none;
-  max-height: calc(100% - 24px);
+  /* Over the side stack's own limit (fitPanelToViewer, inline). */
+  max-height: var(--tool-sheet-height, 46%) !important;
   overflow-y: auto;
   box-sizing: border-box;
-  transform: translate(-50%, -50%);
+  border-radius: 14px 14px 0 0;
+  border-bottom: 0;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   overscroll-behavior: contain;
+  transition: max-height 0.22s ease;
+  /* Not a panel's own placing (the ground window's translateX(-50%)); the
+     sheet slides in by `translate`, apart from it. */
+  transform: none !important;
+  animation: tool-sheet-rise 0.2s ease-out;
+}
+
+.has-tool-chrome.is-modal-open.is-sheet-dragging {
+  max-height: none !important;
+  transition: none;
+}
+
+@keyframes tool-sheet-rise {
+  from { translate: 0 40%; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .has-tool-chrome.is-modal-open {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* A phone on its side: the sheet down the right, the whole height. */
+.has-tool-chrome.is-modal-open.is-side-sheet {
+  left: auto !important;
+  top: 0 !important;
+  width: min(360px, 46%) !important;
+  max-height: none !important;
+  border-radius: 14px 0 0 14px;
+  animation-name: tool-sheet-slide;
+}
+
+.has-tool-chrome.is-side-sheet .tool-panel-chrome_grabber {
+  display: none !important;
+}
+
+@keyframes tool-sheet-slide {
+  from { translate: 40% 0; opacity: 0; }
+}
+
+/* The grabber: a pill at the top of the sheet's header, which drags it. */
+.tool-panel-chrome_grabber {
+  display: none;
+}
+
+.has-tool-chrome.is-modal-open .tool-panel-chrome_grabber {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 56px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
+}
+
+.has-tool-chrome.is-modal-open .tool-panel-chrome_grabber::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 6px auto 0;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.has-tool-chrome.is-modal-open > .tool-panel-chrome {
+  touch-action: none;
 }
 
 /* The header stays in view while the window's body scrolls under it: over
@@ -1476,6 +1820,21 @@
   border-radius: 12px 12px 0 0;
   background: linear-gradient(var(--viewer-panel-bg, rgba(22, 19, 16, 0.82)), var(--viewer-panel-bg, rgba(22, 19, 16, 0.82))),
     var(--tool-panel-header-solid, #16130f);
+}
+
+/* A sheet is not moved about: no window grip (makePanelWindow's, on touch
+   screens) beside its grabber. */
+.has-tool-chrome.is-modal-open .panel-window-handle {
+  cursor: default;
+}
+
+.has-tool-chrome.is-modal-open .panel-window-handle::before {
+  content: none;
+}
+
+/* Room above the header's row for the sheet's grabber. */
+.has-tool-chrome.is-modal-open > .tool-panel-chrome {
+  padding-top: 16px;
 }
 
 .viewer-wrapper[data-viewer-theme="light"] {
@@ -1942,6 +2301,36 @@
   width: 340px;
 }
 
+/* Floating (editor/live-data.js floatLiveDataPanel): resized by its corner
+   (.tool-panel-chrome_resize), and what it gains goes to the table.
+   Minimized or folded it is as tall as what it shows (the shared rules). */
+.viewer-livedata-panel.is-undocked:not(.is-minimized):not(.is-modal-open):not(.is-peek):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-width: 300px;
+  min-height: 140px;
+  max-height: calc(100% - 16px);
+  overflow: hidden;
+}
+
+.viewer-livedata-panel.is-undocked > .viewer-pointcloud-panel_body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.viewer-livedata-panel.is-undocked .viewer-livedata-panel_table {
+  flex: 1 0 120px;
+  max-height: none;
+}
+
+/* Docked again (a double tap on its grip): as tall as its content. */
+.viewer-livedata-panel:not(.is-undocked) {
+  height: auto !important;
+}
+
 .viewer-livedata-panel_status {
   display: flex;
   align-items: baseline;
@@ -2202,6 +2591,183 @@
 
 .viewer-livelink-panel_editor-note:empty {
   display: none;
+}
+
+/* The people of a session (editor/live-session-people.js): the nickname,
+   who is in and who waits, the host's switches, the host's sessions. */
+.viewer-livelink-panel_nick {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.viewer-livelink-panel_nick-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--viewer-gui-widget-border, rgba(255, 255, 255, 0.18));
+  border-radius: 6px;
+  background: var(--viewer-gui-widget-bg, rgba(0, 0, 0, 0.25));
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.viewer-livelink-panel_nick-input[aria-invalid="true"] {
+  border-color: #ff5a4f;
+}
+
+.viewer-livelink-panel_notice {
+  color: #f5a524;
+}
+
+.viewer-livedata-panel_status.is-waiting .viewer-livedata-panel_dot {
+  background: #f5a524;
+  opacity: 1;
+}
+
+.viewer-livelink-panel_you {
+  margin: 0;
+}
+
+.viewer-livelink-panel_people,
+.viewer-livelink-panel_history {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.viewer-livelink-panel_people[hidden],
+.viewer-livelink-panel_history[hidden] {
+  display: none;
+}
+
+.viewer-livelink-panel_people-head {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.7;
+  text-transform: uppercase;
+}
+
+.viewer-livelink-panel_person {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viewer-livelink-panel_person::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3ddc84;
+}
+
+.viewer-livelink-panel_person.is-pending::before {
+  background: #f5a524;
+}
+
+.viewer-livelink-panel_person.is-leading .viewer-livelink-panel_person-name {
+  font-weight: 600;
+}
+
+.viewer-livelink-panel_person.is-leading::before {
+  box-shadow: 0 0 0 3px rgba(61, 220, 132, 0.3);
+}
+
+/* How many wait to be let in, on the toolbar's Live link button. */
+.viewer-livelink-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #f5a524;
+  color: #1d1d1d;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.viewer-livelink-panel_person-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-livelink-panel_person .viewer-pointcloud-panel_button {
+  flex: none;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.viewer-livelink-panel_host[hidden] {
+  display: none;
+}
+
+.viewer-livelink-panel_host {
+  display: grid;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--viewer-gui-widget-border, rgba(255, 255, 255, 0.12));
+}
+
+.viewer-livelink-panel_history-item {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--viewer-gui-widget-border, rgba(255, 255, 255, 0.12));
+}
+
+.viewer-livelink-panel_history-item strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-livelink-panel_history-when,
+.viewer-livelink-panel_history-stats {
+  opacity: 0.75;
+}
+
+.viewer-livelink-panel_history-item.is-closed strong {
+  opacity: 0.6;
+}
+
+.viewer-livelink-panel_history-item.is-current strong::after {
+  content: " ●";
+  color: #3ddc84;
+}
+
+.viewer-livelink-panel_history-status[hidden] {
+  display: none;
+}
+
+.viewer-livelink-panel_host [hidden] {
+  display: none;
+}
+
+.viewer-livelink-panel_passcode-set[aria-invalid="true"] {
+  border-color: #ff5a4f;
+}
+
+.viewer-livelink-panel_history-item .viewer-livedata-panel_actions {
+  flex-wrap: wrap;
 }
 
 /* The old model's last frame, over the canvas while the new one loads. */
@@ -4508,4 +5074,172 @@
 .viewer-surroundings-panel_sub {
   margin-left: 24px;
   font-size: 12px;
+}
+
+/* The panel dock (ui/panel-dock.js): a rail of the open panels' icons
+   down the right edge, one panel shown beside it; on a narrow viewer the
+   shown panel is a sheet with the others as tabs. */
+.viewer-panel-dock-rail {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10001;
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 14px;
+  border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+  background: var(--viewer-panel-bg, rgba(22, 19, 16, 0.82));
+  box-shadow: var(--viewer-panel-shadow, 0 12px 30px rgba(12, 10, 8, 0.28));
+  backdrop-filter: blur(10px);
+}
+
+.viewer-panel-dock.has-panel-dock:not(.is-panel-dock-narrow) > .viewer-panel-dock-rail {
+  display: flex;
+}
+
+.viewer-panel-dock-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--viewer-panel-text, rgba(255, 255, 255, 0.94));
+  opacity: 0.72;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.viewer-panel-dock-button:hover,
+.viewer-panel-dock-button:focus-visible {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.viewer-panel-dock-button.is-active {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.viewer-panel-dock-icon,
+.viewer-panel-dock-icon svg {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+}
+
+/* Out of sight, something of it goes on (setToolPanelBusy). */
+.viewer-panel-dock-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0a63a;
+  display: none;
+}
+
+.viewer-panel-dock-button.is-busy > .viewer-panel-dock-dot {
+  display: block;
+}
+
+.viewer-panel-dock .has-tool-chrome.is-dock-hidden {
+  display: none !important;
+}
+
+/* The dock places the panels: nothing to drag, minimize or fold. */
+.viewer-panel-dock:not(.is-panel-dock-narrow) .has-tool-chrome .tool-panel-chrome_grip,
+.viewer-panel-dock:not(.is-panel-dock-narrow) .has-tool-chrome .tool-panel-chrome_minimize,
+.viewer-panel-dock:not(.is-panel-dock-narrow) .has-tool-chrome .tool-panel-chrome_fold,
+.viewer-panel-dock:not(.is-panel-dock-narrow) .has-tool-chrome .tool-panel-chrome_pip {
+  display: none !important;
+}
+
+.viewer-panel-dock:not(.is-panel-dock-narrow) > .viewer-side-stack {
+  top: 12px;
+  right: 68px;
+  bottom: 12px;
+  width: min(360px, calc(100% - 140px));
+  max-width: none;
+  align-items: stretch;
+}
+
+.viewer-panel-dock:not(.is-panel-dock-narrow) > .viewer-side-stack > .has-tool-chrome {
+  /* A window that floated over the scene (the ground panel) sits in the
+     drawer like the others. */
+  position: relative !important;
+  inset: auto !important;
+  transform: none !important;
+  margin: 0;
+  resize: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  width: auto !important;
+  max-width: none !important;
+  max-height: 100% !important;
+  overflow-y: auto;
+}
+
+/* Narrow, not a phone's own sheet: the stack is the sheet. */
+.viewer-panel-dock.is-panel-dock-narrow > .viewer-side-stack {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: none;
+  align-items: stretch;
+}
+
+.viewer-panel-dock.is-panel-dock-narrow > .viewer-side-stack > .has-tool-chrome:not(.is-modal-open) {
+  width: auto !important;
+  max-width: none !important;
+  max-height: 48vh !important;
+  overflow-y: auto;
+  border-radius: 14px 14px 0 0;
+}
+
+/* Its sheet pulled down: the round icon alone, at the right edge above the
+   menus - not stretched across the stack (an ellipse over the menus that
+   took every touch). */
+.viewer-panel-dock.is-panel-dock-narrow > .viewer-side-stack > .has-tool-chrome.is-minimized {
+  align-self: flex-end;
+  max-height: none !important;
+  overflow: visible !important;
+  margin: 0 12px calc(var(--panel-dock-clear-bottom, 0px) + 12px) 0;
+  border-radius: 50% !important;
+}
+
+.viewer-panel-dock-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  margin: -4px -4px 8px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+  background: inherit;
+}
+
+.viewer-panel-dock-tabs .viewer-panel-dock-button {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 12px 0 8px;
+}
+
+.viewer-panel-dock-tabs .viewer-panel-dock-dot {
+  top: 5px;
+  right: 4px;
 }
