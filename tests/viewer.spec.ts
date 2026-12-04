@@ -797,6 +797,30 @@ test('guided tour spreads all annotations around the model', async ({ page }) =>
   await expect(panel.locator('.viewer-tour-panel_spread')).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('.one4d export after a switch: the model on screen, not the page\'s first one', async ({ page }) => {
+  await openViewer(page, '/examples/tempietto/Tempietto.glb');
+  await waitForModel(page);
+  // Another example from the select (hidden in this layout: by its event).
+  await page.evaluate(() => {
+    window.viewer.fullModelLoaded = false;
+    const select = document.querySelector('#example-model-select');
+    select.value = [...select.options].find((option) => option.value.endsWith('/examples/animated.glb')).value;
+    select.dispatchEvent(new Event('change'));
+  });
+  await waitForModel(page);
+
+  const fetched = [];
+  page.on('request', (request) => fetched.push(new URL(request.url()).pathname));
+  const result = await page.evaluate(async () => {
+    const exported = await window.Viewer.exportOneContainer({ save: false });
+    return { parts: exported?.manifest.parts, bytes: exported?.bytes.byteLength };
+  });
+  expect(result.parts?.[0].lods?.at(-1)?.path ?? result.parts?.[0].path).toBe('mesh/animated.glb');
+  // The GLB put inside is the one shown.
+  expect(fetched.some((path) => path.endsWith('/examples/animated.glb'))).toBe(true);
+  expect(fetched.filter((path) => path.includes('/tempietto/'))).toEqual([]);
+});
+
 test('embed options: the model on screen after a switch, its camera by axis, a preview without the page header, a window to move', async ({ page }) => {
   await openViewer(page, '/examples/tempietto/Tempietto.glb');
   await waitForModel(page);
@@ -7519,6 +7543,23 @@ test('validation report: X/Y passed, rows with their issues, the worker check of
   // The worker's list: the model check as an icon in the row's caption.
   await page.evaluate(() => window.Viewer.openModelsPanel());
   await expect(page.locator('#modelsPanel .model-check-icon')).toHaveAttribute('data-status', 'error');
+});
+
+test('ExHUB: a .one4d model carries The One\'s mark, a converted GLB (with its .levels.one4d) does not', async ({ page }) => {
+  await page.route('**/api/jobs', (route) => route.fulfill({
+    json: { jobs: [
+      { id: 'one1', name: 'Pagoda.one4d', status: 'ready', modelUrl: '/files/one1/Pagoda.one4d', imageUrls: [], createdAt: 1792000000 },
+      { id: 'glb1', name: 'castle.glb', status: 'ready', modelUrl: '/files/glb1/gltf/castle.glb', imageUrls: [], createdAt: 1792000000 },
+    ] },
+  }));
+  await openViewer(page);
+  await waitForModel(page);
+  await page.evaluate(() => window.Viewer.openModelsPanel());
+  const one = page.locator('#modelsPanel .models-panel-row', { hasText: 'Pagoda.one4d' });
+  await expect(one.locator('.models-panel-item-one')).toHaveText('.one4d');
+  await expect(one.locator('.models-panel-item-one img')).toHaveJSProperty('complete', true);
+  expect(await one.locator('.models-panel-item-one img').evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('#modelsPanel .models-panel-row', { hasText: 'castle.glb' }).locator('.models-panel-item-one')).toHaveCount(0);
 });
 
 test('AI: the validation report explained in plain language when the worker offers it', async ({ page }) => {

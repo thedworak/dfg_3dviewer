@@ -13,6 +13,7 @@ import { makePanelWindow } from "./panel-window.js";
 import { metaCaption, metaPart } from "./meta-icons.js";
 import { modelCheckPart } from "./feature-icons.js";
 import { fillModelThumbnail } from "./model-thumbnail.js";
+import { modelExtension } from "../model-extension.js";
 import { ifcPropertiesUrlForModel, setPendingIfcProperties } from "../ifc-properties.js";
 import { setPendingSavedSettings } from "../metadata.js";
 import { clearExampleModelSelection } from "../example-models.js";
@@ -35,6 +36,25 @@ const REPORT_REASONS = [
 // finished models doesn't require an account, only deleting one does (gated
 // server-side per job's canDelete, computed from ownership/role). So unlike
 // the upload and admin panels, this one's entry point is never hidden.
+// The mark of The One and ".one4d" (examples/one/README.md), for a model
+// that is a .one4d container.
+function oneBadge() {
+  const badge = document.createElement("span");
+  badge.className = "models-panel-item-one";
+  const label = t("modelsPanel.oneFormat", "The One container (.one4d): the model with its scene in one file");
+  badge.title = label;
+  badge.setAttribute("aria-label", label);
+  const mark = document.createElement("img");
+  mark.src = new URL("examples/one/the-one-mark.png", window.location.href).href;
+  mark.alt = "";
+  mark.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.textContent = ".one4d";
+  text.setAttribute("aria-hidden", "true");
+  badge.append(mark, text);
+  return badge;
+}
+
 export function attachModelsPanel(Viewer) {
   Object.assign(Viewer, {
     isModelsPanelOpen() {
@@ -579,12 +599,20 @@ export function attachModelsPanel(Viewer) {
         type.textContent = typeLabel;
       }
 
+      // A The One container (.one4d, docs/one-format.md) uploaded as such:
+      // its mark first. Not a converted model's .levels.one4d, whose
+      // modelUrl is still its GLB.
+      const one = ["one4d", "one"].includes(modelExtension(job.modelUrl || job.name))
+        ? oneBadge()
+        : null;
+
       // job.owner is null for anonymous uploads (accounts off, or jobs from
       // before accounts were enabled) - the caption then just falls back to
       // the date. job.validation: the worker's check of the model file
       // (validation.json), null for formats it does not check.
-      if (type || job.owner || job.createdAt || job.validation || job.private) {
+      if (one || type || job.owner || job.createdAt || job.validation || job.private) {
         text.appendChild(metaCaption([
+          one,
           type,
           job.private ? metaPart("private", t("modelsMeta.private", "Private: only its owner and admins see it in this list")) : null,
           job.owner ? metaPart("user", t("modelsMeta.uploadedBy", "Uploaded by"), job.owner) : null,

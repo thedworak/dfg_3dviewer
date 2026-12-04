@@ -65,13 +65,26 @@ async function exportSceneAsGlb(root) {
   return new Uint8Array(result);
 }
 
+// The address the model shown was loaded from (loaders.js loadModel), not
+// fileObject.originalPath: that one is set once, for the page's first
+// model, and stays after another example or a repository model is opened.
+function shownModelUrl() {
+  const { fileObject } = core;
+  if (!fileObject.filename) return fileObject.originalPath || null;
+  // A GLB, or an archive's conversion beside it, by its basename.
+  const path = String(fileObject.extension).toLowerCase() === "glb"
+    ? fileObject.path + fileObject.basename + "." + fileObject.extension
+    : fileObject.path + fileObject.filename;
+  return path || fileObject.originalPath || null;
+}
+
 // The model's own files: { parts, files, sourceUrl }.
 async function modelParts(problems) {
   const { fileObject } = core;
   const ext = String(fileObject.extension || "").toLowerCase();
   const base = safeName(fileObject.basename || "model");
   const isLocal = String(fileObject.filename || "").startsWith("blob:");
-  const sourceUrl = isLocal ? null : new URL(fileObject.originalPath || fileObject.filename, window.location.href).href;
+  const sourceUrl = isLocal ? null : new URL(shownModelUrl(), window.location.href).href;
   const original = async () => {
     const file = core.localFiles?.get(fileObject.filename);
     if (file) return new Uint8Array(await file.arrayBuffer());
