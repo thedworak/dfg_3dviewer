@@ -128,9 +128,9 @@ class RealBuildTest(unittest.TestCase):
         glb = directory / "Pagoda.glb"
         shutil.copy(EXAMPLE, glb)
         # Levels that refine: smaller than the GLB (it is not in the file
-        # twice). Meshlets: larger (floats, border vertices repeated, the
-        # levels above) - read by the camera, never whole.
-        for limit, last, most in ((1_000_000, ".oneref", 1.0), (0, ".onemesh", 3.0)):
+        # twice). Meshlets: larger (border vertices repeated, the levels
+        # above; about 1.6 times) - read by the camera, never whole.
+        for limit, last, most in ((1_000_000, ".oneref", 1.0), (0, ".onemesh", 2.0)):
             with self.subTest(clusters_above=limit), mock.patch.object(one4d_build, "CLUSTERS_ABOVE", limit):
                 result = one4d_build.build_one4d(glb)
                 summary = one4d.check(result)

@@ -303,7 +303,8 @@ from inside the container as the camera needs them, as COPC nodes are.
 ```
 
 ```sh
-node scripts/one-refine.mjs model.glb --clusters -o model.one4d [--levels 0.01]
+node scripts/one-refine.mjs model.glb --clusters -o model.one4d [--levels 0.01] \
+    [--position-bits 16] [--normal-bits 8]
 ```
 
 How it is built (`scripts/one-clusters-build.mjs`, meshoptimizer): the
@@ -330,24 +331,43 @@ are read in batches of neighbouring byte ranges (the file orders groups
 by depth, then in space); clusters out of view for long are released
 when twice the budget is loaded.
 
-A `.onemesh`: `"ONEM"`, version (u32, 1), the JSON's length (u32), the
-JSON (padded to 4 bytes: the meshes and their vertex attributes, the
-counts, where the data starts, the images), a groups table (error and
-sphere: 5 floats each), a clusters table (mesh, producer and consumer
-group, vertices, triangles, byte offset and length: u32 each), then the
-clusters: each its own vertices (floats, interleaved) and 16-bit indices,
-the textures at the end. It is stored in the container, never deflated,
-to be read by range.
+A `.onemesh`: `"ONEM"`, version (u32, 2), the JSON's length (u32), the
+JSON (padded to 4 bytes: the meshes and how each of their vertex
+attributes is written, the counts, where the data starts, the images), a
+groups table (error and sphere: 5 floats each), a clusters table (mesh,
+producer and consumer group, vertices, triangles, byte offset and length:
+u32 each), then the clusters: each its own vertices (quantized, below)
+and 16-bit indices, Meshopt-coded, the textures at the end. It is stored
+in the container, never deflated, to be read by range.
+
+The vertices are quantized, each attribute as its `encoding` says:
+
+| Attribute | Encoding | Stored as |
+|---|---|---|
+| `POSITION` | `range` | 16-bit integers on one grid for the whole model (all its meshes): 1/65535 of its largest side, or finer (32-bit) when its edges are so short that a step would be more than 1/64 of a typical one; `--position-bits` sets it |
+| `NORMAL`, `TANGENT` | `octahedral` | two 8-bit integers on the octahedron (`--normal-bits 16`: 16-bit), a tangent's w as a third |
+| `TEXCOORD_n` | `range` | integers over the mesh's own range, a step of at most 1/65535 of the texture: 16-bit, 32-bit for textures repeated many times |
+| `COLOR_n` | `unorm` | 8-bit when the colours are 8-bit values, else 16-bit |
+| anything else | `float` | floats as they are |
+
+One grid for every vertex: a vertex two clusters share (a group's locked
+border) lands on the same point in both, so the cut stays without cracks.
+A group's sphere is a step larger, to hold the vertices where they land.
+Version 1 files (the vertices floats) are still read.
 
 Measured: a 2-million-triangle terrain (`56 MB` as a GLB) gives a
-0.30 MB coarse level and a 64 MB `.onemesh`, built in 21 s; framed, the
-viewer read 1.3 MB and drew 23 000 triangles, near the ground 2.9 MB and
-58 000. On the small Pagoda it does not pay: a cluster repeats its
-border vertices and the levels above add half again, so the geometry is
-about 2.6 times the plain mesh's - meshlets are for models too large to
-download whole.
+0.30 MB coarse level and a 64 MB `.onemesh` of floats (version 1), built
+in 21 s; framed, the viewer read 1.3 MB and drew 23 000 triangles, near
+the ground 2.9 MB and 58 000. Quantized (version 2), another
+2-million-triangle terrain of 56 MB takes 21 MB instead of 47 MB, the
+Pagoda's clusters 2.8 MB of geometry instead of 5.8 MB. On the small
+Pagoda meshlets still do not pay: a cluster repeats its border vertices
+and the levels above add half again, so its `.one4d` with meshlets is
+1.6 times gltfpack's GLB (5.2 MB against 3.3 MB; 6.8 MB with floats) -
+meshlets are for models too large to download whole.
 
-Limits: the clusters are floats (not quantized yet); a mesh with morph
+Limits: the viewer turns the quantized vertices back into floats (the
+GPU holds floats, as for any mesh); a mesh with morph
 targets or skinning stays as the coarse level; the triangles change as
 the camera moves, so a face's index is not stable (picking works on
 what is drawn); the section fill of the clipping tool shows the geometry
@@ -545,9 +565,19 @@ Creative Commons URL becomes the licence, other text the copyright line),
 `date`, `location`, `description`, `type` - unless the uploader's form
 gave it. The viewer reads the file by range from `/files/`.
 
+A `.one4d` packed in a `.zip` (a download, a folder zipped with the GLB
+it was made from) is the model: the worker takes it before any other
+model in the archive (`find_model_file`; not macOS's `__MACOSX/._` copies),
+the upload window fills the form from its `one.json` - read from the
+start of the entry, a deflated one inflated only that far
+(`findOneInZip`, `viewer/one/one-container.js`) - and the viewer opens it
+when the `.zip` is opened from the disk.
+
 In the viewer, **Save .one4d to the repository** (next to *Save as
 .one4d*, where models can be uploaded) sends the container it builds to
-the server as an upload, the metadata form filled from it; a model opened
+the server as an upload, the metadata form filled from it (with
+accounts, a logged-in user may make it **private**, as in the upload
+window); a model opened
 from the repository takes its stored metadata into `one.json` the other
 way (`viewer/one/one-model-metadata.js`). A `.one4d` chosen in the upload
 window fills the form the same way.
@@ -562,10 +592,29 @@ download. A refinement keeps the faces in their order, so annotations made
 on the GLB stay on the same faces; on meshlets the viewer offers none.
 See worker/README.md, "Levels of detail in a .one4d".
 
+### Checking a server
+
+Whether a server and what stands before it (nginx's 1 MB cache slices,
+`docker/nginx.conf`; Cloudflare) give a `.one4d` as the viewer reads it:
+
+```sh
+node scripts/one-check-url.mjs https://example.org/files/<job>/model.one4d \
+    [--header "Cookie: ..."] [--parts 3] [--max-bytes 8000000]
+```
+
+It asks for ranges as the viewer does and checks that each is answered
+with 206 and the right `Content-Range`, never compressed on the way (a
+`Content-Encoding` would move every offset), the same bytes across a
+slice boundary and when asked again (and whether a cache answered: the
+`cf-cache-status` and `X-Cache-Status` headers), the end of the file
+(`bytes=-1024`, the ZIP's directory) and 416 past it; then opens the
+container by range and checks its files against the SHA-256 in
+`one.json` (one too large for `--max-bytes`: by ranges at its start and
+end). Exit status 1 on a problem; warnings (a cache that missed, no
+`ETag`) do not fail it.
+
 ## What this version does not do yet
 
-- A `.one4d` inside a `.zip` upload is not looked for specially.
-- Quantized meshlets: a `.onemesh` stores its vertices as floats.
 - ZIP64 (files over 4 GB), signatures.
 
 ## The example: the Pagoda in one file

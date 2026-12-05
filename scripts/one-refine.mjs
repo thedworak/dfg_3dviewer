@@ -18,6 +18,9 @@
 //   node scripts/one-refine.mjs model.glb --clusters-above 1000000 -o model.one4d
 //       Meshlets for a model of at least that many triangles, else levels
 //       that refine (the upload worker's choice, worker/one4d_build.py).
+//   --position-bits 16, --normal-bits 8: the meshlets' vertices quantized
+//       (positions on one grid over the model's largest side, by default
+//       16 bits or finer for very short edges; octahedral normals).
 //
 // --levels: the share of the triangles of each level before the full
 // model, coarsest first (default 0.05: two levels). --error: the most the
@@ -36,7 +39,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
 import { dequantize, prune, textureCompress, weld } from "@gltf-transform/functions";
 import { MeshoptClusterizer, MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
-import { MAX_VERTICES, buildClusterHierarchy, cutAt } from "./one-clusters-build.mjs";
+import { MAX_VERTICES, buildClusterHierarchy, clusterEncodings, cutAt } from "./one-clusters-build.mjs";
 import sharp from "sharp";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { read as readKtx2, write as writeKtx2 } from "three/examples/jsm/libs/ktx-parse.module.js";
@@ -222,7 +225,7 @@ if (options.clusters) {
       });
       const positions = attributes.find((attribute) => attribute.name === "POSITION").data;
       const hierarchy = buildClusterHierarchy(positions, Uint32Array.from(indices.getArray()), { MeshoptClusterizer, MeshoptSimplifier });
-      clusterParts.push({ id: clusterParts.length, prim, attributes, hierarchy, scale, buffer: indices.getBuffer() });
+      clusterParts.push({ id: clusterParts.length, prim, attributes, hierarchy, scale, buffer: indices.getBuffer(), indices: indices.getArray() });
     }
   }
   const trianglesOf = (list) => list.reduce((sum, cluster) => sum + cluster.indices.length / 3, 0);
@@ -316,6 +319,9 @@ function trimKtx2(bytes, size) {
 // list in one table, coarsest first; the clusters going into none first,
 // then each group's inputs together - one range per group.
 function clusterFile(parts, images) {
+  // The vertices quantized (--position-bits, --normal-bits); a group's
+  // sphere a step larger, to hold the vertices where they land.
+  const encodings = clusterEncodings(parts, { positionBits: options["position-bits"], normalBits: Number(options["normal-bits"] ?? 8) });
   // Coarsest level first (the depth of a group: how many groups lie below
   // it), and within a level in space order - groups wanted together are
   // near each other in the file, read in one range.
@@ -372,8 +378,11 @@ function clusterFile(parts, images) {
     part.hierarchy.groups[index].inputs.forEach((c) => clusters.push(clusterEntry(part, part.hierarchy.clusters[c])));
   }
   return writeClusters({
-    primitives: parts.map((part) => ({ id: part.id, attributes: part.attributes.map(({ name, itemSize }) => ({ name, itemSize })) })),
-    groups: groupOrder.map(({ part, index }) => part.hierarchy.groups[index]),
+    primitives: parts.map((part, index) => ({ id: part.id, attributes: encodings.attributes[index] })),
+    groups: groupOrder.map(({ part, index }) => {
+      const { error, sphere } = part.hierarchy.groups[index];
+      return { error, sphere: [...sphere.slice(0, 3), sphere[3] + encodings.step] };
+    }),
     clusters,
     images,
     maxVertices: MAX_VERTICES,

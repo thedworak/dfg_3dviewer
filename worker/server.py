@@ -328,6 +328,12 @@ def extract_archive(archive_path: Path, dest: Path, archive_type: str) -> None:
         raise RuntimeError(f"uncompress.py failed (exit={result.returncode}): {detail}")
 
 
+def is_hidden_entry(path: Path) -> bool:
+    """A file an archiver adds beside the real ones: __MACOSX/, "._name",
+    ".DS_Store"."""
+    return "__MACOSX" in path.parts or path.name.startswith(".")
+
+
 def find_model_file(root: Path):
     found = [
         path for path in sorted(root.rglob("*"))
@@ -337,6 +343,12 @@ def find_model_file(root: Path):
     # nothing else is there: next to a model it is a texture.
     textures = {"tif", "tiff"} | image_slices.FORMATS
     models = [path for path in found if path.suffix.lower().lstrip(".") not in textures]
+    # A .one4d is the whole model (its levels, scenes, metadata): before the
+    # GLB or OBJ it may have been made from, packed beside it.
+    # (Not macOS's "._" copies of it under __MACOSX/.)
+    one = [path for path in models if path.suffix.lower().lstrip(".") in one4d.FORMATS and not is_hidden_entry(path)]
+    if one:
+        return one[0]
     if models:
         return models[0]
     if found:
@@ -382,12 +394,22 @@ def scan_job(job_id: str, job_dir: Path):
     if not job_root.is_dir():
         return None
 
+    # An uploaded .one4d (alone or from a .zip, find_model_file) is the
+    # model, not a GLB packed beside it; a converted model's own
+    # <name>.levels.one4d (one4d_build.py) is not.
+    uploaded_one = sorted(
+        p for p in job_root.rglob("*")
+        if p.is_file() and p.suffix.lower().lstrip(".") in one4d.FORMATS
+        and not p.name.endswith(one4d_build.SUFFIX) and not is_hidden_entry(p)
+    )
     # Previews (optimize.py) and gltfpack's temporary output are never the model.
     glb_candidates = sorted(
         p for p in job_root.rglob("*.glb")
         if not p.name.endswith((".preview.glb", ".tmp.glb"))
     )
-    if glb_candidates:
+    if uploaded_one:
+        glb_path = uploaded_one[0]
+    elif glb_candidates:
         # A file under a "gltf" folder is convert.py's own output and is
         # preferred; otherwise fall back to whatever .glb is there (e.g. a
         # passthrough upload that skipped conversion entirely).

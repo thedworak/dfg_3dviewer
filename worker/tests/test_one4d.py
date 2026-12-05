@@ -216,6 +216,43 @@ class PipelineTest(unittest.TestCase):
         server.run_pipeline(job_id, path, "one4d")
         self.assertEqual(server.model_metadata.read(job_dir)["name"], "From the form")
 
+    def test_inside_a_zip(self):
+        """A .one4d packed in a .zip, beside the GLB it was made from: the
+        .one4d is the model, checked, its metadata taken; after a restart
+        too."""
+        files = {"mesh/box.glb": GLB}
+        job_id = server.new_job("test")
+        job_dir = server.JOBS_DIR / job_id
+        (job_dir / "input").mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, job_dir, True)
+        one = write_container(job_dir / "box.one4d", files, manifest_for(files, title="Packed box"))
+        upload = job_dir / "input" / "box.zip"
+        with zipfile.ZipFile(upload, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("box/aaa.glb", GLB)
+            # What macOS adds when it zips: not the model.
+            archive.writestr("__MACOSX/box/._model.one4d", b"\0\5\26\7")
+            archive.write(one, "box/model.one4d")
+        one.unlink()
+        server.run_pipeline(job_id, upload, "zip")
+        job = server.get_job(job_id)
+        self.assertEqual(job["status"], "ready", job.get("message"))
+        self.assertEqual(job["model_url"], f"/files/{job_id}/extracted/box/model.one4d")
+        self.assertEqual(server.model_metadata.read(job_dir)["name"], "Packed box")
+        scanned = server.scan_job(job_id, job_dir)
+        self.assertEqual(scanned["modelUrl"], f"/files/{job_id}/extracted/box/model.one4d")
+
+    def test_converted_models_levels_are_not_the_upload(self):
+        """A converted model's <name>.levels.one4d (one4d_build.py) leaves the
+        GLB the model after a restart."""
+        job_id = server.new_job("test")
+        job_root = server.JOBS_DIR / job_id / "input"
+        (job_root / "gltf").mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, server.JOBS_DIR / job_id, True)
+        (job_root / "box.obj").write_bytes(b"v 0 0 0\n")
+        (job_root / "gltf" / "box.glb").write_bytes(GLB)
+        (job_root / "gltf" / "box.levels.one4d").write_bytes(b"PK")
+        self.assertEqual(server.scan_job(job_id, server.JOBS_DIR / job_id)["modelUrl"], f"/files/{job_id}/gltf/box.glb")
+
     def test_damaged_upload_fails(self):
         files = {"mesh/box.glb": GLB}
         job_id, job = self.run_job({"mesh/box.glb": b"glTF broken"}, manifest_for(files))

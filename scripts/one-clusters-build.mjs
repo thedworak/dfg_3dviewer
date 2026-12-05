@@ -189,3 +189,78 @@ export function cutAt({ clusters, groups }, error) {
   return clusters.filter((cluster) => (cluster.consumer < 0 || groups[cluster.consumer].error > error)
     && (cluster.producer < 0 || groups[cluster.producer].error <= error));
 }
+
+// How each triangle list's vertex attributes are written in the .onemesh
+// (viewer/one/one-clusters.js, "encodings"). parts: [{ attributes: [{ name,
+// itemSize, data (Float32Array) }], indices }]. Positions: one grid for
+// the whole model (a vertex where two triangle lists meet stays shared),
+// `positionBits` over its largest side (default 16) - finer when the
+// edges are so short that a step would be more than 1/64 of a typical one;
+// normals and tangents: octahedral, `normalBits` 8 (1 byte) or 16;
+// texture coordinates: their own range, a step of at most 1/65535 of the
+// texture; colours: 8 bits when they are 8-bit values, else 16; anything
+// else floats. Returns { attributes: [[...] per part], step }.
+export function clusterEncodings(parts, { positionBits, normalBits = 8 } = {}) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const positionsOf = (part) => part.attributes.find((attribute) => attribute.name === "POSITION").data;
+  for (const part of parts) {
+    const positions = positionsOf(part);
+    for (let i = 0; i < positions.length; i += 3) {
+      for (let k = 0; k < 3; k += 1) {
+        if (positions[i + k] < min[k]) min[k] = positions[i + k];
+        if (positions[i + k] > max[k]) max[k] = positions[i + k];
+      }
+    }
+  }
+  const extent = Math.max(0, ...[0, 1, 2].map((k) => max[k] - min[k])) || 1;
+  let step;
+  if (Number(positionBits) > 0) step = extent / (2 ** Math.min(32, Number(positionBits)) - 1);
+  else {
+    // A typical edge: the median of the first edges of up to 65536 triangles.
+    const edges = [];
+    for (const part of parts) {
+      const positions = positionsOf(part);
+      const every = Math.max(1, Math.floor(parts.reduce((sum, p) => sum + p.indices.length / 3, 0) / 65536));
+      for (let t = 0; t < part.indices.length; t += 3 * every) {
+        const a = part.indices[t] * 3;
+        const b = part.indices[t + 1] * 3;
+        const length = Math.hypot(positions[a] - positions[b], positions[a + 1] - positions[b + 1], positions[a + 2] - positions[b + 2]);
+        if (length > 0) edges.push(length);
+      }
+    }
+    edges.sort((a, b) => a - b);
+    const typical = edges.length ? edges[edges.length >> 1] : extent;
+    step = Math.min(extent / 65535, typical / 64);
+  }
+  // At most 32 bits a coordinate.
+  step = Math.max(step, extent / (2 ** 32 - 1));
+  const positionBytes = extent / step <= 65535 ? 2 : 4;
+  const encodingOf = (attribute) => {
+    const { name, itemSize, data } = attribute;
+    if (name === "POSITION") return { name, itemSize, encoding: "range", bytes: positionBytes, min: [...min], step: [step, step, step] };
+    if ((name === "NORMAL" && itemSize === 3) || (name === "TANGENT" && itemSize === 4)) {
+      return { name, itemSize, encoding: "octahedral", bytes: normalBits > 8 ? 2 : 1 };
+    }
+    if (/^TEXCOORD_\d+$/.test(name)) {
+      const low = new Array(itemSize).fill(Infinity);
+      const high = new Array(itemSize).fill(-Infinity);
+      for (let i = 0; i < data.length; i += itemSize) {
+        for (let k = 0; k < itemSize; k += 1) {
+          low[k] = Math.min(low[k], data[i + k]);
+          high[k] = Math.max(high[k], data[i + k]);
+        }
+      }
+      const ranges = low.map((value, k) => (Number.isFinite(value) ? high[k] - value : 0));
+      const steps = ranges.map((range) => (range > 0 ? Math.min(range, 1) / 65535 : 1));
+      const wide = ranges.some((range, k) => range / steps[k] > 65535);
+      return { name, itemSize, encoding: "range", bytes: wide ? 4 : 2, min: low.map((value) => (Number.isFinite(value) ? value : 0)), step: steps };
+    }
+    if (/^COLOR_\d+$/.test(name)) {
+      const eightBit = data.every((value) => Math.abs(value * 255 - Math.round(value * 255)) < 1e-3);
+      return { name, itemSize, encoding: "unorm", bytes: eightBit ? 1 : 2 };
+    }
+    return { name, itemSize, encoding: "float", bytes: 4 };
+  };
+  return { attributes: parts.map((part) => part.attributes.map(encodingOf)), step };
+}

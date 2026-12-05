@@ -11685,6 +11685,111 @@ test('Save .one4d to the repository: uploaded in pieces, the form filled from on
   expect(one.manifest.parts.map((part) => part.id)).toEqual(['pagoda-4d']);
 });
 
+test('Save .one4d to the repository: private for a logged-in user, a checkbox of the form', async ({ page }) => {
+  test.setTimeout(120_000);
+  let user = null;
+  await page.route('**/api/auth/config', (route) =>
+    route.fulfill({ json: { mode: 'required', registration: 'open', maxUploadBytes: 104857600 } })
+  );
+  await page.route('**/api/auth/me', (route) => route.fulfill({ json: user ? { user, role: 'user' } : { user: null } }));
+  const starts = [];
+  await page.route('**/api/model/upload/start', (route) => {
+    starts.push(route.request().postDataJSON());
+    // Stopped there: only what the upload asked for matters.
+    return route.fulfill({ status: 429, json: { error: 'Upload limit reached', code: 'rate_hour', limit: 20, retryAfter: 60 } });
+  });
+
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fpagoda%2FPagoda_4D.one4d');
+  await waitForModel(page, 60_000);
+  const form = page.locator('.model-metadata-dialog');
+  const privateBox = form.locator('#modelMetadataOption-private');
+  const save = async (check) => {
+    const run = page.evaluate(() => window.Viewer.uploadOneContainer());
+    await expect(form).toBeVisible({ timeout: 60_000 });
+    await expect(privateBox).toBeVisible();
+    await expect(privateBox).not.toBeChecked();
+    if (check) await privateBox.check();
+    await form.locator('select[name="type"]').selectOption('building');
+    await form.locator('button[type="submit"]').click();
+    expect(await run).toBe(true);
+  };
+  user = { id: 2, username: 'alice' };
+  await save(true);
+  await expect.poll(() => starts.length, { timeout: 60_000 }).toBe(1);
+  expect(starts[0]).toMatchObject({ name: 'Pagoda_4D.one4d', private: true });
+  await expect(form).toBeHidden();
+  await save(false);
+  await expect.poll(() => starts.length, { timeout: 60_000 }).toBe(2);
+  expect(starts[1]).toMatchObject({ private: false });
+});
+
+// A .one4d packed in a .zip beside the GLB it was made from (a download, a
+// folder zipped): the .one4d is the model - for the metadata form, for the
+// viewer opening the .zip from the disk (the worker: worker/tests/test_one4d.py).
+test('a .one4d inside a .zip: found, its one.json read without inflating all of it, opened instead of the GLB beside it', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { zipSync } = await import('fflate');
+  const { findOneInZip } = await import('../viewer/one/one-container.js');
+  const one = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda_4D.one4d'));
+  const glb = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  const zipOf = (level) => Buffer.from(zipSync({
+    // Sorted before it, and what macOS adds: neither is the model.
+    'pagoda/aaa.glb': [glb, { level }],
+    '__MACOSX/pagoda/._Pagoda_4D.one4d': [new Uint8Array([0, 5, 22, 7]), { level: 0 }],
+    'pagoda/Pagoda_4D.one4d': [one, { level }],
+  }));
+  for (const level of [0, 6]) {
+    const zip = zipOf(level);
+    let read = 0;
+    const source = { ...bufferSource(new Uint8Array(zip)) };
+    const inner = await findOneInZip({ ...source, read: (offset, length) => { read += length; return source.read(offset, length); } });
+    expect(inner.path).toBe('pagoda/Pagoda_4D.one4d');
+    expect(inner.source.size).toBe(one.length);
+    const container = await openOneContainer(inner.source);
+    expect(container.manifest.title).toBe('Pagoda 4D - The One');
+    // Stored: read in place, a few KB of it.
+    if (level === 0) expect(read).toBeLessThan(256 * 1024);
+  }
+  expect(await findOneInZip(bufferSource(new Uint8Array(zipSync({ 'a.glb': glb }))))).toBeNull();
+
+  // The upload panel: the form filled from the packed one.json.
+  await page.route('**/api/auth/config', (route) =>
+    route.fulfill({ json: { mode: 'off', registration: 'closed', maxUploadBytes: 104857600 } })
+  );
+  let started = null;
+  await page.route('**/api/model/upload/start', (route) => {
+    started = route.request().postDataJSON();
+    return route.fulfill({ status: 429, json: { error: 'Upload limit reached', code: 'rate_hour', limit: 20, retryAfter: 60 } });
+  });
+  await openViewer(page);
+  await waitForModel(page);
+  await page.evaluate(() => window.Viewer.openUploadPanel());
+  const zip = zipOf(6);
+  await page.setInputFiles('#uploadPanelFileInput', { name: 'pagoda.zip', mimeType: 'application/zip', buffer: zip });
+  await page.click('#uploadPanelSubmit');
+  const form = page.locator('.model-metadata-dialog');
+  await expect(form).toBeVisible();
+  await expect(form.locator('input[name="name"]')).toHaveValue('Pagoda 4D - The One');
+  await expect(form.locator('select[name="license"]')).toHaveValue('CC0-1.0');
+  await form.locator('select[name="type"]').selectOption('building');
+  await form.locator('button[type="submit"]').click();
+  await expect.poll(() => started).toMatchObject({ name: 'pagoda.zip', size: zip.length });
+  await page.evaluate(() => window.Viewer.closeUploadPanel());
+
+  // Opened from the disk: the .one4d, not the GLB.
+  await page.evaluate(async (bytes) => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.openLocalFile(new File([new Uint8Array(bytes)], 'pagoda.zip'));
+  }, [...zip]);
+  await waitForModel(page, 60_000);
+  await expect.poll(() => page.evaluate(() => {
+    let found = false;
+    window.viewer.scene.traverse((object) => { if (object.userData.onePart) found = true; });
+    return found;
+  }), { timeout: 30_000 }).toBe(true);
+});
+
 // A terrain of `n` x `n` quads in `c` x `c` islands of one atlas, far from
 // the origin; the islands moved by whole textures, those of the first column
 // over its left edge. Its colour says where in the texture (red across,
@@ -11912,6 +12017,75 @@ test('one-refine: the coarse level grown into the full model by its refinement, 
   }
 });
 
+test('.onemesh version 2: quantized vertices, a vertex two clusters share the same in both, version 1 still read', async () => {
+  const { MeshoptDecoder, MeshoptEncoder } = await import('meshoptimizer');
+  await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
+  const { CLUSTERS_VERSION, decodeCluster, packVertices, parseClustersHeader, unpackVertices, vertexStride, writeClusters } = await import('../viewer/one/one-clusters.js');
+  const { clusterEncodings } = await import('../scripts/one-clusters-build.mjs');
+  expect(CLUSTERS_VERSION).toBe(2);
+
+  // Two triangles sharing an edge, each its own cluster; positions,
+  // normals, tangents, UVs beyond 0..1, 8-bit colours.
+  const shared = [[0.1234567, 2.5, -3.75], [7.654321, 0.001, 4.2]];
+  const own = [[1.5, 9.25, 0.5], [3.3, -2.2, 8.8]];
+  const vertex = (p, i) => {
+    const n = [p[0] - 4, p[1] - 3, p[2] + 1];
+    const length = Math.hypot(...n);
+    return [...p, ...n.map((v) => v / length), 0, 0, -1, i % 2 ? 1 : -1, p[0] * 1.7, -p[2] * 0.3, 51 / 255, 1, 0];
+  };
+  const names = [['POSITION', 3], ['NORMAL', 3], ['TANGENT', 4], ['TEXCOORD_0', 2], ['COLOR_0', 3]];
+  const floats = 15;
+  const all = [...shared, ...own].map(vertex);
+  const data = names.map(([name, itemSize], a) => {
+    const offset = names.slice(0, a).reduce((sum, [, size]) => sum + size, 0);
+    return { name, itemSize, data: Float32Array.from(all.flatMap((v) => v.slice(offset, offset + itemSize))) };
+  });
+  const { attributes: [attributes], step } = clusterEncodings([{ attributes: data, indices: Uint32Array.of(0, 1, 2, 1, 0, 3) }]);
+  expect(attributes.map((a) => [a.name, a.encoding, a.bytes])).toEqual([
+    ['POSITION', 'range', 2], ['NORMAL', 'octahedral', 1], ['TANGENT', 'octahedral', 1], ['TEXCOORD_0', 'range', 4], ['COLOR_0', 'unorm', 1],
+  ]);
+  // 6 + 2 + 3 + 8 + 3 bytes, padded to 4.
+  expect(vertexStride(attributes)).toBe(24);
+  const clusterOf = (list) => ({ vertices: Float32Array.from(list.flatMap((v) => all[v])), vertexCount: list.length, indices: Uint16Array.of(0, 1, 2) });
+  const bytes = writeClusters({
+    primitives: [{ id: 0, attributes }],
+    groups: [{ error: 0.5, sphere: [4, 4, 4, 10] }],
+    clusters: [{ primitive: 0, producer: -1, consumer: -1, ...clusterOf([0, 1, 2]) }, { primitive: 0, producer: -1, consumer: -1, ...clusterOf([1, 0, 3]) }],
+    maxVertices: 128,
+  }, MeshoptEncoder);
+  const header = parseClustersHeader(bytes);
+  expect(header.version).toBe(2);
+  const decode = (h, b, c) => {
+    const at = h.json.dataOffset + h.clusters[c * 8 + 5];
+    return decodeCluster(h, c, b.subarray(at, at + h.clusters[c * 8 + 6]), MeshoptDecoder).vertices;
+  };
+  const [first, second] = [0, 1].map((c) => decode(header, bytes, c));
+  // The shared vertices: the very same floats in both clusters.
+  expect(Array.from(first.subarray(0, floats))).toEqual(Array.from(second.subarray(floats, 2 * floats)));
+  expect(Array.from(first.subarray(floats, 2 * floats))).toEqual(Array.from(second.subarray(0, floats)));
+  [0, 1, 2].forEach((v) => {
+    const got = first.subarray(v * floats, (v + 1) * floats);
+    const want = all[v];
+    for (let k = 0; k < 3; k += 1) expect(Math.abs(got[k] - want[k])).toBeLessThanOrEqual(step / 2 + 1e-6);
+    for (let k = 3; k < 6; k += 1) expect(Math.abs(got[k] - want[k])).toBeLessThan(0.02);
+    expect(got[9]).toBe(want[9]);
+    for (let k = 10; k < 12; k += 1) expect(Math.abs(got[k] - want[k])).toBeLessThanOrEqual(0.5 / 65535 + 1e-6);
+    expect(Array.from(got.subarray(12, 15))).toEqual([51 / 255, 1, 0].map(Math.fround));
+  });
+
+  // Version 1 (floats, as the files written before): read as before.
+  const plain = names.map(([name, itemSize]) => ({ name, itemSize }));
+  const old = writeClusters({ primitives: [{ id: 0, attributes: plain }], groups: [{ error: 0.5, sphere: [4, 4, 4, 10] }], clusters: [{ primitive: 0, producer: -1, consumer: -1, ...clusterOf([0, 1, 2]) }], maxVertices: 128 }, MeshoptEncoder);
+  new DataView(old.buffer).setUint32(4, 1, true);
+  const oldHeader = parseClustersHeader(old);
+  expect(oldHeader.version).toBe(1);
+  expect(Array.from(decode(oldHeader, old, 0))).toEqual(Array.from(Float32Array.from([0, 1, 2].flatMap((v) => all[v]))));
+  // And a version this code does not know: refused.
+  new DataView(old.buffer).setUint32(4, 3, true);
+  expect(() => parseClustersHeader(old)).toThrow(/version 3/);
+  expect(Array.from(unpackVertices(attributes, packVertices(attributes, first, 3), 3))).toEqual(Array.from(first));
+});
+
 test('one-refine --clusters: the meshlets streamed by the camera, a few at a time, by range', async ({ page }) => {
   test.setTimeout(150_000);
   const { execFileSync } = await import('child_process');
@@ -11928,6 +12102,13 @@ test('one-refine --clusters: the meshlets streamed by the camera, a few at a tim
     expect(part.lods.map((lod) => [lod.path, lod.refines])).toEqual([['mesh/Pagoda.coarse.glb', undefined], ['mesh/Pagoda.onemesh', 0]]);
     expect(validateOneManifest(one.manifest, one.entries)).toEqual([]);
     expect((await one.locate('mesh/Pagoda.onemesh')).stored).toBe(true);
+    // Its vertices quantized: positions as 16-bit integers, normals octahedral.
+    const { parseClustersHeader } = await import('../viewer/one/one-clusters.js');
+    const meshBytes = await one.readFile('mesh/Pagoda.onemesh');
+    const { version, json } = parseClustersHeader(meshBytes);
+    expect(version).toBe(2);
+    expect(json.primitives[0].attributes.find((a) => a.name === 'POSITION')).toMatchObject({ encoding: 'range', bytes: 2 });
+    expect(json.primitives[0].attributes.find((a) => a.name === 'NORMAL')).toMatchObject({ encoding: 'octahedral', bytes: 1 });
 
     // The file served by range, as a server or a CDN does.
     let ranges = 0;

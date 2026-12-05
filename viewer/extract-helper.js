@@ -5,6 +5,7 @@ import { isDicomFile, modelExtension } from "./model-extension.js";
 import { naturalKey, skyscanPixelSize } from "./slice-stack.js";
 import { isImageSlice } from "./image-slices-reader.js";
 import { isImageFileName } from "./image-metadata.js";
+import { ONE_EXTENSIONS } from "./one/one-container.js";
 
 let archiveFileMap = {};
 
@@ -178,10 +179,14 @@ async function isSliceStack (first, files) {
 
 function findMainModelFile (files) {
   // Images are the textures of a model, or a set (above), not the model.
-  const priority = core.SUPPORTED_EXTENSIONS.filter((extension) => !isImageFileName(`x.${extension}`));
+  // A .one4d first: the whole model, before a GLB it was made from beside it.
+  const supported = core.SUPPORTED_EXTENSIONS.filter((extension) => !isImageFileName(`x.${extension}`));
+  const priority = [...supported.filter((extension) => ONE_EXTENSIONS.includes(extension)), ...supported.filter((extension) => !ONE_EXTENSIONS.includes(extension))];
+  // What an archiver adds (__MACOSX/, "._name") is never the model.
+  const real = files.filter((file) => !/(^|\/)(__MACOSX\/|\.)/.test(file.name));
 
   for (const ext of priority) {
-    const found = files.find(file => {
+    const found = real.find(file => {
       const fileExt = modelExtension(file.name);
       return fileExt === ext;
     });

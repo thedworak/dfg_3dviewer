@@ -9,7 +9,7 @@ import { hidePreviewBadge, showPreviewBadge } from "../loaders.js";
 import { clearExampleModelSelection } from "../example-models.js";
 import { nameFromFileName } from "./model-metadata.js";
 import { modelExtension } from "../model-extension.js";
-import { ONE_EXTENSIONS, blobSource, openOneContainer } from "../one/one-container.js";
+import { ONE_EXTENSIONS, blobSource, findOneInZip, openOneContainer } from "../one/one-container.js";
 import { modelMetadataFromOne } from "../one/one-model-metadata.js";
 
 // Mirrors worker/server.py's SUPPORTED_FORMATS: Blender importers, STEP/IGES/3MF
@@ -204,11 +204,19 @@ async function sendFileInPieces(file, onProgress, { isPrivate = false } = {}) {
 }
 
 // The metadata a .one4d file gives for the form (one.json's title, creator,
-// rights...); {} for other files or one that cannot be read.
+// rights...) - also of one packed in a .zip (the worker opens that one, not
+// what lies beside it); {} for other files or one that cannot be read.
 async function oneFileMetadata(file) {
-  if (!ONE_EXTENSIONS.includes(modelExtension(file.name))) return {};
+  const extension = modelExtension(file.name);
+  if (!ONE_EXTENSIONS.includes(extension) && extension !== "zip") return {};
   try {
-    const container = await openOneContainer(blobSource(file));
+    let source = blobSource(file);
+    if (extension === "zip") {
+      const inner = await findOneInZip(source);
+      if (!inner) return {};
+      source = inner.source;
+    }
+    const container = await openOneContainer(source);
     return modelMetadataFromOne(container.manifest);
   } catch (_error) {
     // The worker says what is wrong with it.
@@ -225,6 +233,8 @@ export function attachUploadPanel(Viewer) {
     // `options`: checkboxes of the form (openModelMetadataDialog); with
     // `finalize(options)`, `file` is only its name and an estimate of its
     // size until the form is sent, and finalize makes the File then.
+    // `isPrivate`: the starting value of the form's "Private" checkbox,
+    // offered as in the panel - with accounts, to a logged-in user.
     // Resolves to true once the upload started.
     async uploadFileToRepository(file, { initial = {}, isPrivate = false, options = [], finalize = null } = {}) {
       await this.refreshAuthState?.();
@@ -238,8 +248,16 @@ export function attachUploadPanel(Viewer) {
         toastHelper("uploadTooLargeLimit", "error", { size: Math.round(maxBytes / 1048576) });
         return false;
       }
-      const metadata = await this.askUploadMetadata(file.name, initial, options);
+      // Private needs an owner: only with accounts, logged in.
+      const privateOption = this.authState?.required && this.authState?.user ? {
+        name: "private",
+        label: t("uploadPanel.private", "Private"),
+        hint: t("uploadPanel.privateHint", "Only you and admins see it in the model list; anyone with its link can still open it."),
+        checked: Boolean(isPrivate),
+      } : null;
+      const metadata = await this.askUploadMetadata(file.name, initial, privateOption ? [...options, privateOption] : options);
       if (!metadata) return false;
+      isPrivate = privateOption ? privateOption.checked : false;
       if (finalize) {
         file = await finalize(options);
         if (!file) return false;

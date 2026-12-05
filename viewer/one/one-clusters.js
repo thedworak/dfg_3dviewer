@@ -19,21 +19,33 @@
 // borders make any such cut crack-free.
 //
 // A .onemesh:
-//   "ONEM" | version (u32 = 1) | JSON length (u32) | JSON, padded to 4 |
-//   groups (Float32 x 5: error, centre x y z, radius) |
+//   "ONEM" | version (u32 = 2; 1 is read too) | JSON length (u32) |
+//   JSON, padded to 4 | groups (Float32 x 5: error, centre x y z, radius) |
 //   clusters (Uint32 x 8: primitive, producer + 1, consumer + 1, vertices,
 //     triangles, offset, length, vertex bytes) | cluster data
-// JSON: { primitives: [{ id, attributes: [{ name, itemSize }] }],
-//   groupCount, clusterCount, maxVertices, dataOffset,
-//   images: [{ id, offset, length, mimeType }] }
-// A cluster's data: its vertices, every attribute interleaved as Float32,
-// Meshopt's vertex codec; then its triangles, Uint16 indices into those
-// vertices, Meshopt's index codec. Offsets from dataOffset. Clusters are
-// in the file by the group they go into, coarsest first: the inputs of a
-// group are one range.
+// JSON: { primitives: [{ id, stride, attributes: [{ name, itemSize,
+//   encoding, bytes, min, step }] }], groupCount, clusterCount,
+//   maxVertices, dataOffset, images: [{ id, offset, length, mimeType }] }
+// A cluster's data: its vertices, `stride` bytes each, every attribute
+// one after the other as its encoding says (below), Meshopt's vertex
+// codec; then its triangles, Uint16 indices into those vertices, Meshopt's
+// index codec. Offsets from dataOffset. Clusters are in the file by the
+// group they go into, coarsest first: the inputs of a group are one range.
+//
+// The encodings (quantized: the same value always the same bytes, so a
+// vertex two clusters share stays where it was - no cracks):
+//   range       unsigned integers of `bytes` bytes, value = min[k] +
+//               q * step[k] (positions: one grid, the same for every
+//               triangle list; texture coordinates: their own range)
+//   octahedral  a unit vector as two signed `bytes`-byte integers on the
+//               octahedron (and the sign of a tangent's w as a third)
+//   unorm       unsigned normalized integers of `bytes` bytes (colours)
+//   float       Float32 as it is
+// Version 1: every attribute float, interleaved, no stride or encoding.
 
 export const CLUSTERS_MAGIC = "ONEM";
-export const CLUSTERS_VERSION = 1;
+export const CLUSTERS_VERSION = 2;
+const READ_VERSIONS = [1, 2];
 export const CLUSTERS_EXTENSION = "onemesh";
 export const GROUP_FIELDS = 5;
 export const CLUSTER_FIELDS = 8;
@@ -43,11 +55,146 @@ export const isClustersPath = (path) => new RegExp(`\\.${CLUSTERS_EXTENSION}$`, 
 const pad4 = (n) => (n + 3) & ~3;
 const bytesOf = (array) => new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
 
+// How many integers of an attribute are stored per vertex.
+const storedComponents = (attribute) => (attribute.encoding === "octahedral" ? (attribute.itemSize === 4 ? 3 : 2) : attribute.itemSize);
+
+// The bytes one vertex takes with these attributes, padded to 4 (Meshopt's
+// vertex codec wants that).
+export function vertexStride(attributes) {
+  return pad4(attributes.reduce((sum, attribute) => sum + storedComponents(attribute) * (attribute.encoding && attribute.encoding !== "float" ? attribute.bytes : 4), 0));
+}
+
+const UNSIGNED = { 1: "Uint8", 2: "Uint16", 4: "Uint32" };
+const SIGNED = { 1: "Int8", 2: "Int16" };
+
+// A unit vector's octahedral coordinates, each in -1..1.
+function toOctahedron(x, y, z) {
+  const sum = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1;
+  let u = x / sum;
+  let v = y / sum;
+  if (z < 0) {
+    const pu = u;
+    u = (1 - Math.abs(v)) * (pu >= 0 ? 1 : -1);
+    v = (1 - Math.abs(pu)) * (v >= 0 ? 1 : -1);
+  }
+  return [u, v];
+}
+
+function fromOctahedron(u, v, out, at) {
+  let z = 1 - Math.abs(u) - Math.abs(v);
+  let x = u;
+  let y = v;
+  if (z < 0) {
+    x = (1 - Math.abs(v)) * (u >= 0 ? 1 : -1);
+    y = (1 - Math.abs(u)) * (v >= 0 ? 1 : -1);
+  }
+  const length = Math.hypot(x, y, z) || 1;
+  out[at] = x / length;
+  out[at + 1] = y / length;
+  out[at + 2] = z / length;
+}
+
+// Vertices (Float32Array, `attributes` interleaved) as the bytes the
+// attributes' encodings give, `vertexStride(attributes)` each.
+export function packVertices(attributes, vertices, count) {
+  const floats = attributes.reduce((sum, attribute) => sum + attribute.itemSize, 0);
+  const stride = vertexStride(attributes);
+  const out = new Uint8Array(count * stride);
+  const view = new DataView(out.buffer);
+  for (let v = 0; v < count; v += 1) {
+    let at = v * stride;
+    let from = v * floats;
+    for (const attribute of attributes) {
+      const { itemSize, encoding, bytes } = attribute;
+      if (encoding === "range") {
+        const set = `set${UNSIGNED[bytes]}`;
+        const top = 2 ** (8 * bytes) - 1;
+        for (let k = 0; k < itemSize; k += 1) {
+          const q = Math.round((vertices[from + k] - attribute.min[k]) / attribute.step[k]);
+          view[set](at, Math.min(top, Math.max(0, q)), true);
+          at += bytes;
+        }
+      } else if (encoding === "octahedral") {
+        const set = `set${SIGNED[bytes]}`;
+        const top = 2 ** (8 * bytes - 1) - 1;
+        const [u, w] = toOctahedron(vertices[from], vertices[from + 1], vertices[from + 2]);
+        view[set](at, Math.round(u * top), true);
+        view[set](at + bytes, Math.round(w * top), true);
+        at += 2 * bytes;
+        if (itemSize === 4) {
+          view[set](at, vertices[from + 3] < 0 ? -top : top, true);
+          at += bytes;
+        }
+      } else if (encoding === "unorm") {
+        const set = `set${UNSIGNED[bytes]}`;
+        const top = 2 ** (8 * bytes) - 1;
+        for (let k = 0; k < itemSize; k += 1) {
+          view[set](at, Math.round(Math.min(1, Math.max(0, vertices[from + k])) * top), true);
+          at += bytes;
+        }
+      } else {
+        for (let k = 0; k < itemSize; k += 1) {
+          view.setFloat32(at, vertices[from + k], true);
+          at += 4;
+        }
+      }
+      from += itemSize;
+    }
+  }
+  return out;
+}
+
+// packVertices' bytes back to floats, the attributes interleaved.
+export function unpackVertices(attributes, bytes, count) {
+  const floats = attributes.reduce((sum, attribute) => sum + attribute.itemSize, 0);
+  const stride = vertexStride(attributes);
+  const out = new Float32Array(count * floats);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let v = 0; v < count; v += 1) {
+    let at = v * stride;
+    let to = v * floats;
+    for (const attribute of attributes) {
+      const { itemSize, encoding, bytes: size } = attribute;
+      if (encoding === "range") {
+        const get = `get${UNSIGNED[size]}`;
+        for (let k = 0; k < itemSize; k += 1) {
+          out[to + k] = attribute.min[k] + view[get](at, true) * attribute.step[k];
+          at += size;
+        }
+      } else if (encoding === "octahedral") {
+        const get = `get${SIGNED[size]}`;
+        const top = 2 ** (8 * size - 1) - 1;
+        fromOctahedron(Math.max(-1, view[get](at, true) / top), Math.max(-1, view[get](at + size, true) / top), out, to);
+        at += 2 * size;
+        if (itemSize === 4) {
+          out[to + 3] = view[get](at, true) < 0 ? -1 : 1;
+          at += size;
+        }
+      } else if (encoding === "unorm") {
+        const get = `get${UNSIGNED[size]}`;
+        const top = 2 ** (8 * size) - 1;
+        for (let k = 0; k < itemSize; k += 1) {
+          out[to + k] = view[get](at, true) / top;
+          at += size;
+        }
+      } else {
+        for (let k = 0; k < itemSize; k += 1) {
+          out[to + k] = view.getFloat32(at, true);
+          at += 4;
+        }
+      }
+      to += itemSize;
+    }
+  }
+  return out;
+}
+
 // The bytes of a .onemesh. primitives: [{ id, attributes: [{ name,
 // itemSize }] }]; groups: [{ error, sphere: [x, y, z, r] }]; clusters (in
 // file order): [{ primitive, producer, consumer (group indices or -1),
 // vertices: Float32Array (interleaved), vertexCount, indices: Uint16Array }];
-// images: [{ id, data, mimeType }]. encoder: MeshoptEncoder (ready).
+// images: [{ id, data, mimeType }]. encoder: MeshoptEncoder (ready). An
+// attribute without `encoding` is written as floats.
 export function writeClusters({ primitives, groups, clusters, images = [], maxVertices }, encoder) {
   const groupTable = new Float32Array(groups.length * GROUP_FIELDS);
   groups.forEach((group, index) => groupTable.set([group.error, ...group.sphere], index * GROUP_FIELDS));
@@ -65,9 +212,14 @@ export function writeClusters({ primitives, groups, clusters, images = [], maxVe
     }
     return offset;
   };
+  primitives = primitives.map((primitive) => {
+    const attributes = primitive.attributes.map((attribute) => (attribute.encoding && attribute.encoding !== "float" ? attribute : { ...attribute, encoding: "float", bytes: 4 }));
+    return { ...primitive, attributes, stride: vertexStride(attributes) };
+  });
   clusters.forEach((cluster, index) => {
-    const stride = cluster.vertices.length / cluster.vertexCount * 4;
-    const vertexData = encoder.encodeVertexBuffer(bytesOf(cluster.vertices), cluster.vertexCount, stride);
+    const { attributes, stride } = primitives[cluster.primitive];
+    const packed = packVertices(attributes, cluster.vertices, cluster.vertexCount);
+    const vertexData = encoder.encodeVertexBufferLevel(packed, cluster.vertexCount, stride, 3, 1);
     const indexData = encoder.encodeIndexBuffer(bytesOf(cluster.indices), cluster.indices.length, 2);
     const data = new Uint8Array(vertexData.byteLength + indexData.byteLength);
     data.set(vertexData, 0);
@@ -109,25 +261,34 @@ export function writeClusters({ primitives, groups, clusters, images = [], maxVe
   return out;
 }
 
-// The JSON's length, from the first 12 bytes; throws on another file.
+// The JSON's length and the version, from the first 12 bytes; throws on
+// another file or a version this code does not read.
 export function clustersPrefix(bytes) {
   if (bytes.byteLength < 12 || new TextDecoder().decode(bytes.subarray(0, 4)) !== CLUSTERS_MAGIC) throw new Error("not a .onemesh cluster mesh");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = view.getUint32(4, true);
-  if (version !== CLUSTERS_VERSION) throw new Error(`.onemesh version ${version} is not read by this viewer`);
-  return view.getUint32(8, true);
+  if (!READ_VERSIONS.includes(version)) throw new Error(`.onemesh version ${version} is not read by this viewer`);
+  return { jsonLength: view.getUint32(8, true), version };
 }
 
 // The header (JSON and tables) from the file's first bytes - all of it up
 // to json.dataOffset; readHeader(read) reads what it needs.
 export function parseClustersHeader(bytes) {
-  const jsonLength = clustersPrefix(bytes);
+  const { jsonLength, version } = clustersPrefix(bytes);
   const json = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + jsonLength)));
+  // Version 1: floats, interleaved.
+  if (version === 1) {
+    json.primitives = json.primitives.map((primitive) => {
+      const attributes = primitive.attributes.map((attribute) => ({ ...attribute, encoding: "float", bytes: 4 }));
+      return { ...primitive, attributes, stride: vertexStride(attributes) };
+    });
+  }
   const start = 12 + jsonLength;
   const groupBytes = json.groupCount * GROUP_FIELDS * 4;
   const copy = (from, count, Type) => new Type(bytes.slice(from, from + count * Type.BYTES_PER_ELEMENT).buffer);
   return {
     json,
+    version,
     groups: copy(start, json.groupCount * GROUP_FIELDS, Float32Array),
     clusters: copy(start + groupBytes, json.clusterCount * CLUSTER_FIELDS, Uint32Array),
   };
@@ -136,14 +297,15 @@ export function parseClustersHeader(bytes) {
 // read(offset, length) -> Promise<Uint8Array>: the header in one or two reads.
 export async function readClustersHeader(read, guess = 65536) {
   const first = await read(0, guess);
-  const jsonLength = clustersPrefix(first);
+  const { jsonLength } = clustersPrefix(first);
   const json = JSON.parse(new TextDecoder().decode(first.subarray(12, 12 + jsonLength)));
   const bytes = first.byteLength >= json.dataOffset ? first : await read(0, json.dataOffset);
   return parseClustersHeader(bytes);
 }
 
-// One cluster's vertices (Float32Array, interleaved) and triangles
-// (Uint16Array) from its bytes. decoder: three's MeshoptDecoder (ready).
+// One cluster's vertices (Float32Array, interleaved: `stride` floats each)
+// and triangles (Uint16Array) from its bytes. decoder: three's
+// MeshoptDecoder (ready).
 export function decodeCluster(header, index, data, decoder) {
   const row = index * CLUSTER_FIELDS;
   const t = header.clusters;
@@ -152,8 +314,9 @@ export function decodeCluster(header, index, data, decoder) {
   const vertexCount = t[row + 3];
   const indexCount = t[row + 4] * 3;
   const vertexBytes = t[row + 7];
-  const vertices = new Float32Array(vertexCount * stride);
-  decoder.decodeVertexBuffer(bytesOf(vertices), vertexCount, stride * 4, data.subarray(0, vertexBytes));
+  const packed = new Uint8Array(vertexCount * primitive.stride);
+  decoder.decodeVertexBuffer(packed, vertexCount, primitive.stride, data.subarray(0, vertexBytes));
+  const vertices = unpackVertices(primitive.attributes, packed, vertexCount);
   const indices = new Uint16Array(indexCount);
   decoder.decodeIndexBuffer(bytesOf(indices), indexCount, 2, data.subarray(vertexBytes));
   return { vertices, indices, stride };

@@ -394,6 +394,62 @@ async function readCentralDirectory(source) {
   return entries;
 }
 
+// A .one4d packed in an ordinary .zip (an upload, a download): its name and
+// a source to open it with (openOneContainer), else null. A stored entry
+// is read in place by range; a deflated one is inflated from its start, as
+// far as is read - one.json comes first, so the manifest costs a few KB of
+// it, not the whole file. Files an archiver adds (__MACOSX/, "._name") are
+// passed over.
+export async function findOneInZip(source) {
+  const entries = await readCentralDirectory(source);
+  const entry = [...entries.values()]
+    .filter((item) => ONE_EXTENSIONS.includes(item.name.split(".").pop().toLowerCase()) && !/(^|\/)(__MACOSX\/|\.)/.test(item.name))
+    .sort((a, b) => a.name.split("/").length - b.name.split("/").length || a.name.localeCompare(b.name))[0];
+  if (!entry || (entry.method !== 0 && entry.method !== 8)) return null;
+  const header = view(await source.read(entry.headerOffset, LOCAL_HEADER_SIZE));
+  if (header.getUint32(0, true) !== LOCAL_HEADER) throw new Error(`Damaged ZIP entry ${entry.name}`);
+  const start = entry.headerOffset + LOCAL_HEADER_SIZE + header.getUint16(26, true) + header.getUint16(28, true);
+  const name = entry.name.split("/").pop();
+  if (entry.method === 0) {
+    return {
+      name,
+      path: entry.name,
+      source: { name, size: entry.size, read: (offset, length) => source.read(start + offset, Math.max(0, Math.min(length, entry.size - offset))) },
+    };
+  }
+  if (typeof DecompressionStream !== "function") return null;
+  // Inflated as far as asked, kept: a reader asks for the start again.
+  const compressed = source.blob
+    ? source.blob.slice(start, start + entry.compressedSize).stream()
+    : new Blob([await source.read(start, entry.compressedSize)]).stream();
+  const reader = compressed.pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  let inflated = new Uint8Array(0);
+  let done = false;
+  const read = async (offset, length) => {
+    const end = Math.min(entry.size, offset + length);
+    const chunks = [inflated];
+    let have = inflated.byteLength;
+    while (have < end && !done) {
+      const next = await reader.read();
+      if (next.done) done = true;
+      else {
+        chunks.push(next.value);
+        have += next.value.byteLength;
+      }
+    }
+    if (chunks.length > 1) {
+      inflated = new Uint8Array(have);
+      let at = 0;
+      for (const chunk of chunks) {
+        inflated.set(chunk, at);
+        at += chunk.byteLength;
+      }
+    }
+    return inflated.slice(offset, end);
+  };
+  return { name, path: entry.name, source: { name, size: entry.size, read } };
+}
+
 function normalizePath(path) {
   return String(path || "").replace(/\\/g, "/").replace(/^\.?\/+/, "");
 }
