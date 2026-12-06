@@ -21,6 +21,8 @@
 //   --position-bits 16, --normal-bits 8: the meshlets' vertices quantized
 //       (positions on one grid over the model's largest side, by default
 //       16 bits or finer for very short edges; octahedral normals).
+//   --float: the coarse level's (and the refinements') vertices as floats,
+//       not quantized (KHR_mesh_quantization, below).
 //
 // --levels: the share of the triangles of each level before the full
 // model, coarsest first (default 0.05: two levels). --error: the most the
@@ -36,10 +38,10 @@
 // the viewer takes the coarsest level whose error stays under 4 px.
 
 import { NodeIO } from "@gltf-transform/core";
-import { ALL_EXTENSIONS, EXTMeshoptCompression } from "@gltf-transform/extensions";
-import { dequantize, prune, textureCompress, weld } from "@gltf-transform/functions";
+import { ALL_EXTENSIONS, EXTMeshoptCompression, KHRMeshQuantization } from "@gltf-transform/extensions";
+import { dequantize, getBounds, prune, textureCompress, weld } from "@gltf-transform/functions";
 import { MeshoptClusterizer, MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
-import { MAX_VERTICES, buildClusterHierarchy, clusterEncodings, cutAt } from "./one-clusters-build.mjs";
+import { FACE_NONE, MAX_VERTICES, buildClusterHierarchy, clusterEncodings, cutAt } from "./one-clusters-build.mjs";
 import sharp from "sharp";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { read as readKtx2, write as writeKtx2 } from "three/examples/jsm/libs/ktx-parse.module.js";
@@ -56,7 +58,7 @@ function usage(message) {
 }
 
 const args = process.argv.slice(2);
-const flags = new Set(["--sloppy", "--store", "--clusters"]);
+const flags = new Set(["--sloppy", "--store", "--clusters", "--float"]);
 const options = { _: [] };
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
@@ -91,6 +93,14 @@ const root = document.getRoot();
 for (const name of ["EXT_meshopt_compression", "KHR_draco_mesh_compression", "KHR_mesh_quantization"]) {
   root.listExtensionsUsed().find((extension) => extension.extensionName === name)?.dispose();
 }
+// The full model's bounds (its scene's space): the coarse level is
+// smaller, and the viewer places the model by these (one.json, `bounds`).
+const sceneOfModel = root.getDefaultScene() || root.listScenes()[0];
+const fullBounds = sceneOfModel ? getBounds(sceneOfModel) : null;
+const round = (value) => Number(value.toPrecision(7));
+const bounds = fullBounds && fullBounds.min.every(Number.isFinite) && fullBounds.max.every(Number.isFinite)
+  ? { min: fullBounds.min.map(round), max: fullBounds.max.map(round) }
+  : null;
 // --clusters-above: meshlets only for a model that large.
 if (options["clusters-above"] !== undefined && !options.clusters) {
   const limit = Number(options["clusters-above"]);
@@ -263,6 +273,108 @@ if (options.clusters) {
     part.prim.setExtras({ ...part.prim.getExtras(), oneRefine: part.id });
   }
 }
+// The vertices quantized (KHR_mesh_quantization), the coarse level's and
+// the refinements' that append to them alike - so a mesh's grid is that of
+// its full vertices, not of the coarse level's. Positions: 16-bit on one
+// grid a mesh (1/65535 of its largest side), placed by its nodes (their
+// scale and translation take the grid's; their children's get the
+// inverse, so nothing else moves). Normals and tangents 8-bit, texture
+// coordinates 16-bit when within 0..1; colours and the rest as they are.
+// A mesh with morph targets, a skin, a camera on its node or an animated
+// node stays as it is; so do the positions of meshlets (the .onemesh
+// streams its own, in the mesh's space).
+let quantized = 0;
+if (!options.float) {
+  const refined = new Map();
+  refinements.forEach((refinement) => refinement.primitives.forEach((entry) => {
+    if (!refined.has(entry.id)) refined.set(entry.id, []);
+    refined.get(entry.id).push(entry);
+  }));
+  const animated = new Set(root.listAnimations().flatMap((animation) => animation.listChannels().map((channel) => channel.getTargetNode())));
+  const isFloat = (array) => array instanceof Float32Array;
+  // Every array a primitive's attribute has: the coarse level's, then the refinements'.
+  const arraysOf = (prim, semantic) => [
+    prim.getAttribute(semantic)?.getArray(),
+    ...(refined.get(prim.getExtras()?.oneRefine) || []).map((entry) => entry.attributes[semantic]),
+  ].filter(Boolean);
+  const setArrays = (prim, semantic, convert, normalized) => {
+    const accessor = prim.getAttribute(semantic);
+    accessor.setArray(convert(accessor.getArray())).setNormalized(normalized);
+    for (const entry of refined.get(prim.getExtras()?.oneRefine) || []) {
+      if (!entry.attributes[semantic]) continue;
+      entry.attributes[semantic] = convert(entry.attributes[semantic]);
+      entry.normalized[semantic] = normalized;
+    }
+  };
+  const unit = (Type, max) => (array) => Type.from(array, (value) => Math.max(-max, Math.min(max, Math.round(value * max))));
+  for (const mesh of root.listMeshes()) {
+    const prims = mesh.listPrimitives();
+    const nodes = root.listNodes().filter((node) => node.getMesh() === mesh);
+    if (prims.some((prim) => prim.listTargets().length || prim.listSemantics().some((name) => /^(JOINTS|WEIGHTS)_/.test(name)))) continue;
+    if (nodes.some((node) => node.getSkin() || node.getCamera() || animated.has(node) || node.listChildren().some((child) => animated.has(child)))) continue;
+    let done = false;
+    for (const prim of prims) {
+      for (const semantic of prim.listSemantics()) {
+        const arrays = arraysOf(prim, semantic);
+        if (!arrays.every(isFloat)) continue;
+        if (semantic === "NORMAL" || semantic === "TANGENT") {
+          setArrays(prim, semantic, unit(Int8Array, 127), true);
+          done = true;
+        } else if (/^TEXCOORD_\d+$/.test(semantic) && arrays.every((array) => array.every((value) => value >= 0 && value <= 1))) {
+          setArrays(prim, semantic, unit(Uint16Array, 65535), true);
+          done = true;
+        }
+      }
+    }
+    // Positions: one grid for the mesh, not for meshlets (streamed in the
+    // mesh's own space) and not without a node to place it.
+    const positions = prims.flatMap((prim) => arraysOf(prim, "POSITION"));
+    if (!options.clusters && nodes.length && positions.length && positions.every(isFloat)) {
+      const min = [Infinity, Infinity, Infinity];
+      const max = [-Infinity, -Infinity, -Infinity];
+      for (const array of positions) {
+        for (let i = 0; i < array.length; i += 3) {
+          for (let k = 0; k < 3; k += 1) {
+            if (array[i + k] < min[k]) min[k] = array[i + k];
+            if (array[i + k] > max[k]) max[k] = array[i + k];
+          }
+        }
+      }
+      const side = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+      if (Number.isFinite(side)) {
+        const step = side > 0 ? side / 65535 : 1;
+        const grid = (array) => Uint16Array.from(array, (value, i) => Math.max(0, Math.min(65535, Math.round((value - min[i % 3]) / step))));
+        for (const prim of prims) if (prim.getAttribute("POSITION")) setArrays(prim, "POSITION", grid, false);
+        // node * translate(min) * scale(step): rotation kept, the scale and
+        // the translation taking the grid's; children the inverse.
+        for (const node of nodes) {
+          const [t, r, sc] = [node.getTranslation(), node.getRotation(), node.getScale()];
+          const local = rotate(r, [sc[0] * min[0], sc[1] * min[1], sc[2] * min[2]]);
+          node.setTranslation([t[0] + local[0], t[1] + local[1], t[2] + local[2]]);
+          node.setScale([sc[0] * step, sc[1] * step, sc[2] * step]);
+          for (const child of node.listChildren()) {
+            const ct = child.getTranslation();
+            const cs = child.getScale();
+            child.setTranslation([(ct[0] - min[0]) / step, (ct[1] - min[1]) / step, (ct[2] - min[2]) / step]);
+            child.setScale([cs[0] / step, cs[1] / step, cs[2] / step]);
+          }
+        }
+        done = true;
+      }
+    }
+    if (done) quantized += 1;
+  }
+  if (quantized) document.createExtension(KHRMeshQuantization).setRequired(true);
+}
+
+// A vector turned by a unit quaternion [x, y, z, w].
+function rotate([x, y, z, w], [vx, vy, vz]) {
+  const tx = 2 * (y * vz - z * vy);
+  const ty = 2 * (z * vx - x * vz);
+  const tz = 2 * (x * vy - y * vx);
+  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
+}
+
 await document.transform(prune());
 
 // The textures: small in the coarse GLB, full size in the last refinement
@@ -370,6 +482,7 @@ function clusterFile(parts, images) {
       vertices,
       vertexCount: local.size,
       indices,
+      ...(cluster.faces ? { faces: cluster.faces } : {}),
     };
   };
   const clusters = [];
@@ -377,8 +490,16 @@ function clusterFile(parts, images) {
   for (const { part, index } of groupOrder) {
     part.hierarchy.groups[index].inputs.forEach((c) => clusters.push(clusterEntry(part, part.hierarchy.clusters[c])));
   }
+  // Each face of the full mesh: the first-level cluster holding it (what
+  // annotations on the GLB's faces are found by).
+  const faceMaps = parts.map((part) => new Uint32Array(part.indices.length / 3).fill(FACE_NONE));
+  clusters.forEach((cluster, index) => {
+    if (!cluster.faces) return;
+    const map = faceMaps[cluster.primitive];
+    for (const face of cluster.faces) if (face !== FACE_NONE) map[face] = index;
+  });
   return writeClusters({
-    primitives: parts.map((part, index) => ({ id: part.id, attributes: encodings.attributes[index] })),
+    primitives: parts.map((part, index) => ({ id: part.id, attributes: encodings.attributes[index], faceMap: faceMaps[index] })),
     groups: groupOrder.map(({ part, index }) => {
       const { error, sphere } = part.hierarchy.groups[index];
       return { error, sphere: [...sphere.slice(0, 3), sphere[3] + encodings.step] };
@@ -390,8 +511,8 @@ function clusterFile(parts, images) {
 }
 
 const stem = basename(input).replace(/\.(glb|gltf)$/i, "");
-// The coarse level Meshopt-coded, its vertices as they are (not
-// quantized: the refinements append to them); the container deflates the rest.
+// The coarse level Meshopt-coded (its vertices quantized above, or floats
+// with --float); the container deflates the rest.
 document.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
 const files = {};
 files[`mesh/${stem}.coarse.glb`] = new Uint8Array(await io.writeBinary(document));
@@ -415,11 +536,12 @@ const manifest = {
   ...(options.title ? { title: options.title } : {}),
   units: options.units || "m",
   upAxis: "Y",
-  parts: [{ id: "model", kind: "mesh", role: "primary", lods }],
+  parts: [{ id: "model", kind: "mesh", role: "primary", ...(bounds ? { bounds } : {}), lods }],
 };
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 paths.forEach((path, level) => {
+  if (level === 0 && quantized) console.log(`  quantized: ${quantized} mesh(es) (positions 16-bit, normals 8-bit)`);
   console.log(`  level ${level}: ${path} ${mb(files[path].byteLength)}, ${triangles[level]} triangles, error ${lods[level].geometricError}`);
 });
 if (options.out) {

@@ -229,6 +229,8 @@ class AccessTests(unittest.TestCase):
         # The app's Business subscriber has no account.
         self.assertTrue(ai.allowed(None, True))
 
+    # Switched on needs the SDK (ai.enabled()), as the classes above.
+    @unittest.skipUnless(HAVE_SDK, "anthropic package not installed")
     def test_config_when_restricted(self):
         os.environ.pop("WORKER_AI_ACCESS", None)
         config = ai.config(None, False)

@@ -4,6 +4,7 @@ import THREE from "../init.js";
 import TWEEN from "three/examples/jsm/libs/tween.module.js";
 import { pickPointCloud, withoutPointRaycast } from "../pointcloud-picking.js";
 import { getUpAxisPivot } from "../up-axis.js";
+import { toastHelper } from "../viewer-utils.js";
 
 function getNormalizedPointerPosition(Viewer, clientX, clientY, targetVector) {
   targetVector.x =
@@ -428,6 +429,17 @@ export function attachPicking(Viewer) {
     },
 
     getFaceVerticesLocal(object, faceIndex) {
+      // Meshlets (one/one-cluster-stream.js): a face of the full mesh, not
+      // a drawn triangle - read when first asked, then shown.
+      const oneFaces = object?.userData?.oneFaces;
+      if (typeof oneFaces?.vertices === "function") {
+        const face = Number(faceIndex);
+        if (!Number.isInteger(face) || face < 0) return null;
+        const corners = oneFaces.vertices(face);
+        if (corners) return corners;
+        Viewer.ensureOneFaces(object, [face]);
+        return null;
+      }
       const geometry = object?.geometry;
       if (!geometry || !geometry.getAttribute) return null;
       const position = geometry.getAttribute("position");
@@ -453,6 +465,26 @@ export function attachPicking(Viewer) {
       const vb = new THREE.Vector3().fromBufferAttribute(position, ib);
       const vc = new THREE.Vector3().fromBufferAttribute(position, ic);
       return [va, vb, vc];
+    },
+
+    // The faces of meshlets annotations or a selection name, read; once they
+    // are, the selection and the annotations' markers are drawn again.
+    ensureOneFaces(object, faces) {
+      const oneFaces = object?.userData?.oneFaces;
+      if (typeof oneFaces?.ensure !== "function") return;
+      oneFaces.ensure(faces).then((found) => {
+        if (!found) return;
+        Viewer.scheduleSelectionOverlayRefresh();
+        Viewer.refreshAnnotationPOIs?.();
+      }).catch((error) => console.warn("[meshlets] faces not read", error));
+    },
+
+    // The face of the model a hit names: the drawn triangle's, or on
+    // meshlets the full mesh's face there (null when not known now).
+    modelFaceOfHit(object, faceIndex) {
+      const oneFaces = object?.userData?.oneFaces;
+      if (typeof oneFaces?.fromDrawn !== "function" || !Number.isInteger(faceIndex)) return faceIndex;
+      return oneFaces.fromDrawn(faceIndex);
     },
 
     clearSelectedFaces() {
@@ -528,7 +560,9 @@ export function attachPicking(Viewer) {
       let changed = 0;
       const indexByKey = new Map(Viewer.selectedFaces.map((entry, index) => [entry.key, index]));
       const removeKeys = new Set();
-      hits.forEach(({ object, faceIndex }) => {
+      hits.forEach(({ object, faceIndex: hitFace }) => {
+        // Meshlets: the full mesh's faces; a coarser triangle has none.
+        const faceIndex = Viewer.modelFaceOfHit(object, hitFace);
         const targetId = Viewer.resolveFaceTargetId(object);
         if (!targetId || !Number.isInteger(faceIndex)) return;
         const key = Viewer.getFaceSelectionKey(targetId, faceIndex);
@@ -608,6 +642,21 @@ export function attachPicking(Viewer) {
     },
 
     toggleSelectedFace(intersection, options = {}) {
+      // Meshlets: the full mesh's face under the click - read first when
+      // the triangle drawn there is a coarser one.
+      const oneFaces = intersection?.object?.userData?.oneFaces;
+      if (typeof oneFaces?.resolveHit === "function" && !intersection.oneFace) {
+        const object = intersection.object;
+        const local = intersection.point ? object.worldToLocal(intersection.point.clone()) : null;
+        oneFaces.resolveHit(intersection.faceIndex, local).then((face) => {
+          if (face === null) {
+            toastHelper("meshletFaceTooFar", "info");
+            return;
+          }
+          Viewer.toggleSelectedFace({ object, faceIndex: face, oneFace: true }, options);
+        }).catch((error) => console.warn("[meshlets] face not found", error));
+        return;
+      }
       const targetId = Viewer.resolveFaceTargetId(intersection?.object);
       const runtimeObjectId = intersection?.object?.id ?? "";
       const faceIndex = intersection?.faceIndex ?? null;

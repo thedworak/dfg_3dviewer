@@ -846,9 +846,14 @@ export function attachAnnotations(Viewer) {
         return true;
       }
       // Meshlets (a .one4d's .onemesh, one/one-cluster-stream.js): the
-      // triangles drawn change with the camera.
+      // triangles drawn change with the camera - annotated by the full
+      // mesh's faces when the file names them (mesh.userData.oneFaces),
+      // not in one written before it did.
       let clustered = false;
-      core.scene?.traverse?.((object) => { if (object.userData?.oneClusters?.requests !== undefined) clustered = true; });
+      core.scene?.traverse?.((object) => {
+        const stats = object.userData?.oneClusters;
+        if (stats?.requests !== undefined && !stats.faces) clustered = true;
+      });
       if (clustered) {
         toastHelper("meshletAnnotationBlocked", "info");
         return true;

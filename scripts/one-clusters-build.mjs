@@ -57,15 +57,38 @@ function morton(p, min, size) {
   return code;
 }
 
-// { clusters: [{ indices (global vertex ids), producer, consumer }],
+// A triangle's key, whatever vertex it starts from (its winding kept).
+const triangleKey = (a, b, c) => (a <= b && a <= c ? `${a},${b},${c}` : b <= c ? `${b},${c},${a}` : `${c},${a},${b}`);
+
+// { clusters: [{ indices (global vertex ids), producer, consumer, faces }],
 //   groups: [{ error, sphere, inputs, outputs }] } of one triangle list.
-// positions: Float32Array (x y z per vertex); indices: Uint32Array.
+// positions: Float32Array (x y z per vertex); indices: Uint32Array. A
+// first-level cluster's `faces`: for each of its triangles, the triangle's
+// index in `indices` (the face an annotation names), FACE_NONE if lost.
+export const FACE_NONE = 0xffffffff;
 export function buildClusterHierarchy(positions, indices, { MeshoptClusterizer, MeshoptSimplifier }) {
   const clusters = [];
   const groups = [];
   const remap = MeshoptSimplifier.generatePositionRemap(positions, 3);
   // The sloppy simplifier's error is relative to the mesh's size.
   const meshScale = MeshoptSimplifier.getScale(positions, 3);
+  // The triangles of the full mesh by their vertices (the same triangle
+  // twice: both, in order).
+  const facesByKey = new Map();
+  for (let t = 0; t < indices.length / 3; t += 1) {
+    const key = triangleKey(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+    const list = facesByKey.get(key);
+    if (list) list.push(t);
+    else facesByKey.set(key, [t]);
+  }
+  const facesOf = (global) => {
+    const faces = new Uint32Array(global.length / 3);
+    for (let t = 0; t < faces.length; t += 1) {
+      const list = facesByKey.get(triangleKey(global[t * 3], global[t * 3 + 1], global[t * 3 + 2]));
+      faces[t] = list?.length ? list.shift() : FACE_NONE;
+    }
+    return faces;
+  };
 
   const split = (list, producer) => {
     const buffers = MeshoptClusterizer.buildMeshlets(list, positions, 3, MAX_VERTICES, MAX_TRIANGLES, 0);
@@ -75,7 +98,10 @@ export function buildClusterHierarchy(positions, indices, { MeshoptClusterizer, 
       const global = new Uint32Array(meshlet.triangles.length);
       for (let i = 0; i < global.length; i += 1) global[i] = meshlet.vertices[meshlet.triangles[i]];
       if (!global.length) continue;
-      ids.push(clusters.push({ indices: global, producer, consumer: -1, sphere: sphereOf(global, positions) }) - 1);
+      ids.push(clusters.push({
+        indices: global, producer, consumer: -1, sphere: sphereOf(global, positions),
+        ...(producer < 0 ? { faces: facesOf(global) } : {}),
+      }) - 1);
     }
     return ids;
   };

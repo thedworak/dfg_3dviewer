@@ -775,9 +775,10 @@ export function containerOrder(manifest, paths, filesOf = () => []) {
 // Formats compressed already: not tried. Others (a GLB without Meshopt or
 // Draco, JSON, LAS...) are deflated when it pays (DEFLATE_GAIN).
 const COMPRESSED = /\.(laz|spz|sog|rad|png|jpe?g|webp|avif|gif|mp3|ogg|oga|opus|m4a|aac|weba|flac|zip|gz|br|zst)$/i;
-// Read by range, a node at a time (Potree 2's octree and hierarchy, COPC):
-// kept stored, so a range of the file is a range of the archive.
-const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh)$/i;
+// Read by range, a node at a time (Potree 2's octree and hierarchy, COPC,
+// meshlets, a paged .rad of splats): kept stored, so a range of the file
+// is a range of the archive.
+const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh|\.rad)$/i;
 // Deflated only when it saves at least this share.
 const DEFLATE_GAIN = 0.1;
 

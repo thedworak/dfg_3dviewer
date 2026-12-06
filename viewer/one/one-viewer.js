@@ -27,16 +27,21 @@ import { chooseLevel, screenMeasure } from "./one-lod.js";
 import { createOneLog } from "./one-log.js";
 import { applyRefinement, isRefinementPath } from "./one-refine.js";
 import { isClustersPath } from "./one-clusters.js";
+import { containerRangeUrl } from "./one-range-url.js";
 
 const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 // Object URLs of the files of the container shown (parts read by URL,
 // files its scene manifest names), released with the next container.
 let containerUrls = [];
+// And the range URLs of paged .rad files (one-range-url.js): their release().
+let rangeReleases = [];
 
 function releaseContainerUrls() {
   containerUrls.forEach((url) => URL.revokeObjectURL(url));
   containerUrls = [];
+  rangeReleases.forEach((release) => release());
+  rangeReleases = [];
 }
 
 async function containerUrl(one, path, type = "", { quiet = false } = {}) {
@@ -99,8 +104,9 @@ export async function openOneForViewer(modelPath, file = null) {
   // lies before it: the preview, the scene), then the stream waits for
   // the finer levels to be asked for.
   if (source.want) {
-    // A COPC part is read node by node by its worker: not in the stream.
-    const first = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => partLods(part)[0].path).filter((path) => !isCopcPath(path));
+    // A COPC part is read node by node by its worker, a paged .rad chunk by
+    // chunk by Spark: not in the stream.
+    const first = shownParts(one.manifest).filter((part) => !isDeferred(part)).map((part) => partLods(part)[0].path).filter((path) => !isCopcPath(path) && !isPagedSplatPath(path));
     const ends = first.map((path) => {
       const info = one.manifest.files?.[path];
       return info ? info.offset + (info.length ?? info.size) : Infinity;
@@ -360,6 +366,7 @@ function levelBytes(one, lods, level) {
 // for, or at once when the camera goes inside them.
 export const isDeferred = (part) => part?.load === "later";
 const isCopcPath = (path) => /\.copc\.laz$/i.test(String(path || ""));
+const isPagedSplatPath = (path) => /\.rad$/i.test(String(path || ""));
 
 // A file whose one shown part is a tileset (`kind: "tiles"`, a 3D Tiles
 // tileset.json) or a Potree 2 point cloud (`kind: "points"`, its
@@ -475,8 +482,30 @@ async function buildMeshLevel(one, part, level, loaders) {
   }
 }
 
+// A paged .rad of splats (stored in the container): Spark reads its header
+// and then its chunks by range, the coarse ones first and finer ones where
+// the camera looks - from the container itself (one-range-url.js), never
+// the whole file. null when it cannot be paged (deflated, no paged loader,
+// or Spark would not page it): read whole then.
+async function pagedSplatLevel(one, part, lod, loaders) {
+  if (!loaders.pagedSplats || extensionOf(lod.path) !== "rad") return null;
+  const paged = await containerRangeUrl(one, lod.path);
+  if (!paged) return null;
+  const volumeUrl = part.lighting && one.has(part.lighting) ? await containerUrl(one, part.lighting) : null;
+  const object = await loaders.pagedSplats(paged.url, { fileName: lod.path, name: part.label || part.id, volumeUrl });
+  if (!object) {
+    paged.release();
+    return null;
+  }
+  object.userData.oneRangeUrl = paged.url;
+  rangeReleases.push(paged.release);
+  one.log?.event(`${part.id}: a paged .rad, its chunks read by range from the file (${sizeText((await one.locate(lod.path)).length)} in all)`);
+  return object;
+}
+
 // The object of one level of a part. `loaders`: the viewer's loaders
-// ({ gltf(url), las(url, options), splats(buffer, options), ktx2(): the shared KTX2Loader }).
+// ({ gltf(url), las(url, options), splats(buffer, options),
+// pagedSplats(url, options), ktx2(): the shared KTX2Loader }).
 async function buildLevel(one, part, level, loaders) {
   if (level < 0) {
     // Not loaded yet (a part loaded later): an empty place for it.
@@ -486,8 +515,10 @@ async function buildLevel(one, part, level, loaders) {
     return empty;
   }
   const lod = partLods(part)[level];
-  // A COPC point cloud is read node by node by its worker, not here.
-  const data = part.kind === "mesh" ? null
+  const pagedSplats = part.kind === "splats" ? await pagedSplatLevel(one, part, lod, loaders) : null;
+  // A COPC point cloud is read node by node by its worker, a paged .rad
+  // chunk by chunk by Spark: not here.
+  const data = part.kind === "mesh" || pagedSplats ? null
     : part.kind === "points" && /\.copc\.laz$/i.test(lod.path) ? new Uint8Array(0)
       : await readCached(one, lod.path);
   const ext = extensionOf(lod.path);
@@ -521,10 +552,19 @@ async function buildLevel(one, part, level, loaders) {
     const cloud = object.children.find((child) => child.userData?.pointCloud);
     const centre = cloud?.userData.pointCloud.originOffset;
     if (Array.isArray(centre) && centre.length === 3) cloud.position.set(centre[0], centre[2], -centre[1]);
+  } else if (pagedSplats) {
+    object = pagedSplats;
   } else if (part.kind === "splats") {
     // `lighting`: the splats' lighting volume (worker/splat_volume.py).
     const volumeUrl = part.lighting && one.has(part.lighting) ? await containerUrl(one, part.lighting) : null;
     object = await loaders.splats(data.slice().buffer, { fileName: lod.path, name: part.label || part.id, volumeUrl });
+  }
+  // The part's whole extent (its finest level, in its own space): a
+  // coarse level is smaller, and the model is placed by this (placeOnGrid).
+  const bounds = part.bounds;
+  if (Array.isArray(bounds?.min) && Array.isArray(bounds?.max) && [...bounds.min, ...bounds.max].length === 6
+    && [...bounds.min, ...bounds.max].every(Number.isFinite)) {
+    object.userData.oneBounds = new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max));
   }
   // The part's place in the file's space (4x4, column-major as in glTF).
   if (Array.isArray(part.transform) && part.transform.length === 16) {

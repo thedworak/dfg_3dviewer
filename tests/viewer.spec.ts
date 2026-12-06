@@ -26,7 +26,7 @@ import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diff
 
 const defaultModel = '/examples/box.stl';
 const supportedFormatsText = 'GLB, GLTF, OBJ, DAE, FBX, PLY, IFC, STL, XYZ, JSON, 3DS, PCD, USD, USDA, USDC, USDZ, 3MF, AMF, WRL, KMZ, VOX, LWO, LAS, LAZ, SPZ, SPLAT, KSPLAT, SOG, RAD, LIF, NRRD, NHDR, NII, MHA, MHD, MRC, REC, CCP4, VGI, XTEKCT, DCM, DICOM, LSM, TIF, TIFF, WAV, WAVE, BWF, MP3, OGG, OGA, OPUS, FLAC, M4A, AAC, WEBA, JPG, JPEG, PNG, WEBP, AVIF, GIF, BMP';
-const sandboxDropMessage = 'Drag and drop a 3D model into the viewer.';
+const sandboxDropMessage = 'Drag and drop a 3D model or manifest into the viewer.';
 const sandboxSupportedFormatsNotice = `<strong>Supported formats</strong>: ${supportedFormatsText}\n`;
 const sandboxSupportedArchiveFormatsNotice = 'and <strong>archive formats</strong>: ZIP, RAR, TAR, XZ, GZ.';
 const sandboxDropNotice = `${sandboxDropMessage} ${sandboxSupportedFormatsNotice} ${sandboxSupportedArchiveFormatsNotice}`;
@@ -807,7 +807,8 @@ test('after a switch: the model\'s address, its scene manifest and its .one4d ex
     select.value = [...select.options].find((option) => option.value.endsWith('/examples/animated.glb')).value;
     select.dispatchEvent(new Event('change'));
   });
-  await waitForModel(page);
+  // modelLoaded stays true from the first model: the switch's own end.
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
   // The model's address follows it: the scene manifest names it.
   const addresses = await page.evaluate(() => ({
     original: window.Viewer.fileObject.originalPath,
@@ -11491,6 +11492,55 @@ test('COPC in the viewer: a .copc.laz and a COPC part of a .one4d, their points 
   }
 });
 
+// A paged .rad inside a .one4d (one/one-range-url.js): Spark reads its
+// header and chunks by range from the container, as from a .rad on the
+// server - the container is never read whole.
+test('.one4d with a paged .rad: the splats paged by range from inside the container', async ({ page }) => {
+  test.setTimeout(120_000);
+  const rad = new Uint8Array(fs.readFileSync('viewer/examples/tempietto/Tempietto-lod.rad'));
+  const { bytes } = await writeOneContainer({
+    format: 'one', version: '0.1',
+    parts: [{ id: 'capture', kind: 'splats', role: 'primary', path: 'splats/tempietto.rad' }],
+  }, { 'splats/tempietto.rad': rad }, { deflate: (data) => new Uint8Array(zlib.deflateRawSync(data)) });
+  const asked: string[] = [];
+  let served = 0;
+  await page.route('**/examples/capture.one4d', (route) => {
+    const range = route.request().headers().range || '';
+    asked.push(range);
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(range) || [];
+    if (from === undefined) {
+      served += bytes.length;
+      return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+    }
+    const end = to ? Math.min(Number(to), bytes.length - 1) : bytes.length - 1;
+    served += end - Number(from) + 1;
+    return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${bytes.length}`, 'Accept-Ranges': 'bytes' } });
+  });
+  // Nothing of it reaches the network under its own address.
+  const local: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('__one4d-range__')) local.push(request.url()); });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  // Read by range (?oneRead=ranges): a test's route answers a stream with
+  // the whole body at once, where a network would stop it after one.json.
+  await page.goto('/?e2eModel=%2Fexamples%2Fcapture.one4d&ui=classic&oneRead=ranges');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+  const info = () => page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((object) => { if (object.userData?.gaussianSplats && object.paged) mesh = object; });
+    return mesh ? { numSplats: mesh.paged.numSplats, ...mesh.userData.gaussianSplats, upright: mesh.quaternion.toArray() } : null;
+  });
+  await expect.poll(async () => (await info())?.numSplats ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(await info()).toMatchObject({ format: 'rad', paged: true, upright: [1, 0, 0, 0] });
+  expect((await info()).count).toBeGreaterThanOrEqual(30000);
+  await expect.poll(() => splatPixelShare(page), { timeout: 30_000 }).toBeGreaterThan(0.02);
+  // Ranges only: its header and chunks as Spark asks for them (and not in
+  // the stream that brings one.json, as COPC); nothing read twice over.
+  expect(asked.length).toBeGreaterThan(2);
+  expect(asked.every((range) => /^bytes=\d+-\d*$/.test(range)), asked.join(' ')).toBe(true);
+  expect(served).toBeLessThan(bytes.length * 1.5);
+  expect(local).toEqual([]);
+});
+
 // A COPC cloud streamed by the camera (pointcloud-copc-stream.js): under a
 // point budget, the nodes where the camera looks are read and shown, the
 // others hidden; the panel works on the cloud as a whole.
@@ -11958,6 +12008,20 @@ test('one-refine: the coarse level grown into the full model by its refinement, 
     expect(part.lods[0].geometricError).toBeGreaterThan(0);
     expect(part.lods[1].geometricError).toBe(0);
     expect(validateOneManifest(one.manifest, one.entries)).toEqual([]);
+    // Quantized (KHR_mesh_quantization): the coarse level, and the
+    // refinement's vertices on the same grid, normals 8-bit padded to 4
+    // bytes for Meshopt.
+    const coarseGlb = await one.readFile('mesh/Pagoda.coarse.glb');
+    const glbJson = JSON.parse(new TextDecoder().decode(coarseGlb.subarray(20, 20 + new DataView(coarseGlb.buffer, coarseGlb.byteOffset).getUint32(12, true))));
+    expect(glbJson.extensionsRequired).toContain('KHR_mesh_quantization');
+    const positionTypes = new Set(glbJson.meshes.flatMap((mesh) => mesh.primitives.map((prim) => glbJson.accessors[prim.attributes.POSITION].componentType)));
+    expect([...positionTypes]).toEqual([5123]);
+    const { readRefinement, REFINE_VERSION } = await import('../viewer/one/one-refine.js');
+    expect(REFINE_VERSION).toBe(2);
+    const refinement = readRefinement(await one.readFile('mesh/Pagoda.r1.oneref'));
+    const attributeOf = (name) => refinement.json.primitives.filter((prim) => prim.count > prim.start).map((prim) => prim.attributes[name]).filter(Boolean);
+    expect(attributeOf('POSITION').every((a) => a.type === 'Uint16' && a.encoding === 'meshopt' && a.stride === 8)).toBe(true);
+    expect(attributeOf('NORMAL').every((a) => a.type === 'Int8' && a.normalized && a.stride === 4)).toBe(true);
     // Smaller than the model alone: it is not in the file twice.
     expect(bytes.byteLength).toBeLessThan(fs.statSync('viewer/examples/pagoda/Pagoda.glb').size / 2);
 
@@ -12020,7 +12084,7 @@ test('one-refine: the coarse level grown into the full model by its refinement, 
 test('.onemesh version 2: quantized vertices, a vertex two clusters share the same in both, version 1 still read', async () => {
   const { MeshoptDecoder, MeshoptEncoder } = await import('meshoptimizer');
   await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
-  const { CLUSTERS_VERSION, decodeCluster, packVertices, parseClustersHeader, unpackVertices, vertexStride, writeClusters } = await import('../viewer/one/one-clusters.js');
+  const { CLUSTERS_VERSION, CLUSTER_FIELDS, NO_FACE, decodeCluster, faceLookup, packVertices, parseClustersHeader, unpackVertices, vertexStride, writeClusters } = await import('../viewer/one/one-clusters.js');
   const { clusterEncodings } = await import('../scripts/one-clusters-build.mjs');
   expect(CLUSTERS_VERSION).toBe(2);
 
@@ -12047,17 +12111,30 @@ test('.onemesh version 2: quantized vertices, a vertex two clusters share the sa
   // 6 + 2 + 3 + 8 + 3 bytes, padded to 4.
   expect(vertexStride(attributes)).toBe(24);
   const clusterOf = (list) => ({ vertices: Float32Array.from(list.flatMap((v) => all[v])), vertexCount: list.length, indices: Uint16Array.of(0, 1, 2) });
+  // The faces of the full mesh: 5 and 2, a face 0 in neither (2050 faces:
+  // three buckets).
+  const faceMap = new Uint32Array(2050).fill(NO_FACE);
+  faceMap[5] = 0;
+  faceMap[2049] = 1;
   const bytes = writeClusters({
-    primitives: [{ id: 0, attributes }],
+    primitives: [{ id: 0, attributes, faceMap }],
     groups: [{ error: 0.5, sphere: [4, 4, 4, 10] }],
-    clusters: [{ primitive: 0, producer: -1, consumer: -1, ...clusterOf([0, 1, 2]) }, { primitive: 0, producer: -1, consumer: -1, ...clusterOf([1, 0, 3]) }],
+    clusters: [
+      { primitive: 0, producer: -1, consumer: -1, ...clusterOf([0, 1, 2]), faces: Uint32Array.of(5) },
+      { primitive: 0, producer: -1, consumer: -1, ...clusterOf([1, 0, 3]), faces: Uint32Array.of(2049) },
+    ],
     maxVertices: 128,
   }, MeshoptEncoder);
   const header = parseClustersHeader(bytes);
   expect(header.version).toBe(2);
+  expect(header.json.primitives[0].faces).toMatchObject({ count: 2050, bucket: 1024 });
+  const lookup = faceLookup(header, async (offset, length) => bytes.slice(offset, offset + length), MeshoptDecoder);
+  expect([...(await lookup(0, [0, 5, 2049, 3000]))]).toEqual([[5, 0], [2049, 1]]);
+  const at1 = header.json.dataOffset + header.clusters[CLUSTER_FIELDS + 5];
+  expect(Array.from(decodeCluster(header, 1, bytes.subarray(at1, at1 + header.clusters[CLUSTER_FIELDS + 6]), MeshoptDecoder).faces)).toEqual([2049]);
   const decode = (h, b, c) => {
-    const at = h.json.dataOffset + h.clusters[c * 8 + 5];
-    return decodeCluster(h, c, b.subarray(at, at + h.clusters[c * 8 + 6]), MeshoptDecoder).vertices;
+    const at = h.json.dataOffset + h.clusters[c * CLUSTER_FIELDS + 5];
+    return decodeCluster(h, c, b.subarray(at, at + h.clusters[c * CLUSTER_FIELDS + 6]), MeshoptDecoder).vertices;
   };
   const [first, second] = [0, 1].map((c) => decode(header, bytes, c));
   // The shared vertices: the very same floats in both clusters.
@@ -12073,10 +12150,32 @@ test('.onemesh version 2: quantized vertices, a vertex two clusters share the sa
     expect(Array.from(got.subarray(12, 15))).toEqual([51 / 255, 1, 0].map(Math.fround));
   });
 
-  // Version 1 (floats, as the files written before): read as before.
+  // Version 1 (floats, 8 fields a cluster, as the files written before):
+  // read as before.
   const plain = names.map(([name, itemSize]) => ({ name, itemSize }));
-  const old = writeClusters({ primitives: [{ id: 0, attributes: plain }], groups: [{ error: 0.5, sphere: [4, 4, 4, 10] }], clusters: [{ primitive: 0, producer: -1, consumer: -1, ...clusterOf([0, 1, 2]) }], maxVertices: 128 }, MeshoptEncoder);
-  new DataView(old.buffer).setUint32(4, 1, true);
+  const v1 = clusterOf([0, 1, 2]);
+  const vertexData = MeshoptEncoder.encodeVertexBuffer(new Uint8Array(v1.vertices.buffer), 3, floats * 4);
+  const indexData = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(v1.indices.buffer), 3, 2);
+  const pad = (n) => (n + 3) & ~3;
+  const json = { primitives: [{ id: 0, attributes: plain }], groupCount: 1, clusterCount: 1, maxVertices: 128, dataOffset: 0, images: [] };
+  const sized = () => new TextEncoder().encode(JSON.stringify(json));
+  json.dataOffset = 12 + pad(sized().length + 8) + 5 * 4 + 8 * 4;
+  const text = sized();
+  const jsonLength = pad(text.length);
+  json.dataOffset = 12 + jsonLength + 5 * 4 + 8 * 4;
+  const finalText = sized();
+  expect(pad(finalText.length)).toBe(jsonLength);
+  const old = new Uint8Array(json.dataOffset + vertexData.length + indexData.length);
+  const view = new DataView(old.buffer);
+  old.set(new TextEncoder().encode('ONEM'), 0);
+  view.setUint32(4, 1, true);
+  view.setUint32(8, jsonLength, true);
+  old.fill(0x20, 12, 12 + jsonLength);
+  old.set(finalText, 12);
+  new Float32Array(old.buffer, 12 + jsonLength, 5).set([0.5, 4, 4, 4, 10]);
+  new Uint32Array(old.buffer, 12 + jsonLength + 20, 8).set([0, 0, 0, 3, 1, 0, vertexData.length + indexData.length, vertexData.length]);
+  old.set(vertexData, json.dataOffset);
+  old.set(indexData, json.dataOffset + vertexData.length);
   const oldHeader = parseClustersHeader(old);
   expect(oldHeader.version).toBe(1);
   expect(Array.from(decode(oldHeader, old, 0))).toEqual(Array.from(Float32Array.from([0, 1, 2].flatMap((v) => all[v]))));
@@ -12141,6 +12240,18 @@ test('one-refine --clusters: the meshlets streamed by the camera, a few at a tim
     expect(framed.level).toBe(1);
     // Never the whole model: the clusters the view needs.
     expect(framed.drawnTriangles).toBeLessThan(113392);
+    // The GPU pool: normals 8-bit (as the file has them), positions floats.
+    const pool = await page.evaluate(() => {
+      let found = null;
+      window.viewer.scene.traverse((object) => {
+        const g = object.geometry;
+        if (!found && g?.userData?.oneClusters && g.attributes.normal) {
+          found = { position: g.attributes.position.array.constructor.name, normal: g.attributes.normal.array.constructor.name, normalized: g.attributes.normal.normalized };
+        }
+      });
+      return found;
+    });
+    expect(pool).toEqual({ position: 'Float32Array', normal: 'Int8Array', normalized: true });
 
     const moveCamera = (factor) => page.evaluate((f) => {
       const { camera } = window.viewer;
@@ -12160,6 +12271,118 @@ test('one-refine --clusters: the meshlets streamed by the camera, a few at a tim
     expect(ranges).toBeGreaterThan(2);
     // Less than the whole file read.
     expect(served).toBeLessThan(bytes.byteLength);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Meshlets name the full mesh's faces (.onemesh: a first-level cluster's
+// faces, and each face's cluster): annotations made on the GLB's faces are
+// found again on the meshlets, and a click there picks a face of the GLB.
+test('meshlets: annotations on the GLB\'s faces found again, a click picks a face of the full mesh', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-faces-'));
+  try {
+    const glbPath = 'viewer/examples/pagoda/Pagoda-progressive.glb';
+    const file = path.join(dir, 'Pagoda.one4d');
+    execFileSync(process.execPath, ['scripts/one-refine.mjs', glbPath, '-o', file, '--clusters-above', '0']);
+    const glb = fs.readFileSync(glbPath);
+    const one = fs.readFileSync(file);
+    await page.route('**/examples/faces/Pagoda.glb', (route) => route.fulfill({ status: 200, body: glb, contentType: 'model/gltf-binary' }));
+    await page.route('**/examples/faces/Pagoda.preview.glb', (route) => route.fulfill({ status: 404, body: '' }));
+    await page.route('**/examples/faces/Pagoda.levels.one4d', (route) => {
+      const range = route.request().headers().range;
+      const headers = { 'accept-ranges': 'bytes', 'content-type': 'model/vnd.one4d+zip' };
+      if (!range) return route.fulfill({ status: 200, body: one, headers });
+      const [, a, b] = range.match(/bytes=(\d+)-(\d*)/);
+      const end = b ? Math.min(Number(b), one.length - 1) : one.length - 1;
+      return route.fulfill({ status: 206, body: one.subarray(Number(a), end + 1), headers: { ...headers, 'content-range': `bytes ${a}-${end}/${one.length}` } });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    // Of every mesh with triangles, a few faces: their target ids and
+    // centroids (world space), as annotations hold them.
+    // The model's meshes only (not the gizmos, the ground...).
+    const inModel = `(object) => {
+      let top = object;
+      while (top.parent && top.parent !== window.viewer.scene) top = top.parent;
+      return ['one-model', 'Pagoda'].includes(top.name);
+    }`;
+    const sample = (faceLists) => page.evaluate(([lists, test]) => {
+      const inModel = eval(test);
+      const result = {};
+      window.viewer.scene.traverse((object) => {
+        if (!object.isMesh || !object.name || !lists[object.name] || !inModel(object) || result[object.name]) return;
+        result[object.name] = {
+          targetId: window.Viewer.resolveFaceTargetId(object),
+          centroids: lists[object.name].map((face) => window.Viewer.getFaceCentroidWorld(object, face)?.toArray() ?? null),
+        };
+      });
+      return result;
+    }, [faceLists, inModel]);
+    await page.goto('/?e2eModel=%2Fexamples%2Ffaces%2FPagoda.glb&ui=classic&one4d=0');
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    const faceLists = await page.evaluate((test) => {
+      const inModel = eval(test);
+      const lists = {};
+      window.viewer.scene.traverse((object) => {
+        const count = object.isMesh && object.geometry?.index && inModel(object) ? object.geometry.index.count / 3 : 0;
+        if (count > 30 && object.name && !lists[object.name]) lists[object.name] = [0, Math.floor(count / 3), count - 1];
+      });
+      return lists;
+    }, inModel);
+    expect(Object.keys(faceLists).length).toBeGreaterThan(5);
+    const onGlb = await sample(faceLists);
+
+    await page.goto('/?e2eModel=%2Fexamples%2Ffaces%2FPagoda.glb&ui=classic');
+    await page.waitForFunction(() => {
+      let streamed = false;
+      window.viewer?.scene.traverse((object) => { if (object.userData.oneFaces) streamed = true; });
+      return streamed;
+    }, null, { timeout: 60_000 });
+    expect(await page.evaluate(() => window.Viewer.isPreviewModelActive())).toBe(false);
+    // Asked once: null, the faces' clusters read; then their centroids.
+    await sample(faceLists);
+    let onMeshlets = null;
+    await expect.poll(async () => {
+      onMeshlets = await sample(faceLists);
+      return Object.values(onMeshlets).every((entry) => entry.centroids.every(Boolean));
+    }, { timeout: 30_000 }).toBe(true);
+    for (const [name, entry] of Object.entries(onGlb)) {
+      expect(onMeshlets[name]?.targetId, name).toBe(entry.targetId);
+      entry.centroids.forEach((centroid, k) => {
+        const other = onMeshlets[name].centroids[k];
+        const distance = Math.hypot(...centroid.map((value, d) => value - other[d]));
+        expect(distance, `${name} face ${faceLists[name][k]}`).toBeLessThan(0.01);
+      });
+    }
+
+    // A click in the middle of the view: a face of the full mesh, near
+    // the point hit.
+    const picked = await page.evaluate(async () => {
+      const { Raycaster, Vector2 } = window.THREE;
+      const raycaster = new Raycaster();
+      raycaster.setFromCamera(new Vector2(0, 0), window.viewer.camera);
+      const hit = raycaster.intersectObjects(window.viewer.scene.children, true).find((entry) => entry.object.userData.oneFaces);
+      if (!hit) return null;
+      window.Viewer.clearSelectedFaces();
+      window.Viewer.toggleSelectedFace(hit);
+      for (let i = 0; i < 100 && !window.Viewer.selectedFaces.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+      const entry = window.Viewer.selectedFaces[0];
+      if (!entry) return { hit: hit.point.toArray(), none: true };
+      for (let i = 0; i < 100 && !window.Viewer.getFaceCentroidWorld(hit.object, entry.faceIndex); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+      const corners = window.Viewer.getFaceVerticesWorld(hit.object, entry.faceIndex);
+      const size = Math.max(...corners.map((a, k) => a.distanceTo(corners[(k + 1) % 3])));
+      return { name: hit.object.name, face: entry.faceIndex, distance: window.Viewer.getFaceCentroidWorld(hit.object, entry.faceIndex).distanceTo(hit.point), size, count: window.Viewer.selectedFaces.length };
+    });
+    expect(picked?.none).toBeUndefined();
+    expect(picked.count).toBe(1);
+    expect(Number.isInteger(picked.face) && picked.face >= 0).toBe(true);
+    // The face found is where the click was (the drawn surface may be a
+    // coarser one: within the face's own size, and a few cm).
+    expect(picked.distance).toBeLessThan(Math.max(picked.size, 0.05) * 2);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

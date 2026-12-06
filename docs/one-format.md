@@ -156,6 +156,7 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | `label` | A readable name. |
 | `certainty` | The part's level on the certainty scale (its `code`, or a number). |
 | `transform` | Optional 4×4 column-major matrix placing the part in the file's space. |
+| `bounds` | Optional `{ "min": [x, y, z], "max": [x, y, z] }`: the part's whole extent at its finest level, in its own space (before `transform`). A coarse level is smaller; the viewer places the model by this, so it stands where its finest level (or the GLB it was made from) would. `one-refine.mjs` writes it. |
 | `hidden` | `true`: kept in the file, not shown at first. |
 | `load` | `"later"`: written after every other part's levels, and loaded once the other parts have the levels the view calls for - or at once when the camera goes inside them or a section cuts the model. For what is not seen from outside: a building's inside (see *Outside first, inside later*). |
 | `metadata` | The part's own metadata (its source, capture date, method...). |
@@ -260,12 +261,30 @@ extended, the triangles and the images replaced - nothing parsed twice.
 (`--levels 0.02,0.2`: three levels). Meshes and images are matched by
 `extras.oneRefine` in the coarse GLB.
 
-A `.oneref`: `"ONER"`, version (u32, 1), the JSON's length (u32), the
+A `.oneref`: `"ONER"`, version (u32, 2), the JSON's length (u32), the
 JSON (padded to 4 bytes), the binary. The JSON lists, per mesh, its id,
 the vertices the level before has (`start`) and has after (`count`), each
 attribute's place in the binary, type and encoding (`meshopt`, or `raw`
-for a vertex size Meshopt cannot take), and the indices; per image, its
-id, place and media type.
+for a vertex size Meshopt cannot take; `stride`: a quantized vertex of 3
+or 6 bytes padded to 4 or 8 for Meshopt), and the indices; per image, its
+id, place and media type. Version 1 files are still read.
+
+The vertices are quantized (KHR_mesh_quantization), in the coarse GLB and
+in the refinements alike - a refinement's vertices are appended to the
+coarse level's, so they share its types and its grid, which is that of the
+mesh's full vertices, not of the coarse level's:
+
+| Attribute | Stored as |
+|---|---|
+| `POSITION` | 16-bit integers on one grid a mesh (1/65535 of its largest side); the mesh's nodes take the grid's scale and offset, their children the inverse, so nothing else moves |
+| `NORMAL`, `TANGENT` | 8-bit normalized integers |
+| `TEXCOORD_n` | 16-bit normalized integers when within 0..1, else floats |
+| anything else | as it is |
+
+A mesh with morph targets or a skin, a camera on its node or an animated
+node stays floats; so do the positions of a meshlets' coarse level (the
+`.onemesh` streams its own, in the mesh's space). `--float` keeps every
+vertex a float.
 
 ```sh
 node scripts/one-refine.mjs model.glb -o model.one4d [--levels 0.05] [--error 0.02] [--texture 256] [--sloppy]
@@ -277,14 +296,15 @@ texture keeps in the coarse level only its own mip levels of at most
 `--texture` px (BasisLZ's image descriptors with them: the same encoding,
 nothing encoded again), and the refinement brings the whole KTX2, which
 the viewer reads with its KTX2 loader. The Pagoda from its KTX2 version
-(`Pagoda-progressive.glb`): a 0.36 MB coarse level - ETC1S keeps one
-codebook for all of an image's levels - and 3.07 MB in all. The
-geometry is stored as floats (the refinement appends to what the viewer
-decoded), Meshopt-coded and deflated in the container. Each level's
+(`Pagoda-progressive.glb`): a 0.44 MB coarse level - ETC1S keeps one
+codebook for all of an image's levels - and 3.01 MB in all (3.22 MB with
+float vertices). The geometry is quantized (above), Meshopt-coded and
+deflated in the container. Each level's
 `geometricError` comes from the simplifier. The Pagoda (113 392 triangles,
-6.35 MB as a plain GLB): a 0.18 MB coarse level (6 365 triangles,
-256 px textures) and a 2.5 MB refinement, 2.68 MB in all - against
-3.29 MB + 0.67 MB for the compressed GLB and its preview. See
+6.35 MB as a plain GLB): a 0.24 MB coarse level (6 365 triangles,
+256 px textures, quantized vertices) and 2.46 MB in all (2.81 MB with
+float vertices) - against 3.29 MB + 0.67 MB for the compressed GLB and
+its preview. See
 docs/one-format-benchmarks.md.
 
 ### Meshlets: refined by region
@@ -335,10 +355,23 @@ A `.onemesh`: `"ONEM"`, version (u32, 2), the JSON's length (u32), the
 JSON (padded to 4 bytes: the meshes and how each of their vertex
 attributes is written, the counts, where the data starts, the images), a
 groups table (error and sphere: 5 floats each), a clusters table (mesh,
-producer and consumer group, vertices, triangles, byte offset and length:
-u32 each), then the clusters: each its own vertices (quantized, below)
-and 16-bit indices, Meshopt-coded, the textures at the end. It is stored
-in the container, never deflated, to be read by range.
+producer and consumer group, vertices, triangles, byte offset and length,
+bytes of vertices, bytes of indices: u32 each; version 1 has no index bytes), then the clusters: each
+its own vertices (quantized, below) and 16-bit indices, Meshopt-coded,
+and for a first-level cluster the faces of the full mesh its triangles
+are; then, per mesh, which cluster holds each face of the full mesh (in
+buckets of 1024 faces, runs of one cluster, read by range); the textures
+at the end. It is stored in the container, never deflated, to be read by
+range.
+
+Annotations on meshlets: an annotation names faces of the full mesh (as
+made on the GLB). The viewer finds their first-level clusters through the
+face map (two small reads), reads them if they are not loaded and puts
+the annotation on the full mesh's triangle, whatever level is drawn
+there. A click on a coarser cluster picks the face of the full mesh
+nearest the point hit, from the first-level clusters below it (read for
+that), so selections and new annotations name faces of the full mesh
+too.
 
 The vertices are quantized, each attribute as its `encoding` says:
 
@@ -366,11 +399,16 @@ and the levels above add half again, so its `.one4d` with meshlets is
 1.6 times gltfpack's GLB (5.2 MB against 3.3 MB; 6.8 MB with floats) -
 meshlets are for models too large to download whole.
 
-Limits: the viewer turns the quantized vertices back into floats (the
-GPU holds floats, as for any mesh); a mesh with morph
+On the GPU the meshlets keep integers where no transform is needed:
+normals and tangents 8-bit, colours as stored, texture coordinates
+within 0..1 16-bit - a Pagoda vertex 23 bytes instead of 32. Positions
+are floats: integers would put the grid's scale and offset in the mesh's
+matrix, which picking, annotations and the transform tools read.
+
+Limits: a mesh with morph
 targets or skinning stays as the coarse level; the triangles change as
-the camera moves, so a face's index is not stable (picking works on
-what is drawn); the section fill of the clipping tool shows the geometry
+the camera moves (picking maps them back to the full mesh's faces,
+above); the section fill of the clipping tool shows the geometry
 of the moment it was made.
 
 ### Outside first, inside later
@@ -505,6 +543,24 @@ from the device) is read the same way. Decoding uses laz-perf's
 "parts": [{ "id": "scan", "kind": "points", "role": "primary", "path": "points/scan.copc.laz" }]
 ```
 
+## Paged splats
+
+A `splats` part that is a `.rad` (Spark's level-of-detail tree of
+Gaussian splats, what the worker builds from an upload) is paged as a
+`.rad` on a server is: Spark reads its header, then its chunks of 64 000
+splats by range - the coarse root first, finer chunks where the camera
+looks - here from the container itself. The writer keeps `.rad` stored,
+so a chunk is a range of the `.one4d` (or of a file from this device).
+Spark fetches by URL, so the viewer gives it one that is answered in the
+page, never on the network (`viewer/one/one-range-url.js`): each fetch
+becomes a read of the container. A `.rad` is not in the stream that
+brings one.json (`?oneRead=stream`), as COPC is not. A deflated `.rad`,
+or another splat format, is read whole.
+
+```json
+"parts": [{ "id": "capture", "kind": "splats", "role": "primary", "path": "splats/capture.rad", "lighting": "splats/capture.rad.light" }]
+```
+
 ## Tiles and Potree clouds
 
 A part of kind `tiles` (a 3D Tiles tileset: `tileset.json` and its
@@ -589,7 +645,8 @@ million triangles on, meshlets. The viewer opens `<model>.levels.one4d` instead
 of `<model>.glb` when it is there (`viewer.progressive.one4d`, `?one4d=0`
 to skip it); the GLB stays the model the repository keeps and gives for
 download. A refinement keeps the faces in their order, so annotations made
-on the GLB stay on the same faces; on meshlets the viewer offers none.
+on the GLB stay on the same faces; on meshlets the faces are found
+through the `.onemesh`'s face map (above).
 See worker/README.md, "Levels of detail in a .one4d".
 
 ### Checking a server
@@ -714,7 +771,7 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 | Point clouds (LAS/LAZ) | `parts[kind=points]` | ✓ whole file; COPC streamed by the camera, by range from inside the container |
 | Streamed point clouds (Potree 2, 3D Tiles from the server) | - | ✗ thousands of files; a COPC part is the way in |
 | Gaussian splats (SPZ, SPLAT, KSPLAT, SOG, PLY) and their lighting volume | `parts[kind=splats]`, `lighting` | ✓ |
-| Paged splats (`.rad`, read by range) | `parts[kind=splats]` | ✓ read whole; by range from inside the container: planned |
+| Paged splats (`.rad`, read by range) | `parts[kind=splats]` | ✓ paged by Spark, by range from inside the container |
 | BIM: IFC element properties | a part's `properties` | ✓ |
 | Annotations, views, cameras, lights, materials, looks (shading, raking light, AO...), clipping, measurements, tour | `scene` | ✓ |
 | Timeline (4D) | `timeline` (stages naming parts) or the scene's `AIM3DViewer.timeline` (stages naming nodes) | ✓ |

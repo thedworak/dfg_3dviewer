@@ -3059,7 +3059,11 @@ export const Viewer = {
       // repository model, a remembered one): the scene manifest, the .one4d
       // export, the units and the validation are of it. Not where the page's
       // proxy address is built on the entity's file (utils.js getProxyPath).
-      const proxied = core.CONFIG.entity?.proxyPath !== undefined || core.isLightweight;
+      // Lightweight: only when its proxy address (mainUrl) is built on the
+      // file, as getProxyPath does - without one the address is the model's.
+      const proxyBase = core.isLightweight && core.CONFIG.mainUrl ? decodeURIComponent(core.CONFIG.mainUrl) : "";
+      const proxied = core.CONFIG.entity?.proxyPath !== undefined
+        || Boolean(proxyBase && core.fileObject.originalPath && proxyBase.includes(core.fileObject.originalPath));
       if (!conversionOf && !proxied && !(core.objectsConfig?.index > 0)) {
         core.fileObject.originalPath = core.autoPath;
       }

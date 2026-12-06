@@ -9,7 +9,7 @@
 //       [--header "Cookie: ..."] [--parts 3] [--max-bytes 8000000]
 //
 // --parts: how many of the files the viewer reads by range (.onemesh, COPC,
-// octree.bin) are checked against their SHA-256, and as many of the others
+// octree.bin, .rad) are checked against their SHA-256, and as many of the others
 // (default 3 each); a file larger than --max-bytes only by a range at its
 // start and end. Exit status 1 when something is wrong; warnings (a cache
 // that missed twice, no ETag) do not fail it.
@@ -125,7 +125,7 @@ if (!source.rangeRequests) fail("the viewer's reader fell back to reading the wh
 const one = await openOneContainer(source, { directory: "read" });
 one.problems.forEach((problem) => (problem.level === "error" ? fail : warn)(`one.json: ${problem.message}`));
 ok(`opened: ${one.manifest.parts.length} part(s), ${one.entries.size} file(s), "${one.manifest.title || "untitled"}"`);
-const byRange = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh)$/i;
+const byRange = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh|\.rad)$/i;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const entries = [...one.entries.values()].filter((entry) => entry.name !== "one.json");
 const chosen = [

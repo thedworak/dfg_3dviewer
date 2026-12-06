@@ -104,3 +104,26 @@ dist/**  text eol=lf
 *.ktx2 binary
 *.drc binary
 scripts/IfcConvert binary
+
+# Binary data the build copies into dist/ (after "dist/** text eol=lf", so
+# these win): line endings must never be touched in them.
+*.one4d    binary
+*.onemesh  binary
+*.oneref   binary
+*.ktx2     binary
+*.las      binary
+*.laz      binary
+*.spz      binary
+*.splat    binary
+*.ksplat   binary
+*.sog      binary
+*.tif      binary
+*.tiff     binary
+*.nrrd     binary
+*.nii      binary
+*.gz       binary
+*.mha      binary
+*.mrc      binary
+*.lif      binary
+*.lsm      binary
+*.dcm      binary

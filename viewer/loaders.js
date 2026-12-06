@@ -175,17 +175,42 @@ async function resolveSiblingOneUrl(rawModelPath) {
   let candidate = rawModelPath.replace(/\.(glb|gltf)(?=($|[?#]))/i, '.levels.one4d');
   if (core.CONFIG.entity?.proxyPath !== undefined) candidate = core.getProxyPath(candidate);
 
+  // Its first bytes, not only whether something answers: a host that
+  // answers any path (a page, the GLB itself, an error of a proxy) leaves
+  // the GLB the model, not a load error.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
-    const response = await fetch(candidate, { method: 'HEAD', cache: 'no-cache', signal: controller.signal });
+    const response = await fetch(candidate, { headers: { Range: 'bytes=0-63' }, cache: 'no-cache', signal: controller.signal });
     const type = response.headers.get('content-type') || '';
-    return response.ok && !type.includes('text/html') ? candidate : null;
+    if (!response.ok || type.includes('text/html') || !response.body) return null;
+    // A server without ranges sends the whole file: only its start is read.
+    const reader = response.body.getReader();
+    const head = new Uint8Array(64);
+    let have = 0;
+    while (have < head.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = Math.min(value.byteLength, head.length - have);
+      head.set(value.subarray(0, take), have);
+      have += take;
+    }
+    reader.cancel().catch(() => {});
+    return startsLikeOne(head.subarray(0, have)) ? candidate : null;
   } catch (_error) {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// A .one4d's first bytes: a ZIP whose first entry is one.json
+// (one/one-container.js isOneContainer, not loaded for this).
+function startsLikeOne(bytes) {
+  if (bytes.byteLength < 38) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return view.getUint32(0, true) === 0x04034b50 && view.getUint16(26, true) === 8
+    && new TextDecoder().decode(bytes.subarray(30, 38)) === 'one.json';
 }
 
 // The "Preview · ..." badge over the viewer, for a model shown while a
@@ -740,7 +765,6 @@ export async function loadModel() {
     // was left seen from the old model's close-up.
     if (!core.PRESENTATION_MODE && core.handHint) core.handHint.hidden = true;
 
-    window.viewer.modelLoaded = true;
     updateLoadingStage("loadingLog.preparingGeometry", 99);
     traverseMesh(object);
 
@@ -779,6 +803,9 @@ export async function loadModel() {
         showToast("toasts.presentationModeError", "error");
       });
     }
+    // Loaded once the model is the viewer's (helperObjects), its saved
+    // settings applied: not before, while they are still fetched.
+    window.viewer.modelLoaded = true;
 
     updateLoadingStage("loadingLog.settingUpLighting", 99);
     if (Array.isArray(object)) {
@@ -1488,6 +1515,8 @@ export async function loadModel() {
           gltf: (partUrl) => loadGLTFModel(partUrl, () => {}),
           las: async (partUrl, options) => (await loadLasPointCloud())(new URL(partUrl, window.location.href).href, { ...options, lazPerfWasm: lazPerfWasmUrl() }),
           splats: async (buffer, options) => (await loadSplats()).buildSplatModel(buffer, options),
+          // A .rad stored in the container: paged by Spark, by range.
+          pagedSplats: async (url, options) => (await loadSplats()).buildPagedSplatModel(url, options),
           ktx2: sharedKtx2Loader,
           // viewer.meshlets: { screenError, maxTriangles } (one/one-cluster-stream.js).
           meshletOptions: () => core.CONFIG?.viewer?.meshlets || {},

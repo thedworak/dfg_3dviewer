@@ -10,20 +10,25 @@
 //   "ONER" | version (u32 = 1) | JSON length (u32) | JSON, padded to 4 | binary
 // JSON:
 //   { primitives: [{ id, start, count,
-//       attributes: { POSITION: { offset, length, type, itemSize, normalized, encoding } ... },
+//       attributes: { POSITION: { offset, length, type, itemSize, normalized, encoding, stride? } ... },
 //       indices: { offset, length, count, size, encoding } }],
 //     images: [{ id, offset, length, mimeType }] }
 // `id`: the primitive's (or the image's) `extras.oneRefine` in the coarse
 // GLB (three.js puts it in geometry.userData / texture.userData). `start`:
 // the vertices the level before has; `count`: those after this one.
 // Offsets are into the binary part; encoding "meshopt" (vertex or index
-// codec) or "raw" (a vertex size Meshopt cannot take).
+// codec) or "raw" (a vertex size Meshopt cannot take). `stride`: the bytes
+// of a vertex as Meshopt coded it, when more than the attribute's own (a
+// quantized one, 3 or 6 bytes, padded to a multiple of 4 - version 2).
+// The types are those of the level before (quantized, KHR_mesh_quantization,
+// or floats): the vertices are appended to its own.
 //
 // Plain JavaScript: writeRefinement runs in Node (the tool), applyRefinement
 // in the viewer (three.js objects, without importing three).
 
 export const REFINE_MAGIC = "ONER";
-export const REFINE_VERSION = 1;
+export const REFINE_VERSION = 2;
+const READ_VERSIONS = [1, 2];
 export const REFINE_EXTENSION = "oneref";
 
 // glTF attribute names and three.js's.
@@ -86,14 +91,24 @@ export function writeRefinement({ primitives = [], images = [] }, encoder = null
     for (const [name, array] of Object.entries(primitive.attributes)) {
       const itemSize = primitive.itemSizes[name];
       const vertexSize = (array.BYTES_PER_ELEMENT || 1) * itemSize;
-      const meshopt = encoder && added > 0 && vertexSize % 4 === 0 && vertexSize <= 256;
-      const data = meshopt ? encoder.encodeVertexBuffer(bytesOf(array), added, vertexSize) : bytesOf(array);
+      // Meshopt's vertex codec takes a multiple of 4 bytes: a quantized
+      // vertex (3, 6 bytes) padded.
+      const stride = pad4(vertexSize);
+      const meshopt = encoder && added > 0 && stride <= 256;
+      let source = bytesOf(array);
+      if (meshopt && stride !== vertexSize) {
+        const padded = new Uint8Array(added * stride);
+        for (let i = 0; i < added; i += 1) padded.set(source.subarray(i * vertexSize, (i + 1) * vertexSize), i * stride);
+        source = padded;
+      }
+      const data = meshopt ? encoder.encodeVertexBuffer(source, added, stride) : source;
       attributes[name] = {
         ...add(data),
         type: arrayTypeName(array),
         itemSize,
         normalized: Boolean(primitive.normalized?.[name]),
         encoding: meshopt ? "meshopt" : "raw",
+        ...(meshopt && stride !== vertexSize ? { stride } : {}),
       };
     }
     const indices = primitive.indices;
@@ -136,7 +151,7 @@ export function readRefinement(bytes) {
   }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const version = view.getUint32(4, true);
-  if (version !== REFINE_VERSION) throw new Error(`.oneref version ${version} is not read by this viewer`);
+  if (!READ_VERSIONS.includes(version)) throw new Error(`.oneref version ${version} is not read by this viewer`);
   const jsonLength = view.getUint32(8, true);
   const json = JSON.parse(new TextDecoder().decode(data.subarray(12, 12 + jsonLength)));
   return { json, binary: data.subarray(12 + jsonLength) };
@@ -149,7 +164,12 @@ function decodeVertices(entry, binary, count, decoder) {
   const source = binary.subarray(entry.offset, entry.offset + entry.length);
   const out = new Type(count * entry.itemSize);
   const target = bytesOf(out);
-  if (entry.encoding === "meshopt") decoder.decodeVertexBuffer(target, count, target.byteLength / Math.max(1, count), source);
+  const vertexSize = Type.BYTES_PER_ELEMENT * entry.itemSize;
+  if (entry.encoding === "meshopt" && entry.stride > vertexSize) {
+    const padded = new Uint8Array(count * entry.stride);
+    decoder.decodeVertexBuffer(padded, count, entry.stride, source);
+    for (let i = 0; i < count; i += 1) target.set(padded.subarray(i * entry.stride, i * entry.stride + vertexSize), i * vertexSize);
+  } else if (entry.encoding === "meshopt") decoder.decodeVertexBuffer(target, count, vertexSize, source);
   else target.set(source.subarray(0, target.byteLength));
   return out;
 }
@@ -198,7 +218,7 @@ export async function applyRefinement(object, bytes, { three, decoder, ktx2Loade
       // must have exactly the vertices this one starts from.
       const names = Object.keys(geometry.attributes);
       const byThree = Object.fromEntries(Object.keys(primitive.attributes).map((name) => [THREE_ATTRIBUTE[name] || name, name]));
-      const matches = names.every((name) => byThree[name] && geometry.attributes[name].count === primitive.start && !geometry.attributes[name].isInterleavedBufferAttribute)
+      const matches = names.every((name) => byThree[name] && geometry.attributes[name].count === primitive.start)
         && !Object.keys(geometry.morphAttributes || {}).length;
       if (!matches) {
         skipped += 1;
@@ -209,9 +229,16 @@ export async function applyRefinement(object, bytes, { three, decoder, ktx2Loade
         const entry = primitive.attributes[byThree[name]];
         const Type = ARRAY_TYPES[entry.type];
         const array = new Type(primitive.count * old.itemSize);
-        // The level before: the same type (a refined level's GLB is not
-        // quantized), else converted value by value.
-        array.set(old.array.subarray(0, primitive.start * old.itemSize));
+        // The level before: the same type (quantized alike, or floats),
+        // else converted value by value. A quantized GLB's attribute is
+        // often interleaved (a 6-byte vertex in 8): its stored values,
+        // not normalized ones.
+        if (old.isInterleavedBufferAttribute) {
+          const { array: stored, stride } = old.data;
+          for (let i = 0; i < primitive.start; i += 1) {
+            for (let k = 0; k < old.itemSize; k += 1) array[i * old.itemSize + k] = stored[i * stride + old.offset + k];
+          }
+        } else array.set(old.array.subarray(0, primitive.start * old.itemSize));
         array.set(vertices[byThree[name]], primitive.start * old.itemSize);
         geometry.setAttribute(name, new three.BufferAttribute(array, old.itemSize, old.normalized));
       }

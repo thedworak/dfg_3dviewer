@@ -301,9 +301,24 @@ function setupGeometryHandler (_object) {
   _object.updateMatrixWorld(true);
 }
 
+// The world box of a model. A .one4d part shown at a coarse level carries
+// its whole extent (userData.oneBounds, one-viewer.js): placed by that, the
+// model stays where its finest level (and the GLB) would put it.
+export function modelBounds(_object, precise = false) {
+  _object.updateWorldMatrix(true, true);
+  const own = _object.userData?.oneBounds;
+  if (own?.isBox3) return own.clone().applyMatrix4(_object.matrixWorld);
+  let carries = false;
+  _object.traverse((child) => { if (child.userData?.oneBounds?.isBox3) carries = true; });
+  if (!carries) return new THREE.Box3().setFromObject(_object, precise);
+  const box = new THREE.Box3();
+  _object.children.forEach((child) => box.union(modelBounds(child, precise)));
+  if (_object.geometry) box.union(new THREE.Box3().setFromObject(new THREE.Mesh(_object.geometry), precise).applyMatrix4(_object.matrixWorld));
+  return box;
+}
+
 function centerObjectAtOrigin(_object) {
-  const boundingBox = new THREE.Box3();
-  boundingBox.setFromObject(_object, true);
+  const boundingBox = modelBounds(_object, true);
   if (boundingBox.isEmpty()) return;
 
   const center = new THREE.Vector3();
@@ -317,7 +332,7 @@ function centerObjectAtOrigin(_object) {
 // box is in world space - a streamed (tiled) model's group already carries
 // the transform that centres/orients it (tiles.js).
 export function placeOnGrid(_object) {
-  const boundingBox = new THREE.Box3().setFromObject(_object);
+  const boundingBox = modelBounds(_object);
   if (boundingBox.isEmpty()) return;
   _object.position.x -= (boundingBox.min.x + boundingBox.max.x) / 2;
   _object.position.y -= boundingBox.min.y;

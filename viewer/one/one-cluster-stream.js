@@ -13,7 +13,7 @@
 // twice the budget. The full-size textures come after the first clusters.
 // Detaching the object stops it.
 
-import { CLUSTER_FIELDS, GROUP_FIELDS, chooseCut, clusterGraph, decodeCluster, readClustersHeader } from "./one-clusters.js";
+import { CLUSTER_FIELDS, GROUP_FIELDS, NO_FACE, chooseCut, clusterGraph, decodeCluster, faceLookup, readClustersHeader } from "./one-clusters.js";
 import { THREE_ATTRIBUTE, applyImages } from "./one-refine.js";
 
 const DEFAULT_SCREEN_ERROR = 1;
@@ -30,6 +30,20 @@ const TICK_MS = 60;
 // bytes), three, decoder (MeshoptDecoder, ready), ktx2Loader, log(text),
 // screenError, maxTriangles }. Resolves once the first clusters are drawn
 // with { header, stats }.
+
+// The GPU array of a .onemesh attribute (its `encoding`, version 2):
+// { Type, normalized, scale } - scale: what a decoded float is multiplied
+// by (and rounded) to be stored; none for floats. Version 1: floats.
+export function gpuType({ name, encoding, bytes, min, step, itemSize }) {
+  if (encoding === "octahedral") return { Type: Int8Array, normalized: true, scale: 127 };
+  if (encoding === "unorm") return bytes === 1 ? { Type: Uint8Array, normalized: true, scale: 255 } : { Type: Uint16Array, normalized: true, scale: 65535 };
+  if (encoding === "range" && /^TEXCOORD_/.test(name) && Array.isArray(min) && Array.isArray(step)) {
+    const within = min.every((low, k) => low >= 0 && low + step[k] * ((2 ** (8 * bytes)) - 1) <= 1 + 1e-6);
+    if (within && itemSize === min.length) return { Type: Uint16Array, normalized: true, scale: 65535 };
+  }
+  return { Type: Float32Array, normalized: false, scale: 0 };
+}
+
 export async function attachClusterStream(object, options) {
   const { read, three, decoder, ktx2Loader = null, log = () => {} } = options;
   const screenError = Number(options.screenError) > 0 ? Number(options.screenError) : DEFAULT_SCREEN_ERROR;
@@ -49,15 +63,20 @@ export async function attachClusterStream(object, options) {
   });
   if (!instances.length) throw new Error(".onemesh: no mesh of the level before has clusters");
 
-  // The pools: per triangle list, Float32 arrays of capacity slots.
+  // The pools: per triangle list, arrays of capacity slots - integers on
+  // the GPU where the file's encoding allows without a transform of the
+  // mesh (normals and tangents 8-bit, colours as stored, texture
+  // coordinates within 0..1 16-bit), floats otherwise. Positions stay
+  // floats: integers would need the grid's scale and offset in the mesh's
+  // matrix, which picking, annotations and the transform tools read.
   const pools = new Map();
   const poolOf = (primitive) => {
     if (!pools.has(primitive)) {
       const layout = [];
       let offset = 0;
-      for (const { name, itemSize } of primitives[primitive].attributes) {
-        layout.push({ name: THREE_ATTRIBUTE[name] || name, itemSize, offset });
-        offset += itemSize;
+      for (const attribute of primitives[primitive].attributes) {
+        layout.push({ name: THREE_ATTRIBUTE[attribute.name] || attribute.name, itemSize: attribute.itemSize, offset, ...gpuType(attribute) });
+        offset += attribute.itemSize;
       }
       pools.set(primitive, { layout, stride: offset, capacity: 0, free: [], attributes: null, sphere: null });
     }
@@ -89,10 +108,10 @@ export async function attachClusterStream(object, options) {
   // meshes (the old ones disposed: their GPU buffers go with them).
   const grow = (pool, primitive, needed) => {
     const capacity = Math.max(64, Math.ceil(Math.max(needed, pool.capacity * 1.5)));
-    const attributes = pool.layout.map(({ name, itemSize }, index) => {
-      const array = new Float32Array(capacity * maxVertices * itemSize);
+    const attributes = pool.layout.map(({ name, itemSize, Type, normalized }, index) => {
+      const array = new Type(capacity * maxVertices * itemSize);
       if (pool.attributes) array.set(pool.attributes[index].array);
-      const attribute = new three.BufferAttribute(array, itemSize);
+      const attribute = new three.BufferAttribute(array, itemSize, normalized);
       attribute.setUsage(three.DynamicDrawUsage);
       return { name, attribute };
     });
@@ -124,20 +143,24 @@ export async function attachClusterStream(object, options) {
     if (loaded.has(c)) return;
     const primitive = field(c, 0);
     const pool = poolOf(primitive);
-    const { vertices, indices, stride } = decodeCluster(header, c, data, decoder);
+    const { vertices, indices, stride, faces } = decodeCluster(header, c, data, decoder);
     if (!pool.free.length) grow(pool, primitive, pool.capacity + 1);
     const slot = pool.free.pop();
     const count = vertices.length / stride;
-    pool.layout.forEach(({ itemSize, offset }, a) => {
+    pool.layout.forEach(({ itemSize, offset, scale }, a) => {
       const attribute = pool.attributes[a];
       const base = slot * maxVertices * itemSize;
+      const array = attribute.array;
       for (let v = 0; v < count; v += 1) {
-        for (let k = 0; k < itemSize; k += 1) attribute.array[base + v * itemSize + k] = vertices[v * stride + offset + k];
+        for (let k = 0; k < itemSize; k += 1) {
+          const value = vertices[v * stride + offset + k];
+          array[base + v * itemSize + k] = scale ? Math.round(value * scale) : value;
+        }
       }
       attribute.addUpdateRange(base, count * itemSize);
       attribute.needsUpdate = true;
     });
-    loaded.set(c, { slot, indices, primitive, used: 0 });
+    loaded.set(c, { slot, indices, primitive, faces, used: 0 });
     loadedTriangles += indices.length / 3;
     version += 1;
   };
@@ -185,6 +208,11 @@ export async function attachClusterStream(object, options) {
     }
     const array = index.array;
     let at = 0;
+    // Where each drawn cluster's triangles start: a picked triangle's cluster.
+    instance.starts = new Uint32Array(instance.drawn.length);
+    instance.drawn.forEach((c, k) => {
+      instance.starts[k] = k ? instance.starts[k - 1] + loaded.get(instance.drawn[k - 1]).indices.length / 3 : 0;
+    });
     for (const c of instance.drawn) {
       const { slot, indices } = loaded.get(c);
       const base = slot * maxVertices;
@@ -310,6 +338,9 @@ export async function attachClusterStream(object, options) {
   coarse.forEach((geometry) => geometry.dispose());
 
   object.userData.oneClusters = stats;
+  // Faces of the full mesh, for annotations made on the GLB's faces.
+  stats.faces = primitives.some((primitive) => primitive.faces);
+  if (stats.faces) attachFaces({ header, graph, instances, loaded, read, decoder, three, field, log });
   log(`clusters: ${header.json.clusterCount} in ${header.json.groupCount} groups, ${graph.roots.length} drawn first`);
 
   // The full-size textures, after the first clusters.
@@ -332,4 +363,126 @@ export async function attachClusterStream(object, options) {
     }
   }, 1000);
   return { header, stats };
+}
+
+// The faces of the full mesh on each streamed mesh (mesh.userData.oneFaces):
+// what the viewer's annotations and face picking (editor/picking.js) use in
+// place of the drawn triangles, which change with the camera.
+//   fromDrawn(drawnFace) -> the full mesh's face a drawn triangle is, or
+//     null when it is a coarser cluster's;
+//   resolveHit(drawnFace, localPoint) -> Promise of the full mesh's face
+//     at that point: a coarser triangle's finest clusters read for it;
+//   vertices(face) -> its three corners (THREE.Vector3, the mesh's space),
+//     or null until ensure() has read its cluster;
+//   ensure(faces) -> Promise, true when it read clusters for them.
+// The finest clusters read for this are kept apart from the drawn ones.
+const MAX_HIT_CLUSTERS = 256;
+function attachFaces({ header, graph, instances, loaded, read, decoder, three, field }) {
+  const { dataOffset } = header.json;
+  const lookup = faceLookup(header, read, decoder);
+  const decoded = new Map(); // cluster -> Promise of { vertices, indices, stride, faces, byFace }
+  const clusterOfFace = new Map(); // `${primitive}:${face}` -> cluster, or -1
+  const clusterData = (c) => {
+    if (!decoded.has(c)) {
+      decoded.set(c, read(dataOffset + field(c, 5), field(c, 6)).then((bytes) => {
+        const cluster = decodeCluster(header, c, bytes, decoder);
+        cluster.byFace = new Map();
+        cluster.faces?.forEach((face, t) => { if (face !== NO_FACE) cluster.byFace.set(face, t); });
+        return cluster;
+      }));
+    }
+    return decoded.get(c);
+  };
+  const ready = new Map(); // cluster -> decoded, once read
+  const corners = (cluster, t) => [0, 1, 2].map((k) => {
+    const v = cluster.indices[t * 3 + k] * cluster.stride;
+    return new three.Vector3(cluster.vertices[v], cluster.vertices[v + 1], cluster.vertices[v + 2]);
+  });
+  // The finest clusters below a drawn one (made from the inputs of the
+  // group it came out of, and so on down).
+  const finestBelow = (c) => {
+    const out = [];
+    const stack = [c];
+    while (stack.length && out.length <= MAX_HIT_CLUSTERS) {
+      const next = stack.pop();
+      const producer = field(next, 1) - 1;
+      if (producer < 0) out.push(next);
+      else stack.push(...graph.inputs[producer]);
+    }
+    return out.length > MAX_HIT_CLUSTERS ? null : out;
+  };
+  const closest = new three.Vector3();
+  const triangle = new three.Triangle();
+
+  for (const instance of instances) {
+    const { primitive } = instance;
+    if (!header.json.primitives[primitive]?.faces) continue;
+    const drawnAt = (drawnFace) => {
+      const starts = instance.starts;
+      if (!starts?.length || !Number.isInteger(drawnFace) || drawnFace < 0) return null;
+      let low = 0;
+      let high = starts.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (starts[middle] <= drawnFace) low = middle;
+        else high = middle - 1;
+      }
+      const c = instance.drawn[low];
+      const entry = loaded.get(c);
+      const local = drawnFace - starts[low];
+      return entry && local < entry.indices.length / 3 ? { c, entry, local } : null;
+    };
+    const faces = {
+      primitive,
+      fromDrawn(drawnFace) {
+        const at = drawnAt(drawnFace);
+        const face = at?.entry.faces?.[at.local];
+        return face === undefined || face === NO_FACE ? null : face;
+      },
+      async resolveHit(drawnFace, localPoint) {
+        const direct = faces.fromDrawn(drawnFace);
+        if (direct !== null) return direct;
+        const at = drawnAt(drawnFace);
+        const below = at && localPoint ? finestBelow(at.c) : null;
+        if (!below) return null;
+        const clusters = await Promise.all(below.map(clusterData));
+        let best = null;
+        let bestDistance = Infinity;
+        clusters.forEach((cluster, k) => {
+          ready.set(below[k], cluster);
+          cluster.faces?.forEach((face, t) => {
+            if (face === NO_FACE) return;
+            const [a, b, c] = corners(cluster, t);
+            triangle.set(a, b, c).closestPointToPoint(localPoint, closest);
+            const distance = closest.distanceToSquared(localPoint);
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = face;
+            }
+          });
+          cluster.faces?.forEach((face) => { if (face !== NO_FACE) clusterOfFace.set(`${primitive}:${face}`, below[k]); });
+        });
+        return best;
+      },
+      vertices(face) {
+        const c = clusterOfFace.get(`${primitive}:${face}`);
+        const cluster = c >= 0 ? ready.get(c) : null;
+        const t = cluster?.byFace.get(face);
+        return t === undefined ? null : corners(cluster, t);
+      },
+      async ensure(list) {
+        const wanted = [...new Set(list)].filter((face) => !clusterOfFace.has(`${primitive}:${face}`));
+        if (!wanted.length) return false;
+        wanted.forEach((face) => clusterOfFace.set(`${primitive}:${face}`, -1));
+        const found = await lookup(primitive, wanted);
+        const clusters = [...new Set(found.values())];
+        await Promise.all(clusters.map(async (c) => { ready.set(c, await clusterData(c)); }));
+        found.forEach((c, face) => clusterOfFace.set(`${primitive}:${face}`, c));
+        return clusters.length > 0;
+      },
+    };
+    // Not enumerable: a clone (Object3D.clone copies userData as JSON) is
+    // not this mesh's stream.
+    Object.defineProperty(instance.mesh.userData, "oneFaces", { value: faces, configurable: true, writable: true, enumerable: false });
+  }
 }

@@ -21,16 +21,28 @@
 // A .onemesh:
 //   "ONEM" | version (u32 = 2; 1 is read too) | JSON length (u32) |
 //   JSON, padded to 4 | groups (Float32 x 5: error, centre x y z, radius) |
-//   clusters (Uint32 x 8: primitive, producer + 1, consumer + 1, vertices,
-//     triangles, offset, length, vertex bytes) | cluster data
+//   clusters (Uint32 x 9: primitive, producer + 1, consumer + 1, vertices,
+//     triangles, offset, length, vertex bytes, index bytes) | cluster data
 // JSON: { primitives: [{ id, stride, attributes: [{ name, itemSize,
-//   encoding, bytes, min, step }] }], groupCount, clusterCount,
-//   maxVertices, dataOffset, images: [{ id, offset, length, mimeType }] }
+//   encoding, bytes, min, step }], faces: { count, bucket, table } }],
+//   groupCount, clusterCount, maxVertices, dataOffset,
+//   images: [{ id, offset, length, mimeType }] }
 // A cluster's data: its vertices, `stride` bytes each, every attribute
 // one after the other as its encoding says (below), Meshopt's vertex
 // codec; then its triangles, Uint16 indices into those vertices, Meshopt's
-// index codec. Offsets from dataOffset. Clusters are in the file by the
-// group they go into, coarsest first: the inputs of a group are one range.
+// index codec; a first-level cluster (made by no group) then the faces of
+// the full mesh its triangles are (Uint32, Meshopt's index sequence codec)
+// - what an annotation names. Offsets from dataOffset. Clusters are in the
+// file by the group they go into, coarsest first: the inputs of a group
+// are one range.
+//
+// The faces of the full mesh, back to their clusters (a primitive's
+// `faces`): at `table`, Uint32 offsets of its buckets (count / bucket + 1
+// of them); a bucket of `bucket` faces is a Uint32 count, a Uint32 length
+// in bytes and that many Uint32s, Meshopt's index sequence codec: runs of faces in one cluster,
+// [length, cluster + 1] after [length, cluster + 1] (0: in no cluster; the
+// codec takes values below 2^30 only). A face's cluster costs two small
+// reads.
 //
 // The encodings (quantized: the same value always the same bytes, so a
 // vertex two clusters share stays where it was - no cracks):
@@ -41,14 +53,17 @@
 //               octahedron (and the sign of a tangent's w as a third)
 //   unorm       unsigned normalized integers of `bytes` bytes (colours)
 //   float       Float32 as it is
-// Version 1: every attribute float, interleaved, no stride or encoding.
+// Version 1: every attribute float, interleaved, no stride or encoding; 8
+// fields a cluster (no index bytes), no faces.
 
 export const CLUSTERS_MAGIC = "ONEM";
 export const CLUSTERS_VERSION = 2;
 const READ_VERSIONS = [1, 2];
 export const CLUSTERS_EXTENSION = "onemesh";
 export const GROUP_FIELDS = 5;
-export const CLUSTER_FIELDS = 8;
+export const CLUSTER_FIELDS = 9;
+export const FACE_BUCKET = 1024;
+export const NO_FACE = 0xffffffff;
 
 export const isClustersPath = (path) => new RegExp(`\\.${CLUSTERS_EXTENSION}$`, "i").test(String(path || ""));
 
@@ -192,7 +207,10 @@ export function unpackVertices(attributes, bytes, count) {
 // The bytes of a .onemesh. primitives: [{ id, attributes: [{ name,
 // itemSize }] }]; groups: [{ error, sphere: [x, y, z, r] }]; clusters (in
 // file order): [{ primitive, producer, consumer (group indices or -1),
-// vertices: Float32Array (interleaved), vertexCount, indices: Uint16Array }];
+// vertices: Float32Array (interleaved), vertexCount, indices: Uint16Array,
+// faces: Uint32Array (a first-level cluster's, optional) }]; a primitive's
+// `faceMap`: for each face of the full mesh the cluster (index in file
+// order) holding it, NO_FACE for none - optional;
 // images: [{ id, data, mimeType }]. encoder: MeshoptEncoder (ready). An
 // attribute without `encoding` is written as floats.
 export function writeClusters({ primitives, groups, clusters, images = [], maxVertices }, encoder) {
@@ -212,7 +230,8 @@ export function writeClusters({ primitives, groups, clusters, images = [], maxVe
     }
     return offset;
   };
-  primitives = primitives.map((primitive) => {
+  const faceMaps = primitives.map((primitive) => primitive.faceMap || null);
+  primitives = primitives.map(({ faceMap, ...primitive }) => {
     const attributes = primitive.attributes.map((attribute) => (attribute.encoding && attribute.encoding !== "float" ? attribute : { ...attribute, encoding: "float", bytes: 4 }));
     return { ...primitive, attributes, stride: vertexStride(attributes) };
   });
@@ -221,14 +240,42 @@ export function writeClusters({ primitives, groups, clusters, images = [], maxVe
     const packed = packVertices(attributes, cluster.vertices, cluster.vertexCount);
     const vertexData = encoder.encodeVertexBufferLevel(packed, cluster.vertexCount, stride, 3, 1);
     const indexData = encoder.encodeIndexBuffer(bytesOf(cluster.indices), cluster.indices.length, 2);
-    const data = new Uint8Array(vertexData.byteLength + indexData.byteLength);
+    const faceData = cluster.faces ? encoder.encodeIndexSequence(bytesOf(cluster.faces), cluster.faces.length, 4) : new Uint8Array(0);
+    const data = new Uint8Array(vertexData.byteLength + indexData.byteLength + faceData.byteLength);
     data.set(vertexData, 0);
     data.set(indexData, vertexData.byteLength);
+    data.set(faceData, vertexData.byteLength + indexData.byteLength);
     const offset = add(data);
     clusterTable.set([
       cluster.primitive, cluster.producer + 1, cluster.consumer + 1, cluster.vertexCount,
-      cluster.indices.length / 3, offset, data.byteLength, vertexData.byteLength,
+      cluster.indices.length / 3, offset, data.byteLength, vertexData.byteLength, indexData.byteLength,
     ], index * CLUSTER_FIELDS);
+  });
+  // The faces back to their clusters, by buckets.
+  faceMaps.forEach((map, p) => {
+    if (!map) return;
+    const offsets = new Uint32Array(Math.ceil(map.length / FACE_BUCKET) + 1);
+    const buckets = [];
+    for (let b = 0; b * FACE_BUCKET < map.length; b += 1) {
+      const runs = [];
+      const end = Math.min(map.length, (b + 1) * FACE_BUCKET);
+      for (let f = b * FACE_BUCKET; f < end;) {
+        let length = 1;
+        while (f + length < end && map[f + length] === map[f]) length += 1;
+        runs.push(length, (map[f] + 1) >>> 0); // NO_FACE -> 0
+        f += length;
+      }
+      const sequence = Uint32Array.from(runs);
+      const encoded = encoder.encodeIndexSequence(bytesOf(sequence), sequence.length, 4);
+      const bucket = new Uint8Array(8 + encoded.byteLength);
+      new DataView(bucket.buffer).setUint32(0, sequence.length, true);
+      new DataView(bucket.buffer).setUint32(4, encoded.byteLength, true);
+      bucket.set(encoded, 8);
+      buckets.push(bucket);
+    }
+    buckets.forEach((bucket, b) => { offsets[b] = add(bucket); });
+    offsets[buckets.length] = length;
+    primitives[p].faces = { count: map.length, bucket: FACE_BUCKET, table: add(bytesOf(offsets)) };
   });
   const imageEntries = images.map((image) => ({ id: image.id, offset: add(image.data), length: image.data.byteLength, mimeType: image.mimeType }));
 
@@ -286,11 +333,22 @@ export function parseClustersHeader(bytes) {
   const start = 12 + jsonLength;
   const groupBytes = json.groupCount * GROUP_FIELDS * 4;
   const copy = (from, count, Type) => new Type(bytes.slice(from, from + count * Type.BYTES_PER_ELEMENT).buffer);
+  const fields = version === 1 ? 8 : CLUSTER_FIELDS;
+  let clusters = copy(start + groupBytes, json.clusterCount * fields, Uint32Array);
+  // Version 1: the index bytes, all that follows the vertices.
+  if (version === 1) {
+    const wide = new Uint32Array(json.clusterCount * CLUSTER_FIELDS);
+    for (let c = 0; c < json.clusterCount; c += 1) {
+      wide.set(clusters.subarray(c * 8, c * 8 + 8), c * CLUSTER_FIELDS);
+      wide[c * CLUSTER_FIELDS + 8] = clusters[c * 8 + 6] - clusters[c * 8 + 7];
+    }
+    clusters = wide;
+  }
   return {
     json,
     version,
     groups: copy(start, json.groupCount * GROUP_FIELDS, Float32Array),
-    clusters: copy(start + groupBytes, json.clusterCount * CLUSTER_FIELDS, Uint32Array),
+    clusters,
   };
 }
 
@@ -303,8 +361,9 @@ export async function readClustersHeader(read, guess = 65536) {
   return parseClustersHeader(bytes);
 }
 
-// One cluster's vertices (Float32Array, interleaved: `stride` floats each)
-// and triangles (Uint16Array) from its bytes. decoder: three's
+// One cluster's vertices (Float32Array, interleaved: `stride` floats each),
+// triangles (Uint16Array) and, for a first-level one, the faces of the full
+// mesh they are (Uint32Array, else null) from its bytes. decoder: three's
 // MeshoptDecoder (ready).
 export function decodeCluster(header, index, data, decoder) {
   const row = index * CLUSTER_FIELDS;
@@ -317,9 +376,15 @@ export function decodeCluster(header, index, data, decoder) {
   const packed = new Uint8Array(vertexCount * primitive.stride);
   decoder.decodeVertexBuffer(packed, vertexCount, primitive.stride, data.subarray(0, vertexBytes));
   const vertices = unpackVertices(primitive.attributes, packed, vertexCount);
+  const indexBytes = t[row + 8];
   const indices = new Uint16Array(indexCount);
-  decoder.decodeIndexBuffer(bytesOf(indices), indexCount, 2, data.subarray(vertexBytes));
-  return { vertices, indices, stride };
+  decoder.decodeIndexBuffer(bytesOf(indices), indexCount, 2, data.subarray(vertexBytes, vertexBytes + indexBytes));
+  let faces = null;
+  if (data.byteLength > vertexBytes + indexBytes) {
+    faces = new Uint32Array(indexCount / 3);
+    decoder.decodeIndexSequence(bytesOf(faces), faces.length, 4, data.subarray(vertexBytes + indexBytes));
+  }
+  return { vertices, indices, stride, faces };
 }
 
 // The structure the cut is chosen from: each group's inputs and outputs,
@@ -442,5 +507,56 @@ export function chooseCut(header, graph, { views, threshold, loaded, budget = In
     }),
     triangles: total,
     missing,
+  };
+}
+
+// Which clusters hold faces of the full mesh: read(offset, length) ->
+// Promise<Uint8Array> over the .onemesh, decoder: MeshoptDecoder. Returns
+// lookup(primitive, faces) -> Promise<Map(face -> cluster)> (faces without
+// a cluster left out); its tables and buckets read once each.
+export function faceLookup(header, read, decoder) {
+  const { dataOffset } = header.json;
+  const tables = new Map();
+  const buckets = new Map();
+  const tableOf = (p) => {
+    if (!tables.has(p)) {
+      const { count, bucket, table } = header.json.primitives[p].faces;
+      const entries = Math.ceil(count / bucket) + 1;
+      tables.set(p, read(dataOffset + table, entries * 4).then((bytes) => new Uint32Array(bytes.slice(0, entries * 4).buffer)));
+    }
+    return tables.get(p);
+  };
+  const bucketOf = (p, b) => {
+    const key = `${p}:${b}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, tableOf(p).then(async (offsets) => {
+        const bytes = await read(dataOffset + offsets[b], offsets[b + 1] - offsets[b]);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const count = view.getUint32(0, true);
+        const runs = new Uint32Array(count);
+        decoder.decodeIndexSequence(bytesOf(runs), count, 4, bytes.subarray(8, 8 + view.getUint32(4, true)));
+        const { bucket, count: faces } = header.json.primitives[p].faces;
+        const clusters = new Uint32Array(Math.min(bucket, faces - b * bucket));
+        let at = 0;
+        for (let i = 0; i < runs.length; i += 2) {
+          clusters.fill((runs[i + 1] - 1) >>> 0, at, at + runs[i]); // 0 -> NO_FACE
+          at += runs[i];
+        }
+        return clusters;
+      }));
+    }
+    return buckets.get(key);
+  };
+  return async (primitive, faces) => {
+    const result = new Map();
+    const info = header.json.primitives[primitive]?.faces;
+    if (!info) return result;
+    await Promise.all(faces.map(async (face) => {
+      if (!Number.isInteger(face) || face < 0 || face >= info.count) return;
+      const clusters = await bucketOf(primitive, Math.floor(face / info.bucket));
+      const cluster = clusters[face % info.bucket];
+      if (cluster !== NO_FACE) result.set(face, cluster);
+    }));
+    return result;
   };
 }
