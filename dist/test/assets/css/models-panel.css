@@ -265,6 +265,29 @@ body[data-viewer-theme="dark"] #planButton {
   letter-spacing: 0.01em;
 }
 
+/* A .one4d (The One): its gold mark and the extension, first in the
+   caption, never shortened. */
+.models-panel-item-one {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px 0 2px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #c9a227 55%, transparent);
+  background: color-mix(in srgb, #c9a227 14%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.models-panel-item-one img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
 /* Edit the metadata (owner and admins): a pencil. */
 .models-panel-edit {
   flex: none;

@@ -329,6 +329,23 @@
   grid-column: 1 / -1;
 }
 
+/* A checkbox for how the file is made (the .one4d's light first level). */
+.model-metadata-field.model-metadata-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.model-metadata-field.model-metadata-option input {
+  width: auto;
+  margin: 0;
+}
+
+.model-metadata-option .model-metadata-hint {
+  grid-column: 2;
+}
+
 .model-metadata-label {
   font-size: 12px;
   font-weight: 600;

@@ -1,7 +1,7 @@
 /* The intro page (intro.html, viewer/intro/intro.js). Always dark: the
    points glow against the night. Inter comes from the viewer's
    css/fonts.css (assets/css next to assets/intro). */
-@import "../css/fonts.css?v=d36ed045";
+@import "../css/fonts.css?v=d22b47a0";
 
 :root {
   --intro-bg: #05070d;
