@@ -33,8 +33,7 @@ class DFG3dController extends ControllerBase {
 
 	public function editEntity(?WisskiEntity $wisski_individual = NULL) {
 
-		$module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
-		$file_path = DRUPAL_ROOT . '/' . $module_path . '/viewer/viewer-settings.json';
+		$file_path = dfg_3dviewer_settings_file_path();
 
 		$file_content = file_get_contents($file_path);
 		$settings = json_decode($file_content);

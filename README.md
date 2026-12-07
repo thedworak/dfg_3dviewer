@@ -45,6 +45,7 @@ Open `http://localhost:1234` - viewer only, no conversion pipeline.
 The topics below used to live in this file; they now have their own page in [`docs/`](docs/):
 
 - [Minimal local setup, npm scripts, build/packaging, Tauri app](docs/development.md)
+- [Installing the Drupal module](docs/drupal.md) - the clone, conversion (local scripts or the worker container), the settings form and which addresses take a port
 - [Standalone Docker setup](docs/docker.md) - profiles, `scripts/docker.py`, static export, uploads/accounts, blue/green deployment (`scripts/bluegreen.sh`)
 - [Admin panel setup](docs/admin-panel.md)
 - [Server-side conversion and rendering](docs/conversion-pipeline.md) - pipeline, supported conversion inputs, script flags/env vars

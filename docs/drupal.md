@@ -1,0 +1,99 @@
+# Installing the Drupal module
+
+The repository is the Drupal module `dfg_3dviewer`: its built viewer (`dist/drupal/main`, `dist/drupal/custom`, `dist/test`) is in the repository, so a clone works without Node or a build. Models are converted by the worker container (Docker, the default and recommended way) or by local scripts.
+
+## Quick install (Docker worker, recommended)
+
+1. Clone the module into Drupal's modules folder - the folder must be called `dfg_3dviewer`:
+   ```bash
+   cd /path/to/drupal/web/modules      # or <drupal root>/modules
+   git clone <repo-url> dfg_3dviewer
+   ```
+2. Let the web server write the viewer's settings file:
+   ```bash
+   chown www-data dfg_3dviewer/dist/drupal/main/viewer-settings.json
+   ```
+3. Enable the module:
+   ```bash
+   drush en dfg_3dviewer -y
+   ```
+4. Start the conversion worker (Docker), its port open only on this host:
+   ```bash
+   cd dfg_3dviewer
+   echo 'WORKER_PORT=127.0.0.1:8080' > .env
+   docker compose up -d --build worker
+   ```
+5. Check that Drupal's host reaches it:
+   ```bash
+   curl http://localhost:8080/healthz
+   ```
+   The first build takes a while (Blender). Drupal in a container: connect it to the worker's network and use `http://worker:8080` below.
+   ```bash
+   docker network connect dfg_3dviewer_default <drupal container>
+   ```
+6. Open `/admin/config/dfg_3dviewer` and set:
+   - **Main URL** - the site's public address, e.g. `https://repository.example.org` (a port only if the site itself is served on one);
+   - **Conversion backend** - "Standalone worker container (Docker)", **Worker container URL** `http://localhost:8080` (or `http://worker:8080`);
+   - **3D model bundle**, then its **fields** from the lists;
+   - leave **Viewer assets path** empty;
+   - **Tools offered** - `all -liveLink` unless the worker's `/api/` is proxied under the site's address.
+7. In the bundle's Manage display, give the model's file field the formatter **DFG 3D Viewer**.
+8. Upload a model to an entity of the bundle and save it; follow the conversion in the log:
+   ```bash
+   drush watchdog:show --type=dfg_3dviewer
+   ```
+
+Updating later:
+```bash
+cd /path/to/drupal/web/modules/dfg_3dviewer
+git pull
+docker compose up -d --build worker
+drush cr
+```
+If `git pull` refuses because the form changed `viewer-settings.json`, run `git checkout -- dist/drupal/main/viewer-settings.json`, pull, then save the settings form again (the form's values are kept in Drupal and written back).
+
+The same steps, with this site's paths filled in, are on the module's help page in Drupal (`/admin/help/dfg_3dviewer`, with the Help module on), linked from the settings form. The sections below explain each step.
+
+## 1. The module
+
+```bash
+cd <drupal root>/modules          # or web/modules in a Composer project
+git clone <repo-url> dfg_3dviewer # the folder must be called dfg_3dviewer
+drush en dfg_3dviewer             # or Extend in the admin
+```
+
+- In `modules/dfg_3dviewer` the pages use `dist/drupal/main` (the default). In `modules/custom/dfg_3dviewer`, add `$settings['dfg_env'] = 'drupal_custom';` to `settings.php` (or `settings.local.php`): the pages then use `dist/drupal/custom`, built for that place (`npm run build:drupal:custom`).
+- The web server must be able to write the build's `viewer-settings.json` (`dist/drupal/main/viewer-settings.json`, or `dist/drupal/custom/...`): the settings form writes the viewer's settings there, and the viewer reads it on every page. The file is in the repository, so `git pull` refuses to overwrite it once the form has changed it and the repository has too: `git checkout` the file, pull, then save the form again: the form's values are kept in Drupal and written back.
+
+## 2. Conversion
+
+An uploaded model is converted to GLB and its views (thumbnails) are rendered by one of:
+
+- **The worker container** (recommended, the default of a new install): no Blender or Python next to Drupal. Start only the worker:
+
+  ```bash
+  cd modules/dfg_3dviewer        # any clone of the repository will do
+  docker compose up -d --build worker
+  ```
+
+  The viewer services of `docker-compose.yml` (`:3000`-`:3002`) are the standalone viewer and are not needed for Drupal. Keep `WORKER_AUTH_MODE` off (the default; `.env.example` turns it on for a public worker - do not copy it here): the module does not log in to the worker. Publish the worker's port only where Drupal reaches it, e.g. `WORKER_PORT=127.0.0.1:8080` in `.env` ([docker.md](docker.md), [worker/README.md](../worker/README.md)).
+- **Local scripts**: `scripts/convert.py` and `scripts/render_thumbnails.py` on the Drupal server, which needs Python and Blender ([conversion-pipeline.md](conversion-pipeline.md)). An install from before the worker existed keeps using them until the form says otherwise.
+
+Saving an entity with a new file queues it (`dfg_3dviewer_convert`) and starts a runner in the background with `drush` (vendor/bin/drush or on the PATH); Drupal's cron also works through the queue.
+
+## 3. The settings form
+
+`/admin/config/dfg_3dviewer`. The addresses are of two kinds:
+
+| Field | Whose address | Port |
+|---|---|---|
+| Main URL, Metadata URL, JSON export base URL, Model files base URL | the site as the visitors' browsers reach it | only when the site itself is served on one (`http://localhost:8081` in development); a site behind a proxy on 80/443: none |
+| Worker container URL | the worker as the Drupal server reaches it | the worker's: `http://localhost:8080` (Drupal on the same host, the port published), `http://worker:8080` (Drupal in a container on the worker's Docker network: the container's port, not the published one), `https://worker.example.org` (behind a reverse proxy: none) |
+
+The visitors' browsers never call the worker: what it converts is copied into Drupal's files. The viewer's tools that ask the worker in the browser (live link, AI) need the worker's `/api/` under the site's own address (a reverse proxy rule); without one leave them out: `all -liveLink` in "Tools offered".
+
+Leave "Viewer assets path" empty: it is worked out from where the module is installed. Choose the 3D model bundle and its fields from the lists ([viewer-settings.md](viewer-settings.md) for what the viewer settings do).
+
+## 4. The field
+
+In the bundle's Manage display, give the model's file field the formatter "DFG 3D Viewer": it shows the converted file from the "Viewer file" field when there is one, and renders the element the viewer starts in, with the form's Container ID.

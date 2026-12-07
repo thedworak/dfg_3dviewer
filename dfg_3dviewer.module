@@ -639,11 +639,53 @@ function dfg_3dviewer_load_last_file_id(string $entity_type, string $entity_id):
 /**
  * Implements hook_help().
  */
+/**
+ * Implements hook_help(): the install steps (docs/drupal.md in short) on
+ * /admin/help/dfg_3dviewer, and a pointer to them on the settings form.
+ */
 function dfg_3dviewer_help($route_name, RouteMatchInterface $route_match) {
   switch ($route_name) {
-    case 'help.page.wisski_iip_image':
-      return '<p>' . t('This is the WissKI module for the integration ' .
-        'of IIP (https://iipimage.sourceforge.io/).') . '</p>';
+    case 'help.page.dfg_3dviewer':
+      $form_url = Url::fromRoute('dfg_3dviewer.config_menu')->toString();
+      $module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
+      // Absolute: the commands work from any folder.
+      $module_dir = DRUPAL_ROOT . '/' . $module_path;
+      $settings_file = $module_dir . '/' . dfg_3dviewer_build_dir() . '/viewer-settings.json';
+      $code = fn(string $text) => '<pre><code>' . htmlspecialchars($text) . '</code></pre>';
+
+      $output = '<h2>' . t('About') . '</h2>';
+      $output .= '<p>' . t('Shows 3D models of an entity (WissKI or node) in the DFG 3D Viewer and converts uploaded models to GLB with thumbnails. Conversion runs in the worker container (Docker, recommended) or in local scripts with Python and Blender.') . '</p>';
+
+      $output .= '<h2>' . t('Install (Docker worker, recommended)') . '</h2><ol>';
+      $output .= '<li>' . t('Clone the module into the modules folder; the folder must be called <code>dfg_3dviewer</code>:') . $code("cd " . dirname($module_dir) . "\ngit clone <repo-url> dfg_3dviewer") . '</li>';
+      $output .= '<li>' . t('Let the web server write the viewer&apos;s settings file:') . $code('chown www-data ' . $settings_file) . '</li>';
+      $output .= '<li>' . t('Enable the module:') . $code('drush en dfg_3dviewer -y') . '</li>';
+      $output .= '<li>' . t('Start the conversion worker, its port open only on this host (do not copy <code>.env.example</code>: it turns on worker logins, which the module does not use):') . $code("cd " . $module_dir . "\necho 'WORKER_PORT=127.0.0.1:8080' > .env\ndocker compose up -d --build worker") . '</li>';
+      $output .= '<li>' . t('Check that this host reaches it (the first build takes a while):') . $code('curl http://localhost:8080/healthz') . t('Drupal in a container: connect it to the worker&apos;s network and use <code>http://worker:8080</code> below.') . $code('docker network connect dfg_3dviewer_default <drupal container>') . '</li>';
+      $output .= '<li>' . t('In the <a href=":form">settings form</a> set:', [':form' => $form_url]) . '<ul>'
+        . '<li>' . t('<strong>Main URL</strong>: the site&apos;s public address, e.g. <code>https://repository.example.org</code>; a port only if the site itself is served on one.') . '</li>'
+        . '<li>' . t('<strong>Conversion backend</strong>: the worker container, <strong>Worker container URL</strong> <code>http://localhost:8080</code> (or <code>http://worker:8080</code>): the worker as this server reaches it.') . '</li>'
+        . '<li>' . t('<strong>3D model bundle</strong>, then its <strong>fields</strong> from the lists.') . '</li>'
+        . '<li>' . t('<strong>Viewer assets path</strong>: leave it empty.') . '</li>'
+        . '<li>' . t('<strong>Tools offered</strong>: <code>all -liveLink</code>, unless the worker&apos;s <code>/api/</code> is proxied under the site&apos;s address.') . '</li>'
+        . '</ul></li>';
+      $output .= '<li>' . t('In the bundle&apos;s Manage display, give the model&apos;s file field the formatter <strong>DFG 3D Viewer</strong>.') . '</li>';
+      $output .= '<li>' . t('Upload a model to an entity of the bundle and save it; follow the conversion in the log:') . $code('drush watchdog:show --type=dfg_3dviewer') . '</li>';
+      $output .= '</ol>';
+
+      $output .= '<h2>' . t('Update') . '</h2>';
+      $output .= $code("cd " . $module_dir . "\ngit pull\ndocker compose up -d --build worker\ndrush cr");
+      $output .= '<p>' . t('If <code>git pull</code> refuses because the settings form changed <code>@file</code>, run <code>git checkout -- @file</code>, pull, then save the settings form again: its values are kept in Drupal and written back.', ['@file' => dfg_3dviewer_build_dir() . '/viewer-settings.json']) . '</p>';
+
+      $output .= '<h2>' . t('More') . '</h2>';
+      $output .= '<p>' . t('In the module&apos;s folder: <code>docs/drupal.md</code> (installing, addresses and ports, local scripts), <code>docs/viewer-settings.md</code> (every viewer setting and tool name), <code>worker/README.md</code> (the worker).') . '</p>';
+      return $output;
+
+    case 'dfg_3dviewer.config_menu':
+      if (!\Drupal::moduleHandler()->moduleExists('help')) {
+        return '<p>' . t('First install? See docs/drupal.md in the module&apos;s folder.') . '</p>';
+      }
+      return '<p>' . t('First install? The steps are on the <a href=":help">help page</a>.', [':help' => Url::fromRoute('help.page', ['name' => 'dfg_3dviewer'])->toString()]) . '</p>';
   }
 }
 
@@ -1243,6 +1285,38 @@ function dfg_3dviewer_get_library(): string {
   }
 
   return $map[$env] ?? $map['drupal'];
+}
+
+/**
+ * The build the pages use, as a folder of the module: dist/drupal/main,
+ * dist/drupal/custom or dist/test (the library dfg_3dviewer_get_library()
+ * picks).
+ */
+function dfg_3dviewer_build_dir(): string {
+  return match (dfg_3dviewer_get_env()) {
+    'test' => 'dist/test',
+    'drupal_custom' => 'dist/drupal/custom',
+    default => 'dist/drupal/main',
+  };
+}
+
+/**
+ * The viewer-settings.json the viewer reads: the one next to the build's
+ * dfg_3dviewer-module.js (viewer/viewer-settings.js).
+ */
+function dfg_3dviewer_settings_file_path(): string {
+  $module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
+  return DRUPAL_ROOT . '/' . $module_path . '/' . dfg_3dviewer_build_dir() . '/viewer-settings.json';
+}
+
+/**
+ * The address of the build's assets (decoders, environment maps, workers)
+ * on this site: the viewer's baseModulePath when none is set.
+ */
+function dfg_3dviewer_default_assets_path(): string {
+  $module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
+  $base = rtrim((string) \Drupal::request()->getBasePath(), '/');
+  return $base . '/' . $module_path . '/' . dfg_3dviewer_build_dir() . '/assets';
 }
 
 function dfg_3dviewer_get_env(): string {

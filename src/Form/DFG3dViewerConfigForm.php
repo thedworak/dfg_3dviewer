@@ -224,11 +224,11 @@ class DFG3dViewerConfigForm extends FormBase {
   }
 
   /**
-   * The module's viewer/viewer-settings.json, and its path.
+   * The viewer-settings.json the viewer reads (next to the build the pages
+   * use), and its path.
    */
   protected function settingsFilePath(): string {
-    $module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
-    return DRUPAL_ROOT . '/' . $module_path . '/viewer/viewer-settings.json';
+    return dfg_3dviewer_settings_file_path();
   }
 
   protected function readSettingsFile(): array {
@@ -330,7 +330,7 @@ class DFG3dViewerConfigForm extends FormBase {
 
 	$form['intro'] = [
 		'#type' => 'markup',
-		'#markup' => '<p>' . $this->t('Saving writes these settings to the module&apos;s <code>viewer/viewer-settings.json</code>, which the viewer reads on every page. Settings the form does not manage stay in that file. See docs/viewer-settings.md.') . '</p>',
+		'#markup' => '<p>' . $this->t('Saving writes these settings to <code>@file</code> in the module, which the viewer reads on every page (the web server needs write access to it). Settings the form does not manage stay in that file. See docs/viewer-settings.md.', ['@file' => dfg_3dviewer_build_dir() . '/viewer-settings.json']) . '</p>',
 	];
 
 	// Addresses.
@@ -372,9 +372,9 @@ class DFG3dViewerConfigForm extends FormBase {
 	$form['urls']['dfg_3dviewer_base_module_path'] = [
 		'#default_value' => $default_settings['base_module_path'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Viewer files path'),
-		'#required' => TRUE,
-		'#description' => $this->t('The path the viewer&apos;s own files (scripts, environment maps, decoders) are served under, e.g. <code>/modules/dfg_3dviewer/viewer</code>. A full URL is reduced to its path on saving.'),
+		'#title' => $this->t('Viewer assets path'),
+		'#required' => FALSE,
+		'#description' => $this->t('Optional. The path the viewer&apos;s own files (decoders, environment maps, workers) are served under: the build&apos;s <code>assets</code> folder, here <code>@path</code>. Empty: that path, worked out from where the module is installed. A full URL is reduced to its path on saving.', ['@path' => dfg_3dviewer_default_assets_path()]),
 	];
 
 	// WissKI entity and fields.
@@ -621,11 +621,11 @@ class DFG3dViewerConfigForm extends FormBase {
 		'#default_value' => $default_settings['conversion_backend'],
 		'#type' => 'select',
 		'#options' => [
-			'local' => $this->t('Local scripts (scripts/convert.py + render_thumbnails.py, requires Blender on this host)'),
-			'docker' => $this->t('Standalone worker container (Docker)'),
+			'docker' => $this->t('Standalone worker container (Docker) - recommended'),
+			'local' => $this->t('Local scripts (scripts/convert.py + render_thumbnails.py, requires Python and Blender on this host)'),
 		],
 		'#title' => $this->t('Conversion backend'),
-		'#description' => $this->t('Where an uploaded model is converted to GLB and its thumbnails rendered: the module&apos;s scripts on this host (Python and Blender installed here), or the standalone worker container over HTTP (worker/README.md, docs/docker.md). Conversions run in the queue <code>dfg_3dviewer_convert</code>.'),
+		'#description' => $this->t('Where an uploaded model is converted to GLB and its thumbnails rendered: the module&apos;s scripts on this host (Python and Blender installed here), or the standalone worker container over HTTP (<code>docker compose up -d --build worker</code> in the module&apos;s folder; docs/drupal.md). Conversions run in the queue <code>dfg_3dviewer_convert</code>.'),
     ];
 
 	$form['backend_wrapper']['dfg_3dviewer_worker_url'] = [
@@ -735,6 +735,16 @@ class DFG3dViewerConfigForm extends FormBase {
 		if (!preg_match('/^[A-Za-z][\w:.-]*$/', trim((string) $form_state->getValue('dfg_3dviewer_container')))) {
 			$form_state->setErrorByName('dfg_3dviewer_container', $this->t('An HTML ID: a letter, then letters, digits, "-", "_", ":" or ".".'));
 		}
+		// The assets path must be a folder of this site (the old default,
+		// <module>/viewer, is not the build's assets).
+		$assets = $this->normalizeBaseModulePath((string) $form_state->getValue('dfg_3dviewer_base_module_path'));
+		if ($assets !== '') {
+			$base = rtrim((string) \Drupal::request()->getBasePath(), '/');
+			$relative = ($base !== '' && str_starts_with($assets, $base . '/')) ? substr($assets, strlen($base)) : $assets;
+			if (!is_dir(DRUPAL_ROOT . $relative) || !file_exists(DRUPAL_ROOT . $relative . '/css/viewer.css')) {
+				$form_state->setErrorByName('dfg_3dviewer_base_module_path', $this->t('No viewer build at @path. Leave it empty for @default.', ['@path' => $assets, '@default' => dfg_3dviewer_default_assets_path()]));
+			}
+		}
 		if (trim((string) $form_state->getValue('dfg_3dviewer_tools')) === '') {
 			$form_state->setValue('dfg_3dviewer_tools', 'all');
 		}
@@ -812,7 +822,7 @@ class DFG3dViewerConfigForm extends FormBase {
 		'mainUrl' => $new_vals['dfg_3dviewer_main_url'],
 		'metadataUrl' => $new_vals['dfg_3dviewer_metadata_url'],
 		'jsonExportBaseUrl' => $new_vals['dfg_3dviewer_json_export_base_url'],
-		'baseModulePath' => $normalized_base_module_path,
+		'baseModulePath' => $normalized_base_module_path !== '' ? $normalized_base_module_path : dfg_3dviewer_default_assets_path(),
 		'entity' => [
 			'bundle' => $new_vals['dfg_3dviewer_entitybundle'],
 			'fieldDf' => $new_vals['dfg_3dviewer_field_df'],
@@ -894,7 +904,7 @@ class DFG3dViewerConfigForm extends FormBase {
 		$this->messenger()->addError($this->t('The settings are saved in Drupal, but @file could not be written: the web server needs write access to it. The viewer still reads the old file.', ['@file' => $file_path]));
 	}
 	else {
-		$this->messenger()->addStatus($this->t('DFG 3D Viewer settings saved, also to viewer/viewer-settings.json.'));
+		$this->messenger()->addStatus($this->t('DFG 3D Viewer settings saved, also to @file.', ['@file' => dfg_3dviewer_build_dir() . '/viewer-settings.json']));
 	}
     $form_state->setRedirect('system.admin_config');
   }

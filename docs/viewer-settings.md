@@ -4,7 +4,7 @@ The viewer loads configuration from `viewer-settings.json` at runtime.
 
 > AIM3D manifests can now carry these settings themselves (see `viewer/manifesto/AIM3DViewer-schema.md`, "Deployment settings" and "Precedence"). Values defined in the manifest override `viewer-settings.json`; the file stays the fallback for manifests that omit them and for `entity.metadata.*`, which locates the manifest. `viewer.lightweight` and `viewer.editor` are also read from the manifest at startup when it is the configured metadata source.
 
-The example template is located at `viewer/viewer-settings-example.json`.
+The example template is located at `viewer/viewer-settings-example.json`. In Drupal the viewer reads the `viewer-settings.json` next to the build it uses (`dist/drupal/main/viewer-settings.json`), which the module's settings form writes ([drupal.md](drupal.md)).
 
 ## Main settings
 
