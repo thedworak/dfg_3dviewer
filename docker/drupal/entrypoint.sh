@@ -1,6 +1,9 @@
 #!/bin/sh
 # Installs the site once (SQLite in the sites volume), enables the module and
-# configures it (setup.php), then starts Apache.
+# configures it (setup.php), then starts Apache. On every start, for a viewer
+# rebuilt (pnpm run build:drupal) or a module updated in the checkout: the
+# caches cleared (pages kept the old markup, the browsers the old script) and
+# the settings saved again to viewer-settings.json.
 set -e
 cd /opt/drupal
 
@@ -14,6 +17,8 @@ if [ ! -f web/sites/default/settings.php ] || ! drush status --field=bootstrap 2
   drush php:script /opt/drupal-kit/setup.php
   drush cr
 fi
+drush cr
+drush php:script /opt/drupal-kit/resave.php || echo "drupal-kit: the settings were not saved again, see above" >&2
 chown -R www-data:www-data web/sites/default/files
 # The settings form (run by Apache) writes the viewer's settings file in the
 # mounted module.

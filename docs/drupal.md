@@ -50,6 +50,7 @@ git pull
 docker compose up -d --build worker
 drush cr
 ```
+Do not leave out `drush cr` after a pull or a rebuilt viewer: until then the pages keep the field formatter's old markup and the browsers the old viewer script.
 If `git pull` refuses because the form changed `viewer-settings.json`, run `git checkout -- dist/drupal/main/viewer-settings.json`, pull, then save the settings form again (the form's values are kept in Drupal and written back).
 
 The same steps, with this site's paths filled in, are on the module's help page in Drupal (`/admin/help/dfg_3dviewer`, with the Help module on), linked from the settings form. The sections below explain each step.
@@ -80,7 +81,7 @@ Add a 3D model at `/node/add/model_3d`: a GLB is shown as it is, another format 
 
 Notes:
 
-- The site uses the checkout's built viewer (`dist/drupal/main`). After changing the viewer, rebuild it (`pnpm run build:drupal`) and restart the container (`docker compose --profile drupal restart drupal`): the build replaces `viewer-settings.json`, and the start gives it back to the web server. Then save the settings form once, or the viewer reads the build's default settings.
+- The site uses the checkout's built viewer (`dist/drupal/main`). After rebuilding it (`pnpm run build:drupal`) or pulling a new version, restart the container: `docker compose --profile drupal restart drupal` (`up -d --build` alone does not restart it when its image has not changed). Each start clears Drupal's caches - without that the pages keep the field formatter's old markup and the browsers the old viewer script - and saves the settings form again, writing `viewer-settings.json` from the settings Drupal keeps.
 - The form writes the checkout's `dist/drupal/main/viewer-settings.json`: `git checkout` it before committing.
 - Start from scratch: `docker compose --profile drupal down -v` (it also removes the worker's volumes).
 
