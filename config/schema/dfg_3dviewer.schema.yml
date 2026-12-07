@@ -32,6 +32,9 @@ dfg_3dviewer.settings:
     dfg_3dviewer_gallery_build:
       type: boolean
       label: 'Show the views from the page image field'
+    dfg_3dviewer_height:
+      type: string
+      label: 'Height of the viewer on the page (a CSS length, e.g. 60vh)'
     dfg_3dviewer_gallery_position:
       type: string
       label: 'Where the views show (right or top)'

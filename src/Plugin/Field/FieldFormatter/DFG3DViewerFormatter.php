@@ -70,11 +70,7 @@ class DFG3DViewerFormatter extends FileFormatterBase {
         );
 
         foreach($derivative_paths as $delta => $resolved_path) {
-          $elements[$delta] = array(
-            '#type' => 'html_tag',
-            '#tag' => 'p',
-            '#attributes' => array('id' => $this->containerId(), '3d' => $resolved_path),
-          );        
+          $elements[$delta] = $this->viewerElement($resolved_path);
         }
       } else {
 
@@ -116,11 +112,7 @@ class DFG3DViewerFormatter extends FileFormatterBase {
               : $absolute_path;
           }
 
-          $elements[$delta] = array(
-            '#type' => 'html_tag',
-            '#tag' => 'p',
-            '#attributes' => array('id' => $this->containerId(), '3d' => $override_basenamespace),
-          );
+          $elements[$delta] = $this->viewerElement($override_basenamespace);
         }
       }
 
@@ -263,6 +255,34 @@ class DFG3DViewerFormatter extends FileFormatterBase {
       return '';
     }
   
+  /**
+   * The element the viewer starts in, for the model at $path. With a height
+   * in the settings (Viewer height, 60vh by default) it is wrapped in a
+   * .viewer-wrapper of that height: the viewer's container fills it (100%),
+   * and its canvas the container.
+   */
+  protected function viewerElement(string $path): array {
+    $element = [
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#attributes' => ['id' => $this->containerId(), '3d' => $path],
+      // The container ID and the height come from the settings.
+      '#cache' => ['tags' => ['config:dfg_3dviewer.settings']],
+    ];
+    $height = dfg_3dviewer_height();
+    if ($height === '') {
+      return $element;
+    }
+    return [
+      '#type' => 'container',
+      '#attributes' => [
+        'class' => ['viewer-wrapper', 'dfg-3dviewer-sized'],
+        'style' => 'height: ' . $height,
+      ],
+      'viewer' => $element,
+    ];
+  }
+
   /**
    * The ID of the viewer's element: the module settings' Container ID.
    */

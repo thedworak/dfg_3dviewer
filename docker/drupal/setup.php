@@ -127,6 +127,7 @@ $values = [
   // A checkbox left out by a programmatic submit is NULL: 0 would tick it.
   'dfg_3dviewer_lightweight' => NULL,
   'dfg_3dviewer_container' => 'DFG_3DViewer',
+  'dfg_3dviewer_height' => '60vh',
   'dfg_3dviewer_scale_container_x' => '1',
   'dfg_3dviewer_scale_container_y' => '1',
   'dfg_3dviewer_ground' => '',

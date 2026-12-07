@@ -12,6 +12,32 @@ use Symfony\Component\Process\Process;
 use Drupal\Core\Site\Settings;
 use Drupal\dfg_3dviewer\ModelFormatManager;
 
+/**
+ * The viewer's height on the page when the settings form has not set one.
+ */
+const DFG_3DVIEWER_DEFAULT_HEIGHT = '60vh';
+
+/**
+ * A height for the viewer, as CSS: a number above 0 and a unit, or '' when
+ * $value is not one ('' too for an empty value).
+ */
+function dfg_3dviewer_css_height(string $value): string {
+  $value = strtolower(str_replace(',', '.', trim($value)));
+  if (!preg_match('/^(\d+(?:\.\d+)?)(px|vh|svh|dvh|lvh|rem|em)$/', $value, $m) || (float) $m[1] <= 0) {
+    return '';
+  }
+  return $value;
+}
+
+/**
+ * The viewer's height from the settings: the form's value, the default when
+ * it was never saved, '' when it was saved empty (the theme decides).
+ */
+function dfg_3dviewer_height(): string {
+  $height = \Drupal::config('dfg_3dviewer.settings')->get('dfg_3dviewer_height');
+  return $height === NULL ? DFG_3DVIEWER_DEFAULT_HEIGHT : dfg_3dviewer_css_height((string) $height);
+}
+
 function dfg_3dviewer_config(): array {
   static $cfg;
 

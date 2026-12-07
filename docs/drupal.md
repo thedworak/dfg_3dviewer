@@ -129,6 +129,8 @@ Saving an entity with a new file queues it (`dfg_3dviewer_convert`) and starts a
 
 The visitors' browsers never call the worker: what it converts is copied into Drupal's files. The viewer's tools that ask the worker in the browser (live link, AI) need the worker's `/api/` under the site's own address (a reverse proxy rule); without one leave them out: `all -liveLink` in "Tools offered".
 
+"Viewer height" is the height of the viewer the field formatter shows: a CSS length, `60vh` (60% of the window's height) by default, or e.g. `600px`; empty leaves it to the theme (at least 300 px).
+
 Leave "Viewer assets path" empty: it is worked out from where the module is installed. Choose the 3D model bundle and its fields from the lists ([viewer-settings.md](viewer-settings.md) for what the viewer settings do).
 
 ## 4. The field

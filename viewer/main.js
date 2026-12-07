@@ -2394,6 +2394,24 @@ export const Viewer = {
     return toThreeColor(input);
   },
 
+  // Drupal's file field (the viewer's field formatter) is given room for the
+  // canvas. Not when it is the container's own parent - one value, the label
+  // hidden (Olivero): the container is 100% of its height, the canvas the
+  // container's, so each resize made all three 10% taller, without end.
+  syncFileFieldHeight(canvasHeight) {
+    const field = this.fileElement?.[0];
+    if (!field || !Number.isFinite(canvasHeight)) return;
+    if (field === core.container?.parentElement) {
+      field.style.removeProperty("height");
+      return;
+    }
+    // The page sized the viewer (Drupal's "Viewer height": a .viewer-wrapper
+    // with its own height): the canvas's height, no more - it is the
+    // wrapper's, or taller with a height factor above 1.
+    const sized = core.viewerWrapper !== field && core.viewerWrapper?.style.height;
+    field.style.height = `${canvasHeight * (sized ? 1 : 1.1)}px`;
+  },
+
   getWrapperSize() {
     return getWrapperSize(this);
   },
@@ -2484,11 +2502,7 @@ export const Viewer = {
     }
 
     // optional wrapper sync
-    if (
-      Viewer.fileElement && Viewer.fileElement.length > 0
-    ) {
-      Viewer.fileElement[0].style.height = `${effectiveHeight * 1.1}px`;
-    }
+    Viewer.syncFileFieldHeight(effectiveHeight);
 
     // camera
     if (core.camera.isOrthographicCamera) {
@@ -4376,9 +4390,7 @@ export const Viewer = {
         core.guiContainer.style.maxHeight = `${Viewer.rect.height - 20}px`;
 
         Viewer.fileElement = document.getElementsByClassName("field--type-file");
-        if (Viewer.fileElement.length > 0) {
-          Viewer.fileElement[0].style.height = core.CONFIG.viewer.canvasDimensions.y * 1.1 + "px";
-        }
+        Viewer.syncFileFieldHeight(core.CONFIG.viewer.canvasDimensions.y);
 
         // Gallery is (re)built once the initial model load below has
         // actually finished - see the buildGallery() call after that

@@ -72,6 +72,18 @@ test('a model uploaded through Drupal is shown by the viewer with the tools of t
   // The entity's ID on the container (entity_id_uri /node/(\d+), attribute data-node-id).
   await expect(viewer).toHaveAttribute('data-node-id', /^\d+$/);
 
+  // Styled: the viewer's stylesheet came through Drupal's CSS aggregation
+  // (an @import it could not read left it unstyled).
+  await expect(page.locator('#MainCanvas')).toHaveCSS('position', 'absolute');
+  // Its size holds: the file field it sits in, sized from the canvas, used to
+  // make the canvas taller on every resize.
+  const canvasHeight = () => page.locator('#MainCanvas').evaluate((el) => el.clientHeight);
+  const first = await canvasHeight();
+  await page.waitForTimeout(3000);
+  expect(await canvasHeight()).toBe(first);
+  // "Viewer height", 60vh by default: 60% of the window's height.
+  expect(first).toBe(Math.round(page.viewportSize()!.height * 0.6));
+
   expect(problems).toEqual([]);
 });
 
@@ -89,6 +101,35 @@ test('the settings form writes what the viewer reads: a tool taken away leaves t
   await expect(page.locator('#viewerEditorToolbar [data-tool="ruler"]')).toHaveCount(0);
 
   await setTools(page, 'all -liveLink');
+});
+
+test('the viewer height of the settings sizes the viewer, and empty leaves it to the theme', async ({ page }) => {
+  await logIn(page);
+  const setHeight = (height: string) => saveSettings(page, async () => {
+    await page.fill('#edit-dfg-3dviewer-height', height);
+  });
+  const canvasHeight = async () => {
+    await page.goto('/node/1');
+    await waitForViewer(page);
+    await page.waitForTimeout(1000);
+    return page.locator('#MainCanvas').evaluate((el) => el.clientHeight);
+  };
+
+  await setHeight('620px');
+  expect(await canvasHeight()).toBe(620);
+
+  await setHeight('');
+  // The theme's: the container's min-height.
+  expect(await canvasHeight()).toBe(300);
+
+  // Not a CSS length: the form says so and keeps the saved value.
+  await page.goto('/admin/config/dfg_3dviewer');
+  await page.fill('#edit-dfg-3dviewer-height', '60 percent');
+  await page.click('#edit-submit');
+  await expect(page.locator('.messages--error')).toContainText('A CSS length');
+
+  await setHeight('60vh');
+  expect(await canvasHeight()).toBe(Math.round(page.viewportSize()!.height * 0.6));
 });
 
 test('the settings form lists the bundles and their fields, and reloads the fields for another bundle', async ({ page }) => {

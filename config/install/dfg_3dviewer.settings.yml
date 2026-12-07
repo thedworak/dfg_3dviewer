@@ -30,3 +30,4 @@ dfg_3dviewer_ground: ""
 dfg_3dviewer_background: ""
 dfg_3dviewer_gallery_build: true
 dfg_3dviewer_gallery_position: "right"
+dfg_3dviewer_height: "60vh"

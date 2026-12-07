@@ -298,6 +298,7 @@ class DFG3dViewerConfigForm extends FormBase {
       'json_export_base_url' => $default_config->get('dfg_3dviewer_json_export_base_url') ?? $default_config->get('json_export_base_url'),
       'basenamespace' => $default_config->get('dfg_3dviewer_basenamespace'),
       'container' => $default_config->get('dfg_3dviewer_container'),
+      'height' => $default_config->get('dfg_3dviewer_height') ?? DFG_3DVIEWER_DEFAULT_HEIGHT,
       'lightweight' => $default_config->get('dfg_3dviewer_lightweight'),
       'scale_container_x' => $default_config->get('dfg_3dviewer_scale_container_x'),
       'scale_container_y' => $default_config->get('dfg_3dviewer_scale_container_y'),
@@ -478,6 +479,14 @@ class DFG3dViewerConfigForm extends FormBase {
 		'#title' => $this->t('Container ID'),
 		'#required' => TRUE,
 		'#description' => $this->t('HTML ID of the element the viewer starts in. The 3D viewer field formatter renders the element with this ID; a page or theme that adds its own element must use the same ID. Default <code>DFG_3DViewer</code>.'),
+	];
+
+	$form['page']['dfg_3dviewer_height'] = [
+		'#default_value' => $default_settings['height'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Viewer height'),
+		'#size' => 12,
+		'#description' => $this->t('Height of the viewer the 3D viewer field formatter shows: a CSS length, e.g. <code>60vh</code> (60% of the window&apos;s height, the default), <code>600px</code>, <code>40rem</code>. Empty: the height the theme gives it (at least 300 px). A page or theme that adds its own element sizes it itself.'),
 	];
 
 	$form['page']['scale_wrapper'] = [
@@ -728,6 +737,13 @@ class DFG3dViewerConfigForm extends FormBase {
 				$form_state->setValue($field, $value);
 			}
 		}
+		$height = strtolower(str_replace(',', '.', trim((string) $form_state->getValue('dfg_3dviewer_height'))));
+		if ($height !== '' && dfg_3dviewer_css_height($height) === '') {
+			$form_state->setErrorByName('dfg_3dviewer_height', $this->t('A CSS length: a number above 0 and a unit, px, vh, svh, dvh, lvh, rem or em, e.g. 60vh or 600px.'));
+		}
+		else {
+			$form_state->setValue('dfg_3dviewer_height', $height);
+		}
 		$pattern = (string) $form_state->getValue('dfg_3dviewer_entity_id_uri');
 		if ($pattern !== '' && @preg_match('~' . str_replace('~', '\~', $pattern) . '~', '') === FALSE) {
 			$form_state->setErrorByName('dfg_3dviewer_entity_id_uri', $this->t('Not a valid regular expression.'));
@@ -786,6 +802,7 @@ class DFG3dViewerConfigForm extends FormBase {
     $settings->set('dfg_3dviewer_json_export_base_url', $new_vals['dfg_3dviewer_json_export_base_url']);
     $settings->set('dfg_3dviewer_entitybundle', $new_vals['dfg_3dviewer_entitybundle']);
     $settings->set('dfg_3dviewer_container', $new_vals['dfg_3dviewer_container']);
+    $settings->set('dfg_3dviewer_height', (string) $new_vals['dfg_3dviewer_height']);
     $settings->set('dfg_3dviewer_viewer_file_upload', $new_vals['dfg_3dviewer_viewer_file_upload']);
     $settings->set('dfg_3dviewer_viewer_file_name', $new_vals['dfg_3dviewer_viewer_file_name']);
     $settings->set('dfg_3dviewer_api_3d_file_field', $new_vals['dfg_3dviewer_api_3d_file_field']);

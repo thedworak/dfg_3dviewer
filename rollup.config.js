@@ -231,8 +231,53 @@ function stampEntryVersion(html) {
     .replace(/(href=["'])(assets\/(?:css|intro)\/[^"'?]+\.css)(["'])/g, `$1$2${versionQuery}$3`);
 }
 
-// viewer.css (the stylesheet Drupal loads, with its own cache query) pulls
-// in the others with @import - those URLs get the build id as well.
+// viewer.css is the stylesheet Drupal loads (dfg_3dviewer.libraries.yml),
+// with its own cache query. Drupal's CSS aggregation inlines an @import by
+// reading the file from disk: "./main.css?v=<build>" is no file, so the
+// viewer got no styles at all (its canvas, sized from an unstyled container,
+// then grew without end). So it is made one file, its @imports (and theirs)
+// written in, each once, url()s kept pointing where they did.
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?[^;]*;/g;
+
+async function inlineCssImports(file, seen = new Set()) {
+  const resolved = path.resolve(file);
+  if (seen.has(resolved)) return '';
+  seen.add(resolved);
+  const css = await fs.readFile(resolved, 'utf8');
+  const parts = [];
+  let last = 0;
+  for (const match of css.matchAll(CSS_IMPORT)) {
+    parts.push(css.slice(last, match.index));
+    last = match.index + match[0].length;
+    const target = match[1];
+    if (/^[a-z]+:|^\/\//i.test(target)) {
+      parts.push(match[0]);
+      continue;
+    }
+    const child = path.resolve(path.dirname(resolved), target.split('?')[0]);
+    let inlined = await inlineCssImports(child, seen);
+    const relDir = path.relative(path.dirname(resolved), path.dirname(child)).split(path.sep).join('/');
+    if (relDir) {
+      inlined = inlined.replace(/url\(\s*(["']?)(?![a-z]+:|\/|#)([^"')]+)\1\s*\)/gi,
+        (_, quote, url) => `url(${quote}${path.posix.normalize(`${relDir}/${url}`)}${quote})`);
+    }
+    parts.push(inlined);
+  }
+  parts.push(css.slice(last));
+  return parts.join('');
+}
+
+async function flattenCssFile(file) {
+  try {
+    await fs.access(file);
+  } catch {
+    return;
+  }
+  await fs.writeFile(file, await inlineCssImports(file));
+}
+
+// The other stylesheets @import theirs (index.html's main.css...): those
+// URLs get the build id.
 async function stampCssImports(file) {
   let css;
   try {
@@ -262,8 +307,8 @@ async function stampCssImportsIn(dir) {
 }
 
 // Minified builds (IS_PROD=true or MINIFY=true) minify the stylesheets
-// they copy, file by file: the @import chain stays (Drupal loads
-// viewer.css, which imports the rest), so do this after stampCssImports.
+// they copy, file by file (viewer.css is one already; the others keep
+// their @imports), so do this after stampCssImports.
 // Already minified files (*.min.css) are left alone; one lightningcss
 // cannot parse is copied as it is.
 async function minifyCssTree(dir) {
@@ -440,6 +485,7 @@ function copyBuildAssets() {
       // stamped there) @imports viewer-tools.css, menu-toolbar.css...; left
       // without the build id, those were cached for a week (nginx.conf) and
       // a phone ran this build's scripts on an older build's styles.
+      await flattenCssFile(path.join(outDistDir, 'assets/css/viewer.css'));
       await Promise.all(['assets/css', 'assets/intro'].map((dir) => stampCssImportsIn(path.join(outDistDir, dir))));
       if (minify) {
         await Promise.all(['assets/css', 'assets/intro', 'brand'].map((dir) => minifyCssTree(path.join(outDistDir, dir))));
