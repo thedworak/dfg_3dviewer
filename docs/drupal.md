@@ -66,6 +66,7 @@ Open http://localhost:8088 and log in as `admin` / `admin`. The first start inst
 
 - a **3D model** content type (`model_3d`) with the fields the module uses - Model file, Viewer file, Views, the two DFG-Viewer links - and the viewer's formatter on the model file;
 - a **Photo** content type, a second bundle for the settings form;
+- the core themes Claro and Stark installed besides Olivero, for trying the viewer in each (Appearance);
 - the settings form saved with this kit's values: the worker at `http://worker:8080`, tools `all -liveLink`.
 
 Add a 3D model at `/node/add/model_3d`: a GLB is shown as it is, another format is converted by the worker. Follow it in the log: `docker compose exec drupal drush watchdog:show --type=dfg_3dviewer`.
@@ -83,7 +84,7 @@ Notes:
 - The form writes the checkout's `dist/drupal/main/viewer-settings.json`: `git checkout` it before committing.
 - Start from scratch: `docker compose --profile drupal down -v` (it also removes the worker's volumes).
 
-The tests (`tests/drupal/`: log in, upload a model through Drupal's form, the viewer on its page, the settings form and its field lists, the help page), against the running site:
+The tests (`tests/drupal/`: log in, upload a model through Drupal's form, the viewer on its page and in the three core themes, the viewer's height, the settings form and its field lists, the help page), against the running site:
 
 ```bash
 pnpm exec playwright test -c playwright.drupal.config.js

@@ -103,6 +103,40 @@ test('the settings form writes what the viewer reads: a tool taken away leaves t
   await setTools(page, 'all -liveLink');
 });
 
+test('the viewer in the core themes: styled, its height held, the toolbar on the canvas', async ({ page }) => {
+  await logIn(page);
+  const setDefaultTheme = async (theme: string) => {
+    await page.goto('/admin/appearance');
+    // No such link for the theme that is the default already.
+    const link = page.locator(`a[href*="/admin/appearance/default?theme=${theme}"]`).first();
+    if (await link.count()) {
+      await link.click();
+      await expect(page.locator('.messages--status')).toBeVisible();
+    }
+  };
+  try {
+    // Olivero: the field is the viewer's parent; Claro: a wider page;
+    // Stark: fields without their classes.
+    for (const theme of ['olivero', 'claro', 'stark']) {
+      await setDefaultTheme(theme);
+      await page.goto('/node/1');
+      await waitForViewer(page);
+      const canvas = page.locator('#MainCanvas');
+      await expect(canvas, theme).toHaveCSS('position', 'absolute');
+      await page.waitForTimeout(1000);
+      const box = await canvas.boundingBox();
+      await page.waitForTimeout(2000);
+      expect((await canvas.boundingBox())?.height, theme).toBe(box?.height);
+      expect(box?.height, theme).toBe(Math.round(page.viewportSize()!.height * 0.6));
+      const toolbar = await page.locator('#viewerEditorToolbar').boundingBox();
+      expect(toolbar!.y + toolbar!.height, theme).toBeLessThanOrEqual(box!.y + box!.height + 1);
+      expect(toolbar!.x + toolbar!.width, theme).toBeLessThanOrEqual(box!.x + box!.width + 1);
+    }
+  } finally {
+    await setDefaultTheme('olivero');
+  }
+});
+
 test('the viewer height of the settings sizes the viewer, and empty leaves it to the theme', async ({ page }) => {
   await logIn(page);
   const setHeight = (height: string) => saveSettings(page, async () => {

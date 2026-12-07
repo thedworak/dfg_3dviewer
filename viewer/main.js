@@ -2395,21 +2395,43 @@ export const Viewer = {
   },
 
   // Drupal's file field (the viewer's field formatter) is given room for the
-  // canvas. Not when it is the container's own parent - one value, the label
-  // hidden (Olivero): the container is 100% of its height, the canvas the
-  // container's, so each resize made all three 10% taller, without end.
+  // canvas, from its own top (a label above the viewer is in it too) to the
+  // canvas's bottom, plus 10% as it always had. Not when it is the
+  // container's own parent - one value, the label hidden (Olivero): the
+  // container is 100% of its height, the canvas the container's, so each
+  // resize made all three 10% taller, without end. When the page sized the
+  // viewer (Drupal's "Viewer height": a .viewer-wrapper with its own
+  // height), the field keeps its own height unless the canvas is taller
+  // (a height factor above 1), then just reaches the canvas's bottom.
+  // Where no field can be sized (that parent, or a theme without the field
+  // classes, Stark), a canvas taller than the viewer's box gets room below
+  // it as the box's bottom margin, which no height depends on - on a Drupal
+  // page.
   syncFileFieldHeight(canvasHeight) {
+    const container = core.container;
+    if (!container || !Number.isFinite(canvasHeight)) return;
+    const wrapper = core.viewerWrapper;
     const field = this.fileElement?.[0];
-    if (!field || !Number.isFinite(canvasHeight)) return;
-    if (field === core.container?.parentElement) {
-      field.style.removeProperty("height");
+    const sized = !!(wrapper && wrapper !== field && wrapper.style.height);
+    const box = sized ? wrapper : container;
+    box.style.removeProperty("margin-bottom");
+
+    if (field && field !== container.parentElement && field.contains(container)) {
+      if (sized && canvasHeight <= wrapper.getBoundingClientRect().height + 1) {
+        field.style.removeProperty("height");
+        return;
+      }
+      const above = Math.max(0, container.getBoundingClientRect().top - field.getBoundingClientRect().top);
+      field.style.height = `${above + canvasHeight * (sized ? 1 : 1.1)}px`;
       return;
     }
-    // The page sized the viewer (Drupal's "Viewer height": a .viewer-wrapper
-    // with its own height): the canvas's height, no more - it is the
-    // wrapper's, or taller with a height factor above 1.
-    const sized = core.viewerWrapper !== field && core.viewerWrapper?.style.height;
-    field.style.height = `${canvasHeight * (sized ? 1 : 1.1)}px`;
+    if (field && field === container.parentElement) field.style.removeProperty("height");
+
+    // On a Drupal page only (the module's library brings Drupal): the
+    // standalone viewer's pages lay the viewer out themselves.
+    if (!globalThis.Drupal) return;
+    const overflow = canvasHeight - box.getBoundingClientRect().height;
+    if (overflow > 1) box.style.marginBottom = `${Math.ceil(overflow)}px`;
   },
 
   getWrapperSize() {

@@ -101,6 +101,10 @@ if (!FieldConfig::loadByName('node', 'photo', 'field_image')) {
   FieldConfig::create(['field_name' => 'field_image', 'entity_type' => 'node', 'bundle' => 'photo', 'label' => 'Image'])->save();
 }
 
+// The core themes the tests show the viewer in (Olivero is the default,
+// Claro the administration theme).
+\Drupal::service('theme_installer')->install(['claro', 'stark']);
+
 foreach (['anonymous', 'authenticated'] as $role_id) {
   if ($role = Role::load($role_id)) {
     $role->grantPermission('access dfg3dmodels')->save();
