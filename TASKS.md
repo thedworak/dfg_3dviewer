@@ -16,6 +16,8 @@
 - [ ] **Volumes: OME-Zarr** - archive format written by the worker, and streamed level-of-detail rendering (bricks) for scans above 512 voxels per axis (micro-CT is often 2000³+)
 
 
+- [ ] **Drupal: what the module does not offer yet** - 2026-12-06: the toolbar's tools (`viewer.tools`: `all`, `all -name`, a list, menus by name; `?tools=` only narrows), the layout and the toolbar switch in the module's settings form, other viewer settings as JSON merged into `viewer`, and the form keeps the keys of viewer-settings.json it does not manage (it used to overwrite the file). The form in sections (addresses, WissKI fields, DFG-Viewer export, the viewer on the page, gallery, entity pages, conversion, toolbar) with descriptions that say what each value does; the gallery switch (`viewer.gallery.build`, which the form used to drop, so no gallery after saving it), its position, the ground and the background; addresses, scale factors, the ID pattern and the container ID checked; the field formatter renders the configured container ID (it was always `DFG_3DViewer`). 2026-12-07: the bundle and its fields chosen from lists (WissKI's bundles and pathbuilder fields, or a node's, by field type; reloaded for another bundle; "Other" for an ID not listed); the gallery's image class filled in from the thumbnails field Still to do: the worker's URL (`worker_url`) passed to the viewer, so the tools that call the worker's `/api` (live link, AI, upload, suggested scene) work on a Drupal site without a proxy
+
 ## Waiting On
 
 ## Someday

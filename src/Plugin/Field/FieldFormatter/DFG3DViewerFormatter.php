@@ -73,7 +73,7 @@ class DFG3DViewerFormatter extends FileFormatterBase {
           $elements[$delta] = array(
             '#type' => 'html_tag',
             '#tag' => 'p',
-            '#attributes' => array('id' => 'DFG_3DViewer', '3d' => $resolved_path),
+            '#attributes' => array('id' => $this->containerId(), '3d' => $resolved_path),
           );        
         }
       } else {
@@ -119,7 +119,7 @@ class DFG3DViewerFormatter extends FileFormatterBase {
           $elements[$delta] = array(
             '#type' => 'html_tag',
             '#tag' => 'p',
-            '#attributes' => array('id' => 'DFG_3DViewer', '3d' => $override_basenamespace),
+            '#attributes' => array('id' => $this->containerId(), '3d' => $override_basenamespace),
           );
         }
       }
@@ -262,4 +262,13 @@ class DFG3DViewerFormatter extends FileFormatterBase {
 
       return '';
     }
+  
+  /**
+   * The ID of the viewer's element: the module settings' Container ID.
+   */
+  protected function containerId(): string {
+    $id = trim((string) \Drupal::config('dfg_3dviewer.settings')->get('dfg_3dviewer_container'));
+    return $id !== '' ? $id : 'DFG_3DViewer';
   }
+
+}

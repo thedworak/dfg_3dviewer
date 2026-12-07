@@ -35,6 +35,8 @@
       "y": "1.0"
     },
     "editor": true,
+    "ui": "menus",
+    "tools": "all",
     "gallery": {
       "build": true,
       "container": "block-bootstrap5-content",

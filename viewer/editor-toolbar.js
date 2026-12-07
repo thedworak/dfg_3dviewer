@@ -23,6 +23,7 @@ import {
   updateMenuToolbarState,
 } from "./ui/menu-toolbar.js";
 import { syncFormatTools } from "./ui/format-tools.js";
+import { filterTools } from "./ui/tool-filter.js";
 
 const BUILD = (typeof __BUILD__ !== "undefined") ? __BUILD__ : "";
 
@@ -1553,6 +1554,11 @@ export function createEditorToolbar(viewer) {
       { key: "manifestPreview", group: "file", icon: "manifestPreview", onClick: () => viewer.toggleManifestPreview(), pressed: true, primary: false },
     );
   }
+
+  // The tools the site offers (viewer.tools, ?tools=: ui/tool-filter.js).
+  const offered = filterTools(tools);
+  tools.splice(0, tools.length, ...offered);
+  viewer.offeredTools = tools.map((tool) => tool.key);
 
   // A tool panel opening (touch devices, ui/tool-panel-chrome.js) folds the
   // secondary tools away, so the expanded tray does not cover the model too.

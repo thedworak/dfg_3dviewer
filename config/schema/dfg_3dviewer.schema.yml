@@ -10,4 +10,27 @@ dfg_3dviewer.settings:
       label: 'Conversion backend (local or docker)'
     dfg_3dviewer_worker_url:
       type: string
-      label: 'Standalone worker container base URL'
+      label: 'Standalone worker container base URL'    dfg_3dviewer_ui:
+      type: string
+      label: 'Toolbar layout (menus or classic)'
+    dfg_3dviewer_tools:
+      type: string
+      label: 'Tools offered by the viewer'
+    dfg_3dviewer_editor:
+      type: boolean
+      label: 'Show the toolbar'
+    dfg_3dviewer_viewer_overrides:
+      type: string
+      label: 'Other viewer settings as a JSON object'
+    dfg_3dviewer_ground:
+      type: string
+      label: 'What the model stands on (empty: the viewer default)'
+    dfg_3dviewer_background:
+      type: string
+      label: 'CSS background behind the model'
+    dfg_3dviewer_gallery_build:
+      type: boolean
+      label: 'Show the views from the page image field'
+    dfg_3dviewer_gallery_position:
+      type: string
+      label: 'Where the views show (right or top)'

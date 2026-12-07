@@ -5,6 +5,9 @@ namespace Drupal\dfg_3dviewer\Form;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\File\FileSystemInterface;
+use Drupal\Core\Ajax\AjaxResponse;
+use Drupal\Core\Ajax\ReplaceCommand;
+use Drupal\Component\Utility\Html;
 
 
 /**
@@ -49,6 +52,225 @@ class DFG3dViewerConfigForm extends FormBase {
   }
 
   /**
+   * The fields chosen from the bundle's fields: [section, element name].
+   */
+  protected const FIELD_PICKERS = [
+    ['fields', 'dfg_3dviewer_viewer_file_upload'],
+    ['fields', 'dfg_3dviewer_viewer_file_name'],
+    ['fields', 'dfg_3dviewer_image_generation'],
+    ['fields', 'dfg_3dviewer_api_3d_file_field'],
+    ['export', 'dfg_3dviewer_field_df'],
+    ['export', 'dfg_3dviewer_export_viewer'],
+  ];
+
+  protected const OTHER = '__other';
+
+  /**
+   * The bundles the 3D model can be: [entity type label => [bundle => label]].
+   */
+  protected function bundleOptions(): array {
+    $options = [];
+    try {
+      $info = \Drupal::service('entity_type.bundle.info');
+      $types = \Drupal::entityTypeManager();
+      foreach (['wisski_individual', 'node'] as $entity_type) {
+        if (!$types->hasDefinition($entity_type)) {
+          continue;
+        }
+        $group = (string) $types->getDefinition($entity_type)->getLabel();
+        foreach ($info->getBundleInfo($entity_type) as $bundle => $bundle_info) {
+          $options[$group][$bundle] = $this->t('@label (@id)', ['@label' => (string) ($bundle_info['label'] ?? $bundle), '@id' => $bundle]);
+        }
+        if (!empty($options[$group])) {
+          asort($options[$group], SORT_NATURAL | SORT_FLAG_CASE);
+        }
+      }
+    }
+    catch (\Throwable $e) {
+      return [];
+    }
+    return $options;
+  }
+
+  /**
+   * The fields of a bundle, by field type: [type => [field => label]].
+   */
+  protected function fieldOptions(string $bundle): array {
+    if ($bundle === '') {
+      return [];
+    }
+    try {
+      $info = \Drupal::service('entity_type.bundle.info');
+      $manager = \Drupal::service('entity_field.manager');
+      foreach (['wisski_individual', 'node'] as $entity_type) {
+        if (!\Drupal::entityTypeManager()->hasDefinition($entity_type) || !isset($info->getBundleInfo($entity_type)[$bundle])) {
+          continue;
+        }
+        $options = [];
+        // The entity's own keys (id, uuid, bundle...) are not content fields,
+        // nor are a node's base fields (title, author...).
+        $keys = array_values(\Drupal::entityTypeManager()->getDefinition($entity_type)->getKeys());
+        foreach ($manager->getFieldDefinitions($entity_type, $bundle) as $name => $definition) {
+          if (in_array($name, $keys, TRUE) || ($entity_type === 'node' && $definition->getFieldStorageDefinition()->isBaseField())) {
+            continue;
+          }
+          $type = (string) $definition->getType();
+          $options[$type][$name] = $this->t('@label (@id)', ['@label' => (string) $definition->getLabel(), '@id' => $name]);
+        }
+        ksort($options);
+        foreach ($options as &$group) {
+          asort($group, SORT_NATURAL | SORT_FLAG_CASE);
+        }
+        return $options;
+      }
+    }
+    catch (\Throwable $e) {
+      return [];
+    }
+    return [];
+  }
+
+  /**
+   * Whether `value` is among grouped options.
+   */
+  protected function inOptions(array $options, string $value): bool {
+    foreach ($options as $key => $option) {
+      if (is_array($option) ? $this->inOptions($option, $value) : (string) $key === $value) {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * A text field made a list of `options`, with "Other" opening a text field
+   * for a value the list does not have. The current value stays chosen.
+   */
+  protected function makePicker(array &$section, string $name, array $options, string $other_label): void {
+    $element = $section[$name];
+    $current = (string) ($element['#default_value'] ?? '');
+    if ($current !== '' && !$this->inOptions($options, $current)) {
+      $options = [(string) $this->t('Saved value') => [$current => $this->t('@id (not found here)', ['@id' => $current])]] + $options;
+    }
+    $options[self::OTHER] = $other_label;
+    $section[$name] = [
+      '#type' => 'select',
+      '#options' => $options,
+      '#default_value' => $current,
+      '#empty_option' => $this->t('- None -'),
+      '#empty_value' => '',
+    ] + array_diff_key($element, array_flip(['#type', '#options', '#maxlength', '#size']));
+    $other = [
+      '#type' => 'textfield',
+      '#title' => $this->t('@title: ID', ['@title' => $element['#title'] ?? '']),
+      '#title_display' => 'invisible',
+      '#attributes' => ['placeholder' => $this->t('Type the ID')],
+      '#states' => [
+        'visible' => [':input[name="' . $name . '"]' => ['value' => self::OTHER]],
+      ],
+    ];
+    // Right after its list.
+    $ordered = [];
+    foreach ($section as $key => $value) {
+      $ordered[$key] = $value;
+      if ($key === $name) {
+        $ordered[$name . '_other'] = $other;
+      }
+    }
+    $section = $ordered;
+  }
+
+  /**
+   * The bundle and its fields as lists, where Drupal can tell them.
+   */
+  protected function addFieldPickers(array &$form, FormStateInterface $form_state): void {
+    $bundles = $this->bundleOptions();
+    if (!$bundles) {
+      return;
+    }
+    $input = $form_state->getUserInput();
+    $bundle = trim((string) ($input['dfg_3dviewer_entitybundle'] ?? $form['fields']['dfg_3dviewer_entitybundle']['#default_value'] ?? ''));
+    if ($bundle === self::OTHER) {
+      $bundle = trim((string) ($input['dfg_3dviewer_entitybundle_other'] ?? ''));
+    }
+
+    $this->makePicker($form['fields'], 'dfg_3dviewer_entitybundle', $bundles, (string) $this->t('Other: type the bundle ID'));
+    $form['fields']['dfg_3dviewer_entitybundle']['#ajax'] = [
+      'callback' => '::bundleFieldsAjax',
+      'event' => 'change',
+      'wrapper' => 'dfg-3dviewer-fields',
+    ];
+    $form['fields']['dfg_3dviewer_entitybundle']['#limit_validation_errors'] = [];
+    $form['fields']['dfg_3dviewer_entitybundle']['#description'] .= ' ' . $this->t('Choosing it lists its fields below.');
+
+    $fields = $this->fieldOptions($bundle);
+    if (!$fields) {
+      $form['fields']['#description'] .= ' ' . $this->t('The fields of this bundle could not be read: type their IDs.');
+      return;
+    }
+    foreach (self::FIELD_PICKERS as [$section, $name]) {
+      $this->makePicker($form[$section], $name, $fields, (string) $this->t('Other: type the field ID'));
+    }
+  }
+
+  /**
+   * AJAX: the field lists for the bundle chosen.
+   */
+  public function bundleFieldsAjax(array &$form, FormStateInterface $form_state): AjaxResponse {
+    $response = new AjaxResponse();
+    $response->addCommand(new ReplaceCommand('#dfg-3dviewer-fields', $form['fields']));
+    $response->addCommand(new ReplaceCommand('#dfg-3dviewer-export-fields', $form['export']));
+    return $response;
+  }
+
+  /**
+   * The module's viewer/viewer-settings.json, and its path.
+   */
+  protected function settingsFilePath(): string {
+    $module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
+    return DRUPAL_ROOT . '/' . $module_path . '/viewer/viewer-settings.json';
+  }
+
+  protected function readSettingsFile(): array {
+    $file_path = $this->settingsFilePath();
+    $decoded = is_readable($file_path) ? json_decode((string) file_get_contents($file_path), TRUE) : NULL;
+    return is_array($decoded) ? $decoded : [];
+  }
+
+  /**
+   * A setting of the file's `viewer` as text (a list joined by spaces).
+   */
+  protected function fileSetting(array $viewer, string $key, string $default): string {
+    $value = $viewer[$key] ?? NULL;
+    if (is_array($value) && $this->isList($value)) {
+      return implode(' ', array_map('strval', $value));
+    }
+    return is_string($value) ? $value : $default;
+  }
+
+  /**
+   * Whether a decoded JSON value is a list (array_is_list needs PHP 8.1).
+   */
+  protected function isList(array $value): bool {
+    return $value === [] || array_keys($value) === range(0, count($value) - 1);
+  }
+
+  /**
+   * Merges settings objects key by key; lists and values are replaced whole.
+   */
+  protected function mergeSettings(array $base, array $changes): array {
+    foreach ($changes as $key => $value) {
+      if (is_array($value) && !$this->isList($value) && isset($base[$key]) && is_array($base[$key]) && !$this->isList($base[$key])) {
+        $base[$key] = $this->mergeSettings($base[$key], $value);
+      }
+      else {
+        $base[$key] = $value;
+      }
+    }
+    return $base;
+  }
+
+  /**
    *
    */
   public function getFormId() {
@@ -63,6 +285,7 @@ class DFG3dViewerConfigForm extends FormBase {
 	
     $settings = $this->configFactory()->getEditable('dfg_3dviewer.settings');
     $default_config = \Drupal::config('dfg_3dviewer.settings');
+    $file_viewer = $this->readSettingsFile()['viewer'] ?? [];
     $default_settings = [
       'entity_bundle' => $default_config->get('dfg_3dviewer_entitybundle'),
       'viewer_file_upload' => $default_config->get('dfg_3dviewer_viewer_file_upload'),
@@ -89,211 +312,309 @@ class DFG3dViewerConfigForm extends FormBase {
 	  'export_viewer_url' => $default_config->get('dfg_3dviewer_export_viewer_url'),
 	  'conversion_backend' => $default_config->get('dfg_3dviewer_conversion_backend') ?? $default_config->get('conversion_backend') ?? 'local',
 	  'worker_url' => $default_config->get('dfg_3dviewer_worker_url') ?? $default_config->get('worker_url'),
+	  // Settings the form did not have before: what viewer-settings.json
+	  // holds, until the form is saved once.
+	  'ui' => $default_config->get('dfg_3dviewer_ui') ?? $this->fileSetting($file_viewer, 'ui', 'menus'),
+	  'tools' => $default_config->get('dfg_3dviewer_tools') ?? $this->fileSetting($file_viewer, 'tools', 'all'),
+	  'editor' => $default_config->get('dfg_3dviewer_editor') ?? (bool) ($file_viewer['editor'] ?? TRUE),
+	  'viewer_overrides' => $default_config->get('dfg_3dviewer_viewer_overrides') ?? '',
+	  'ground' => $default_config->get('dfg_3dviewer_ground') ?? $this->fileSetting($file_viewer, 'ground', ''),
+	  'background' => $default_config->get('dfg_3dviewer_background') ?? $this->fileSetting($file_viewer, 'background', ''),
+	  'gallery_build' => $default_config->get('dfg_3dviewer_gallery_build') ?? (bool) ($file_viewer['gallery']['build'] ?? TRUE),
+	  'gallery_position' => $default_config->get('dfg_3dviewer_gallery_position') ?? (($file_viewer['gallery']['position'] ?? '') === 'top' ? 'top' : 'right'),
     ];
 
     $form['#dfg_3dviewer_settings'] = $settings;
 	
 	$form['#attached']['library'][] = dfg_3dviewer_get_library();
 
-	$form['dfg_3dviewer_main_url'] = [
+	$form['intro'] = [
+		'#type' => 'markup',
+		'#markup' => '<p>' . $this->t('Saving writes these settings to the module&apos;s <code>viewer/viewer-settings.json</code>, which the viewer reads on every page. Settings the form does not manage stay in that file. See docs/viewer-settings.md.') . '</p>',
+	];
+
+	// Addresses.
+	$form['urls'] = [
+		'#type' => 'details',
+		'#title' => $this->t('Addresses'),
+		'#open' => TRUE,
+	];
+
+	$form['urls']['dfg_3dviewer_main_url'] = [
 		'#default_value' => $default_settings['main_url'],
 		'#type' => 'textfield',
 		'#title' => $this->t('Main URL'),
-		'#required' => true,
-		'#description' => 'Change <b>main URL</b> for used repository',
-    ];
+		'#required' => TRUE,
+		'#description' => $this->t('Public address of this repository, e.g. <code>https://repository.example.org</code>. The viewer sends the saved settings and thumbnails to its <code>/api/editor/...</code>, and the module builds the public links of converted models, thumbnails and XML exports on it. In the lightweight version it is also the proxy the model is loaded through.'),
+	];
 
-	$form['dfg_3dviewer_basenamespace'] = [
+	$form['urls']['dfg_3dviewer_basenamespace'] = [
 		'#default_value' => $default_settings['basenamespace'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Default base namespace'),
-		'#description' => $this->t('(if different than Main URL)'),
-    ];
+		'#title' => $this->t('Model files base URL'),
+		'#description' => $this->t('Optional. The address the viewer loads model files from, when it is not the address Drupal gives them (a site behind a proxy, an internal host name). The file&apos;s path is appended to it. Empty: the file&apos;s own address.'),
+	];
 
-	$form['dfg_3dviewer_metadata_url'] = [
+	$form['urls']['dfg_3dviewer_metadata_url'] = [
 		'#default_value' => $default_settings['metadata_url'],
 		'#type' => 'textfield',
 		'#title' => $this->t('Metadata URL'),
-		'#description' => '<b>URL</b> of the instance that serves metadata content'
-    ];
+		'#description' => $this->t('Optional. The server the viewer reads a model&apos;s saved settings from: <code>&lt;model folder&gt;/metadata/&lt;file name&gt;_viewer.json</code> on this host. Usually the same as the Main URL. Empty: no saved settings are read.'),
+	];
 
-	$form['dfg_3dviewer_json_export_base_url'] = [
+	$form['urls']['dfg_3dviewer_json_export_base_url'] = [
 		'#default_value' => $default_settings['json_export_base_url'],
 		'#type' => 'textfield',
-		'#title' => $this->t('JSON Export Base URL'),
-		'#description' => '<b>Base URL</b> of the instance that serves JSON export, e.g. https://repository.covher.eu'
-    ];
+		'#title' => $this->t('JSON export base URL'),
+		'#description' => $this->t('Optional. The WissKI instance whose JSON record of an entity the XML (METS) export is built from, e.g. <code>https://repository.example.org</code>. Empty: the Main URL.'),
+	];
 
-	$form['dfg_3dviewer_container'] = [
+	$form['urls']['dfg_3dviewer_base_module_path'] = [
+		'#default_value' => $default_settings['base_module_path'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Viewer files path'),
+		'#required' => TRUE,
+		'#description' => $this->t('The path the viewer&apos;s own files (scripts, environment maps, decoders) are served under, e.g. <code>/modules/dfg_3dviewer/viewer</code>. A full URL is reduced to its path on saving.'),
+	];
+
+	// WissKI entity and fields.
+	$form['fields'] = [
+		'#prefix' => '<div id="dfg-3dviewer-fields">',
+		'#suffix' => '</div>',
+		'#type' => 'details',
+		'#title' => $this->t('WissKI entity and fields'),
+		'#open' => TRUE,
+		'#description' => $this->t('The bundle and its fields are listed as Drupal knows them (for WissKI, the pathbuilder&apos;s IDs: the long hexadecimal ones), grouped by field type. &quot;Other&quot; takes an ID the list does not have.'),
+	];
+
+	$form['fields']['dfg_3dviewer_entitybundle'] = [
+		'#default_value' => $default_settings['entity_bundle'],
+		'#type' => 'textfield',
+		'#title' => $this->t('3D model bundle'),
+		'#required' => TRUE,
+		'#description' => $this->t('Bundle ID of the 3D model entity. Only entities of this bundle have their uploaded file converted when they are saved.'),
+	];
+
+	$form['fields']['dfg_3dviewer_viewer_file_upload'] = [
+		'#default_value' => $default_settings['viewer_file_upload'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Uploaded file field'),
+		'#required' => TRUE,
+		'#description' => $this->t('The field the source file is uploaded to (any supported format, or a .zip). A new or changed file is queued for conversion.'),
+	];
+
+	$form['fields']['dfg_3dviewer_viewer_file_name'] = [
+		'#default_value' => $default_settings['viewer_file_name'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Viewer file field'),
+		'#required' => TRUE,
+		'#description' => $this->t('The field the converted, viewable file (GLB, or the upload itself when it is already GLB/glTF) is written to. Display it with the 3D viewer field formatter.'),
+	];
+
+	$form['fields']['dfg_3dviewer_image_generation'] = [
+		'#default_value' => $default_settings['image_generation'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Thumbnails field'),
+		'#description' => $this->t('Image field the rendered views of the model (thumbnails) are written to; the viewer&apos;s gallery shows them.'),
+	];
+
+	$form['fields']['dfg_3dviewer_api_3d_file_field'] = [
+		'#default_value' => $default_settings['api_3d_file_field'],
+		'#type' => 'textfield',
+		'#title' => $this->t('API 3D file field'),
+		'#required' => FALSE,
+		'#description' => $this->t('Optional. ID or machine name of a text field that gets the final model&apos;s address, for the API&apos;s <code>3D_file</code>.'),
+	];
+
+	// DFG-Viewer export.
+	$form['export'] = [
+		'#prefix' => '<div id="dfg-3dviewer-export-fields">',
+		'#suffix' => '</div>',
+		'#type' => 'details',
+		'#title' => $this->t('DFG-Viewer export'),
+		'#open' => FALSE,
+		'#description' => $this->t('After a conversion the module writes the entity&apos;s XML (METS) export and a link that opens it in the DFG-Viewer. Not used in the lightweight version.'),
+	];
+
+	$form['export']['dfg_3dviewer_field_df'] = [
+		'#default_value' => $default_settings['field_df'],
+		'#type' => 'textfield',
+		'#title' => $this->t('XML export field'),
+		'#description' => $this->t('Field that gets the address of the XML export (<code>public://xml_structure/&lt;entity ID&gt;.xml</code>), e.g. <code>field_df</code>. Empty: no export is written.'),
+	];
+
+	$form['export']['dfg_3dviewer_export_viewer'] = [
+		'#default_value' => $default_settings['export_viewer'],
+		'#type' => 'textfield',
+		'#title' => $this->t('DFG-Viewer link field'),
+		'#description' => $this->t('Field that gets the link opening the XML export in the DFG-Viewer. Empty or the same as the XML export field: no link is written.'),
+	];
+
+	$form['export']['dfg_3dviewer_export_viewer_url'] = [
+		'#default_value' => $default_settings['export_viewer_url'],
+		'#type' => 'textfield',
+		'#maxlength' => 1024,
+		'#title' => $this->t('DFG-Viewer link template'),
+		'#description' => $this->t('The link&apos;s address; <code>@xml_url</code> in it is replaced by the encoded address of the XML export, e.g. <code>https://dfg-viewer.de/show?tx_dlf[id]=@xml_url</code>. Without <code>@xml_url</code>, <code>tx_dlf[id]=&lt;XML address&gt;</code> is appended. Empty: the 3D DFG-Viewer test instance.'),
+	];
+
+	// Viewer on the page.
+	$form['page'] = [
+		'#type' => 'details',
+		'#title' => $this->t('Viewer on the page'),
+		'#open' => TRUE,
+	];
+
+	$form['page']['dfg_3dviewer_lightweight'] = [
+		'#default_value' => $default_settings['lightweight'],
+		'#type' => 'checkbox',
+		'#title' => $this->t('<b>Lightweight</b> version: basic operations only, small environment maps, models loaded through the Main URL as a proxy'),
+		'#description' => $this->t('Saving with this checked empties the metadata URL, the JSON export base URL, the API 3D file, thumbnails and DFG-Viewer export fields and the gallery settings.'),
+	];
+
+	$form['page']['dfg_3dviewer_container'] = [
 		'#default_value' => $default_settings['container'],
 		'#type' => 'textfield',
 		'#title' => $this->t('Container ID'),
-		'#required' => true,
-		'#description' => '<b>ID</b> of the main container for the Viewer',
-    ];
+		'#required' => TRUE,
+		'#description' => $this->t('HTML ID of the element the viewer starts in. The 3D viewer field formatter renders the element with this ID; a page or theme that adds its own element must use the same ID. Default <code>DFG_3DViewer</code>.'),
+	];
 
-	$form['dfg_3dviewer_entitybundle'] = [
-		'#default_value' => $default_settings['entity_bundle'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Entity Bundle ID'),
-		'#required' => true,
-		'#description' => '<b>ID</b> of the bundle for the entity given in wisski pathbuilder for 3d_model field',
-    ];
-
-	$form['dfg_3dviewer_viewer_file_upload'] = [
-		'#default_value' => $default_settings['viewer_file_upload'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Viewer File Upload ID'),
-		'#required' => true,
-		'#description' => '<b>ID</b> of the bundle for the entity given in wisski pathbuilder for 3d_upload field',
-    ];
-
-	$form['dfg_3dviewer_viewer_file_name'] = [
-		'#default_value' => $default_settings['viewer_file_name'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Viewer File Name ID'),
-		'#required' => true,
-		'#description' => '<b>ID</b> of the bundle for the entity given in wisski pathbuilder for viewer_file_name field',
-    ];
-
-	$form['dfg_3dviewer_api_3d_file_field'] = [
-		'#default_value' => $default_settings['api_3d_file_field'],
-		'#type' => 'textfield',
-		'#title' => $this->t('API 3D File Field'),
-		'#required' => false,
-		'#description' => '<b>ID or machine name</b> of the field that should populate API `3D_file`'
-    ];
-
-	$form['dfg_3dviewer_image_generation'] = [
-		'#default_value' => $default_settings['image_generation'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Image Generation'),
-		'#description' => '<b>ID</b> of the bundle for the entity given in wisski pathbuilder for image_generation field'
-    ];
-
-	$form['dfg_3dviewer_field_df'] = [
-		'#default_value' => $default_settings['field_df'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Field DF'),
-		'#description' => 'Name of the field given for <b>field_df</b>'
-    ];
-
-	$form['dfg_3dviewer_export_viewer'] = [
-		'#default_value' => $default_settings['export_viewer'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Export Viewer Field'),
-		'#description' => 'Name of the field given for <b>export_viewer</b>',
-    ];
-
-	$form['dfg_3dviewer_export_viewer_url'] = [
-		'#default_value' => $default_settings['export_viewer_url'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Export Viewer URL'),
-		'#description' => 'URL for the export viewer',
-    ];
-
-	$form['scale_wrapper'] = [
+	$form['page']['scale_wrapper'] = [
 		'#type' => 'container',
 		'#attributes' => [
 			'class' => ['scale-fields-wrapper', 'flex-container'],
 		],
 	];
 
-	$form['scale_wrapper']['dfg_3dviewer_scale_container_x'] = [
+	$form['page']['scale_wrapper']['dfg_3dviewer_scale_container_x'] = [
 		'#default_value' => $default_settings['scale_container_x'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Scale container X'),
-		'#required' => true,
-		'#description' => '<b>Width</b> scale of the container',
-		'#attributes' => [
-			'class' => ['half-width'],
-		]
-    ];
-
-	$form['scale_wrapper']['dfg_3dviewer_scale_container_y'] = [
-		'#default_value' => $default_settings['scale_container_y'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Scale container Y'),
-		'#required' => true,
-		'#description' => '<b>Height</b> scale of the container',
+		'#title' => $this->t('Canvas width factor'),
+		'#required' => TRUE,
+		'#description' => $this->t('The canvas&apos;s width as a multiple of the container&apos;s, e.g. <code>1</code>.'),
 		'#attributes' => [
 			'class' => ['half-width'],
 		],
-    ];
-
-	$form['gallery_wrapper'] = [
-		'#type' => 'container',
-		'#attributes' => [
-			'class' => ['gallery-fields-wrapper', 'gallery-container'],
-		]
 	];
 
-	$form['gallery_wrapper']['dfg_3dviewer_gallery_container'] = [
+	$form['page']['scale_wrapper']['dfg_3dviewer_scale_container_y'] = [
+		'#default_value' => $default_settings['scale_container_y'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Canvas height factor'),
+		'#required' => TRUE,
+		'#description' => $this->t('The canvas&apos;s height as a multiple of the container&apos;s, e.g. <code>1.4</code>. <code>?scale=x,y</code> in the page address overrides both.'),
+		'#attributes' => [
+			'class' => ['half-width'],
+		],
+	];
+
+	$form['page']['dfg_3dviewer_ground'] = [
+		'#default_value' => $default_settings['ground'],
+		'#type' => 'select',
+		'#options' => [
+			'' => $this->t('- Viewer default (contact shadow) -'),
+			'contact' => $this->t('Contact shadow'),
+			'mirror' => $this->t('Mirror'),
+			'grid' => $this->t('Grid'),
+			'turntable' => $this->t('Turntable with compass and scale bar'),
+			'spotlight' => $this->t('Spotlight (dark room)'),
+			'dots' => $this->t('Dot grid'),
+		],
+		'#title' => $this->t('Ground'),
+		'#description' => $this->t('What the model stands on (<code>viewer.ground</code>). A manifest or <code>?ground=</code> in the address wins over it, and visitors can change it in the Look menu.'),
+	];
+
+	$form['page']['dfg_3dviewer_background'] = [
+		'#default_value' => $default_settings['background'],
+		'#type' => 'textfield',
+		'#maxlength' => 512,
+		'#title' => $this->t('Background'),
+		'#description' => $this->t('Optional. A CSS background behind the model (<code>viewer.background</code>), e.g. <code>#202020</code> or <code>radial-gradient(circle, #ffffff 0%, #999999 100%)</code>. Empty: the viewer&apos;s default.'),
+	];
+
+	// Gallery.
+	$form['gallery'] = [
+		'#type' => 'details',
+		'#title' => $this->t('Gallery of views'),
+		'#open' => FALSE,
+	];
+
+	$form['gallery']['dfg_3dviewer_gallery_build'] = [
+		'#default_value' => $default_settings['gallery_build'],
+		'#type' => 'checkbox',
+		'#title' => $this->t('Show the views of the model from the page&apos;s image field next to the viewer (<code>viewer.gallery.build</code>)'),
+	];
+
+	$form['gallery']['dfg_3dviewer_gallery_position'] = [
+		'#default_value' => $default_settings['gallery_position'],
+		'#type' => 'select',
+		'#options' => [
+			'right' => $this->t('A drawer on the viewer&apos;s right edge'),
+			'top' => $this->t('A row above the viewer'),
+		],
+		'#title' => $this->t('Where the views show'),
+	];
+
+	$form['gallery']['dfg_3dviewer_gallery_container'] = [
 		'#default_value' => $default_settings['gallery_container'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Gallery container element name'),
-		'#required' => false,
-		'#description' => '<b>Name</b> of the element with gallery URLs',
-    ];
+		'#title' => $this->t('Gallery source element ID'),
+		'#required' => FALSE,
+		'#description' => $this->t('HTML ID of the page element the images are looked for in, e.g. the theme&apos;s content block <code>block-bootstrap5-content</code>.'),
+	];
 
-	$form['gallery_wrapper']['dfg_3dviewer_gallery_image_class'] = [
+	$form['gallery']['dfg_3dviewer_gallery_image_class'] = [
 		'#default_value' => $default_settings['gallery_image_class'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Gallery class name for images'),
-		'#required' => false,
-		'#description' => '<b>Class</b> name for gallery images',
-    ];
+		'#title' => $this->t('Image field class'),
+		'#required' => FALSE,
+		'#description' => $this->t('CSS class of the image field&apos;s wrapper inside that element: <code>field--name-</code> followed by the thumbnails field ID. Empty: filled in from the thumbnails field on saving. When it is not found on the page, any <code>.field--type-image</code> is used.'),
+	];
 
-	$form['gallery_wrapper']['dfg_3dviewer_gallery_image_id'] = [
+	$form['gallery']['dfg_3dviewer_gallery_image_id'] = [
 		'#default_value' => $default_settings['gallery_image_id'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Gallery ID name for images'),
-		'#required' => false,
-		'#description' => '<b>ID</b> name for gallery images',
-    ];
+		'#title' => $this->t('Image element ID'),
+		'#required' => FALSE,
+		'#description' => $this->t('Optional. HTML ID of the element holding the images, used only when the class above is empty.'),
+	];
 
-	$form['dfg_3dviewer_base_module_path'] = [
-		'#default_value' => $default_settings['base_module_path'],
-		'#type' => 'textfield',
-		'#title' => $this->t('Path for the Viewer module'),
-		'#required' => true,
-		'#description' => 'Real <b>path</b> for the Viewer module',
-    ];
+	// Entity pages.
+	$form['entity_pages'] = [
+		'#type' => 'details',
+		'#title' => $this->t('Entity pages'),
+		'#open' => FALSE,
+	];
 
-	$form['dfg_3dviewer_entity_id_uri'] = [
+	$form['entity_pages']['dfg_3dviewer_entity_id_uri'] = [
 		'#default_value' => $default_settings['entity_id_uri'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Regex for entity ID'),
-		'#required' => false,
-		'#description' => '<b>Regex</b> that allows get ID of the entity',
-    ];
+		'#title' => $this->t('Entity ID pattern'),
+		'#required' => FALSE,
+		'#description' => $this->t('A regular expression (JavaScript) matched against the page&apos;s path; its first group is the entity&apos;s ID, e.g. <code>/wisski/navigate/(.*)/view</code>. Without a match, <code>?id=</code> in the address is used.'),
+	];
 
-	$form['dfg_3dviewer_view_entity_path'] = [
+	$form['entity_pages']['dfg_3dviewer_view_entity_path'] = [
 		'#default_value' => $default_settings['view_entity_path'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Path with navigate content'),
-		'#required' => true,
-		'#description' => '<b>Path</b> that allows navigate to the entity',
-    ];
+		'#title' => $this->t('Entity page path'),
+		'#required' => FALSE,
+		'#description' => $this->t('The path an entity&apos;s page starts with, e.g. <code>/wisski/navigate/</code>; written into the manifests the viewer exports.'),
+	];
 
-	$form['dfg_3dviewer_attribute_id'] = [
+	$form['entity_pages']['dfg_3dviewer_attribute_id'] = [
 		'#default_value' => $default_settings['attribute_id'],
 		'#type' => 'textfield',
-		'#title' => $this->t('Attribute ID with WissKI content'),
-		'#required' => true,
-		'#description' => '<b>ID</b> that allows get more specific data from WissKI',
-    ];
-
-	$form['dfg_3dviewer_lightweight'] = [
-		'#default_value' => $default_settings['lightweight'],
-		'#type' => 'checkbox',
-		'#title' => $this->t('<b>Lightweight</b> version. If checked, 3D Viewer will provide only basic operations.'),
-		'#required' => false
-    ];
+		'#title' => $this->t('Entity ID attribute'),
+		'#required' => TRUE,
+		'#description' => $this->t('Name of the HTML attribute the viewer sets on its container to the entity&apos;s ID, e.g. <code>wisski_id</code>, for scripts and styles of the page.'),
+	];
 
 	$form['backend_wrapper'] = [
-		'#type' => 'fieldset',
+		'#type' => 'details',
 		'#title' => $this->t('Conversion backend'),
+		'#open' => TRUE,
 	];
 
 	$form['backend_wrapper']['dfg_3dviewer_conversion_backend'] = [
@@ -304,7 +625,7 @@ class DFG3dViewerConfigForm extends FormBase {
 			'docker' => $this->t('Standalone worker container (Docker)'),
 		],
 		'#title' => $this->t('Conversion backend'),
-		'#description' => $this->t('Choose whether conversion/rendering runs via the local scripts (default, unchanged behaviour) or is delegated to the standalone worker container over HTTP. See worker/README.md.'),
+		'#description' => $this->t('Where an uploaded model is converted to GLB and its thumbnails rendered: the module&apos;s scripts on this host (Python and Blender installed here), or the standalone worker container over HTTP (worker/README.md, docs/docker.md). Conversions run in the queue <code>dfg_3dviewer_convert</code>.'),
     ];
 
 	$form['backend_wrapper']['dfg_3dviewer_worker_url'] = [
@@ -312,13 +633,55 @@ class DFG3dViewerConfigForm extends FormBase {
 		'#type' => 'textfield',
 		'#title' => $this->t('Worker container URL'),
 		'#required' => false,
-		'#description' => $this->t('Base URL of the standalone worker container, e.g. http://worker:8080 (same Docker network) or a remote https URL. Only used when the backend above is set to Docker.'),
+		'#description' => $this->t('Base URL of the worker container as this Drupal server reaches it, e.g. <code>http://worker:8080</code> (same Docker network) or a remote https URL. Used only for conversions: the viewer in the browser does not get it, so its tools that ask the worker (live link, AI) work only if the site serves the worker&apos;s <code>/api/</code> under its own address.'),
 		'#states' => [
 			'visible' => [
 				':input[name="dfg_3dviewer_conversion_backend"]' => ['value' => 'docker'],
 			],
 		],
     ];
+
+	$form['interface_wrapper'] = [
+		'#type' => 'details',
+		'#title' => $this->t('Toolbar and tools'),
+		'#open' => TRUE,
+	];
+
+	$form['interface_wrapper']['dfg_3dviewer_ui'] = [
+		'#default_value' => $default_settings['ui'],
+		'#type' => 'select',
+		'#options' => [
+			'menus' => $this->t('Menus (grouped menu bar)'),
+			'classic' => $this->t('Classic (icon toolbar)'),
+		],
+		'#title' => $this->t('Toolbar layout'),
+		'#description' => $this->t('<code>viewer.ui</code>. <code>?ui=</code> in the page address overrides it.'),
+	];
+
+	$form['interface_wrapper']['dfg_3dviewer_editor'] = [
+		'#default_value' => $default_settings['editor'],
+		'#type' => 'checkbox',
+		'#title' => $this->t('Toolbar and editing (<code>viewer.editor</code>)'),
+		'#description' => $this->t('Unchecked: no toolbar, no clipping or materials panels and no saving of the model&apos;s settings - visitors only look at the model.'),
+	];
+
+	$form['interface_wrapper']['dfg_3dviewer_tools'] = [
+		'#default_value' => $default_settings['tools'],
+		'#type' => 'textfield',
+		'#maxlength' => 1024,
+		'#title' => $this->t('Tools offered (<code>viewer.tools</code>)'),
+		'#description' => $this->t('<code>all</code> offers every tool. <code>all -ruler -liveLink</code> offers every tool except those. A plain list such as <code>navigation look ruler annotate</code> offers only those. Words may name a tool, a menu (<code>look</code>, <code>analysis</code>, <code>model</code>, <code>story</code>, <code>file</code>, <code>settings</code>, <code>navigation</code>, <code>device</code>) or a classic group (<code>transform</code>, <code>display</code>, <code>view</code>, <code>appearance</code>, <code>inspect</code>, <code>help</code>); separate them with spaces or commas. A page address can narrow this further with <code>?tools=</code>, never widen it. Tools that need the worker&apos;s <code>/api</code> (live link, AI) do not work on a site that does not proxy it: leave them out with <code>-liveLink</code>. Some tools show only where they can work (point cloud settings with a point cloud...). Unknown names are reported in the browser&apos;s console; docs/viewer-settings.md lists every tool.'),
+	];
+
+	$form['interface_wrapper']['dfg_3dviewer_viewer_overrides'] = [
+		'#default_value' => $default_settings['viewer_overrides'],
+		'#type' => 'textarea',
+		'#rows' => 6,
+		'#title' => $this->t('Other viewer settings (JSON)'),
+		'#description' => $this->t('A JSON object merged into <code>viewer</code> in viewer-settings.json, for settings this form has no field for, e.g. <code>{"presentationMode": true, "measurement": {"modelUnitInMeters": 0.01}, "intro": {"enabled": false}}</code>. It wins over the fields above; a key taken out of it is taken out of the file on saving. See docs/viewer-settings.md.'),
+	];
+
+	$this->addFieldPickers($form, $form_state);
 
     $form['submit'] = [
 		'#type' => 'submit',
@@ -328,6 +691,53 @@ class DFG3dViewerConfigForm extends FormBase {
   }
 
 	public function validateForm(array &$form, FormStateInterface $form_state) {
+		$pickers = array_merge([['fields', 'dfg_3dviewer_entitybundle']], self::FIELD_PICKERS);
+		foreach ($pickers as [, $name]) {
+			if ($form_state->getValue($name) === self::OTHER) {
+				$other = trim((string) $form_state->getValue($name . '_other'));
+				if ($other === '') {
+					$form_state->setErrorByName($name . '_other', $this->t('Type the ID, or choose one from the list.'));
+				}
+				$form_state->setValue($name, $other);
+			}
+		}
+		// The gallery's image class follows from the thumbnails field, as Drupal
+		// writes it (field--name-<field name>).
+		if (trim((string) $form_state->getValue('dfg_3dviewer_gallery_image_class')) === '' && trim((string) $form_state->getValue('dfg_3dviewer_image_generation')) !== '' && !$form_state->getValue('dfg_3dviewer_lightweight')) {
+			$form_state->setValue('dfg_3dviewer_gallery_image_class', Html::getClass('field--name-' . trim((string) $form_state->getValue('dfg_3dviewer_image_generation'))));
+		}
+		$overrides = trim((string) $form_state->getValue('dfg_3dviewer_viewer_overrides'));
+		if ($overrides !== '') {
+			$decoded = json_decode($overrides, TRUE);
+			if (!is_array($decoded) || $this->isList($decoded)) {
+				$form_state->setErrorByName('dfg_3dviewer_viewer_overrides', $this->t('Other viewer settings must be a JSON object: @error', ['@error' => json_last_error_msg()]));
+			}
+		}
+		foreach (['dfg_3dviewer_main_url', 'dfg_3dviewer_basenamespace', 'dfg_3dviewer_metadata_url', 'dfg_3dviewer_json_export_base_url'] as $field) {
+			$value = trim((string) $form_state->getValue($field));
+			if ($value !== '' && !preg_match('@^https?://[^/\s]+@i', $value)) {
+				$form_state->setErrorByName($field, $this->t('Give a full address starting with http:// or https://.'));
+			}
+		}
+		foreach (['dfg_3dviewer_scale_container_x', 'dfg_3dviewer_scale_container_y'] as $field) {
+			$value = str_replace(',', '.', trim((string) $form_state->getValue($field)));
+			if (!is_numeric($value) || (float) $value <= 0) {
+				$form_state->setErrorByName($field, $this->t('A number above 0, e.g. 1 or 1.4.'));
+			}
+			else {
+				$form_state->setValue($field, $value);
+			}
+		}
+		$pattern = (string) $form_state->getValue('dfg_3dviewer_entity_id_uri');
+		if ($pattern !== '' && @preg_match('~' . str_replace('~', '\~', $pattern) . '~', '') === FALSE) {
+			$form_state->setErrorByName('dfg_3dviewer_entity_id_uri', $this->t('Not a valid regular expression.'));
+		}
+		if (!preg_match('/^[A-Za-z][\w:.-]*$/', trim((string) $form_state->getValue('dfg_3dviewer_container')))) {
+			$form_state->setErrorByName('dfg_3dviewer_container', $this->t('An HTML ID: a letter, then letters, digits, "-", "_", ":" or ".".'));
+		}
+		if (trim((string) $form_state->getValue('dfg_3dviewer_tools')) === '') {
+			$form_state->setValue('dfg_3dviewer_tools', 'all');
+		}
 		if ($form_state->getValue('dfg_3dviewer_lightweight')) {
 			$optional_fields = [
 				'dfg_3dviewer_metadata_url',
@@ -356,6 +766,9 @@ class DFG3dViewerConfigForm extends FormBase {
     $settings = $form['#dfg_3dviewer_settings'];
     $new_vals = $form_state->getValues();
     $normalized_base_module_path = $this->normalizeBaseModulePath((string) $new_vals['dfg_3dviewer_base_module_path']);
+    // The keys the JSON field set last time: those taken out of it now are
+    // taken out of viewer-settings.json too.
+    $previous_overrides = json_decode((string) $settings->get('dfg_3dviewer_viewer_overrides'), TRUE);
 
     $settings->set('dfg_3dviewer_basenamespace', $new_vals['dfg_3dviewer_basenamespace']);
     $settings->set('dfg_3dviewer_main_url', $new_vals['dfg_3dviewer_main_url']);
@@ -382,6 +795,14 @@ class DFG3dViewerConfigForm extends FormBase {
 	$settings->set('dfg_3dviewer_export_viewer_url', $new_vals['dfg_3dviewer_export_viewer_url']);
 	$settings->set('dfg_3dviewer_conversion_backend', $new_vals['dfg_3dviewer_conversion_backend']);
 	$settings->set('dfg_3dviewer_worker_url', rtrim((string) $new_vals['dfg_3dviewer_worker_url'], '/'));
+	$settings->set('dfg_3dviewer_ui', $new_vals['dfg_3dviewer_ui']);
+	$settings->set('dfg_3dviewer_tools', trim((string) $new_vals['dfg_3dviewer_tools']));
+	$settings->set('dfg_3dviewer_editor', (bool) $new_vals['dfg_3dviewer_editor']);
+	$settings->set('dfg_3dviewer_viewer_overrides', trim((string) $new_vals['dfg_3dviewer_viewer_overrides']));
+	$settings->set('dfg_3dviewer_ground', (string) $new_vals['dfg_3dviewer_ground']);
+	$settings->set('dfg_3dviewer_background', trim((string) $new_vals['dfg_3dviewer_background']));
+	$settings->set('dfg_3dviewer_gallery_build', (bool) $new_vals['dfg_3dviewer_gallery_build']);
+	$settings->set('dfg_3dviewer_gallery_position', (string) $new_vals['dfg_3dviewer_gallery_position']);
 
     $settings->save();
 
@@ -408,11 +829,16 @@ class DFG3dViewerConfigForm extends FormBase {
 			'api3dFileField' => $new_vals['dfg_3dviewer_api_3d_file_field'],
 			'imageGeneration' => $new_vals['dfg_3dviewer_image_generation'],
 			'lightweight' => $new_vals['dfg_3dviewer_lightweight'],
+			'ui' => $new_vals['dfg_3dviewer_ui'],
+			'editor' => (bool) $new_vals['dfg_3dviewer_editor'],
+			'tools' => trim((string) $new_vals['dfg_3dviewer_tools']),
 			'scaleContainer' => [
 				'x' => $new_vals['dfg_3dviewer_scale_container_x'],
 				'y' => $new_vals['dfg_3dviewer_scale_container_y']
 			],
 			'gallery' => [
+				'build' => (bool) $new_vals['dfg_3dviewer_gallery_build'],
+				'position' => $new_vals['dfg_3dviewer_gallery_position'],
 				'container' => $new_vals['dfg_3dviewer_gallery_container'],
 				'imageClass' => $new_vals['dfg_3dviewer_gallery_image_class'],
 				'imageId' => $new_vals['dfg_3dviewer_gallery_image_id'],
@@ -420,22 +846,56 @@ class DFG3dViewerConfigForm extends FormBase {
 		],
 	];
 
-	// Convert to JSON
-	$json_data = json_encode($data_to_store, JSON_PRETTY_PRINT);
+	// Empty: the viewer's own default (an earlier text value in the file is
+	// removed; a value the field cannot show, such as an object, is kept).
+	$file_viewer = $this->readSettingsFile()['viewer'] ?? [];
+	foreach (['ground', 'background'] as $key) {
+		$value = trim((string) $new_vals['dfg_3dviewer_' . $key]);
+		if ($value !== '') {
+			$data_to_store['viewer'][$key] = $value;
+		}
+		elseif (!isset($file_viewer[$key]) || is_string($file_viewer[$key])) {
+			$data_to_store['viewer'][$key] = NULL;
+		}
+	}
 
-	// Get module path (e.g., modules/custom/your_module/)
-	$module_path = \Drupal::service('extension.list.module')->getPath('dfg_3dviewer');
+	$overrides = json_decode(trim((string) $new_vals['dfg_3dviewer_viewer_overrides']), TRUE);
+	if (is_array($overrides)) {
+		$data_to_store['viewer'] = $this->mergeSettings($data_to_store['viewer'], $overrides);
+	}
+	else {
+		$overrides = [];
+	}
 
-	// Build full file path
-	$file_path = DRUPAL_ROOT . '/' . $module_path . '/viewer/viewer-settings.json';
+	$file_path = $this->settingsFilePath();
+
+	// Keep the viewer's other settings (rendering, tiles, ai...): the form
+	// only replaces the keys it manages.
+	$existing = $this->readSettingsFile();
+	if ($existing) {
+		if (is_array($previous_overrides) && isset($existing['viewer']) && is_array($existing['viewer'])) {
+			foreach (array_keys($previous_overrides) as $key) {
+				if (!array_key_exists($key, $overrides) && !array_key_exists($key, $data_to_store['viewer'])) {
+					unset($existing['viewer'][$key]);
+				}
+			}
+		}
+		$data_to_store = $this->mergeSettings($existing, $data_to_store);
+	}
+
+	foreach (['ground', 'background'] as $key) {
+		if (($data_to_store['viewer'][$key] ?? NULL) === NULL) {
+			unset($data_to_store['viewer'][$key]);
+		}
+	}
 
 	// Save file
-	file_put_contents($file_path, $json_data);
-
-	$this->messenger()->addStatus($this->t('Viewer settings saved to external file.'));
-	$form_state->setRedirect('system.admin_config');
-
-    $this->messenger()->addStatus($this->t('Changed DFG 3D Viewer settings successfully'));
+	if (@file_put_contents($file_path, json_encode($data_to_store, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === FALSE) {
+		$this->messenger()->addError($this->t('The settings are saved in Drupal, but @file could not be written: the web server needs write access to it. The viewer still reads the old file.', ['@file' => $file_path]));
+	}
+	else {
+		$this->messenger()->addStatus($this->t('DFG 3D Viewer settings saved, also to viewer/viewer-settings.json.'));
+	}
     $form_state->setRedirect('system.admin_config');
   }
 

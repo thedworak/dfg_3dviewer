@@ -34,6 +34,8 @@ This is the current built runtime entry pattern. The viewer reads the `3d` attri
 - `viewHelper` - `0` hides the axes gizmo
 - `dock` - `0`: the tool panels as floating windows instead of the panel dock
 - `variant` - id of the reconstruction variant shown; `compare` - `swipe` or `split` opens the comparison view; `compareLeft`, `compareRight` - what each side shows: a variant id or a timeline year
+- `tools` - narrows the tools the toolbar offers (`viewer.tools` in viewer-settings.json, [viewer-settings.md](viewer-settings.md)): a list (`tools=navigation,annotate`) or what to take away (`tools=-file,-liveLink`); it can only take tools away from what the site's settings allow
+- `ui` - `menus` or `classic`, the toolbar's layout
 - `clip` - active section planes, e.g. `xy`; `clipConst` - their plane constants `x,y,z`; `clipFlip` - axes whose kept side is flipped, e.g. `y`; `clipOutline` - `0` hides the section fill
 
 Example:

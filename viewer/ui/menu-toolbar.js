@@ -99,6 +99,14 @@ const DEVICE_TOOLS = ["deviceAr", "immersive", "deviceOnSite", "deviceMotion", "
 // Not in the menus layout (none at the moment).
 export const MENU_SKIPPED_TOOLS = [];
 
+// The menus and the navigation by name: what viewer.tools may name instead
+// of each tool (ui/tool-filter.js).
+export const MENU_TOOL_GROUPS = {
+  ...Object.fromEntries(CATEGORIES.map((category) => [category.id, [...category.tools]])),
+  navigation: [...NAV_TOOLS],
+  device: [...DEVICE_TOOLS],
+};
+
 const PHONE_SHORT_SIDE = 520;
 const PHONE_WIDTH = 700;
 const TURN_MS = 560;

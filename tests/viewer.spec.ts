@@ -12614,3 +12614,37 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
   await expect(page.locator('img.one-poster')).toHaveCount(0);
   await expect(page.locator('.one-bar [data-lane="files"] em')).toHaveText(/\d/);
 });
+
+test('viewer.tools: "all -name" leaves tools out of both layouts, and ?tools= only narrows it', async ({ page }) => {
+  await page.route('**/viewer-settings.json', async (route) => {
+    const settings = await (await route.fetch()).json();
+    settings.viewer.tools = 'all -ruler -file -nonsense';
+    await route.fulfill({ json: settings });
+  });
+  const warnings = [];
+  page.on('console', (message) => { if (message.type() === 'warning') warnings.push(message.text()); });
+  const offered = () => page.evaluate(() => window.Viewer.offeredTools);
+
+  await openViewer(page, '/examples/compressed.glb', 'ui=menus');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 20_000 });
+  let tools = await offered();
+  expect(tools).not.toContain('ruler');
+  expect(tools).not.toContain('download');
+  expect(tools).toContain('annotate');
+  expect(tools).toContain('moveToolbar');
+  await expect(page.locator('#viewerEditorToolbar [data-tool="ruler"]')).toHaveCount(0);
+  await expect(page.locator('#viewerEditorToolbar [data-tool="annotate"]').first()).toBeAttached();
+  expect(warnings.filter((text) => text.includes('nonsense'))).toHaveLength(1);
+
+  // The address narrows; naming the ruler there cannot bring it back.
+  await openViewer(page, '/examples/compressed.glb', 'ui=classic&tools=navigation,annotate,ruler');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 20_000 });
+  tools = await offered();
+  expect(tools).toContain('annotate');
+  expect(tools).toContain('orbit');
+  expect(tools).not.toContain('ruler');
+  expect(tools).not.toContain('lights');
+  await expect(page.locator('#viewerEditorToolbar [data-tool="ruler"]')).toHaveCount(0);
+  await expect(page.locator('#viewerEditorToolbar [data-tool="lights"]')).toHaveCount(0);
+  await expect(page.locator('#viewerEditorToolbar [data-tool="annotate"]').first()).toBeAttached();
+});
