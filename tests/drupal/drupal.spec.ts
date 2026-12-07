@@ -1,0 +1,130 @@
+// The Drupal module end to end, on the Drupal kit (docker-compose.yml,
+// profile "drupal"; run with playwright.drupal.config.js): a model uploaded
+// through Drupal's own form is shown by the viewer with the module's
+// settings, the settings form lists the bundle's fields and writes what the
+// viewer reads, and the help page has the install steps.
+import { test, expect, type Page } from '@playwright/test';
+
+const ADMIN_USER = process.env.DRUPAL_ADMIN_USER || 'admin';
+const ADMIN_PASSWORD = process.env.DRUPAL_ADMIN_PASSWORD || 'admin';
+const MODEL = 'viewer/examples/box.glb';
+
+async function logIn(page: Page) {
+  await page.goto('/user/login');
+  await page.fill('#edit-name', ADMIN_USER);
+  await page.fill('#edit-pass', ADMIN_PASSWORD);
+  await page.click('#edit-submit');
+  await expect(page.locator('body')).toHaveClass(/user-logged-in/);
+}
+
+// The settings form as the kit saved it, with `changes` made; saved.
+async function saveSettings(page: Page, changes: (page: Page) => Promise<void>) {
+  await page.goto('/admin/config/dfg_3dviewer');
+  await changes(page);
+  await page.click('#edit-submit');
+  await expect(page.locator('.messages--status')).toContainText('DFG 3D Viewer settings saved');
+}
+
+async function setTools(page: Page, tools: string) {
+  await saveSettings(page, async () => {
+    await page.locator('details#edit-interface-wrapper').evaluate((el) => el.setAttribute('open', ''));
+    await page.fill('#edit-dfg-3dviewer-tools', tools);
+  });
+}
+
+// A "3D model" with box.glb, through node/add; its page.
+async function addModel(page: Page, title: string) {
+  await page.goto('/node/add/model_3d');
+  await page.fill('#edit-title-0-value', title);
+  await page.setInputFiles('input[name="files[field_model_upload_0]"]', MODEL);
+  // The file field uploads by AJAX: its remove button shows when it is in.
+  await expect(page.locator('[name="field_model_upload_0_remove_button"]')).toBeVisible();
+  await page.click('#edit-submit');
+  await expect(page.locator('.messages--status')).toContainText(title);
+}
+
+async function waitForViewer(page: Page) {
+  await expect(page.locator('#DFG_3DViewer canvas').first()).toBeAttached();
+  await expect(page.locator('#viewerEditorToolbar [data-tool="orbit"]').first()).toBeAttached();
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test('a model uploaded through Drupal is shown by the viewer with the tools of the settings', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+  page.on('response', (response) => {
+    if (response.status() >= 400 && new URL(response.url()).host === new URL(page.url() || 'http://x').host) {
+      problems.push(`${response.status()} ${response.url()}`);
+    }
+  });
+
+  await logIn(page);
+  await setTools(page, 'all -liveLink');
+  await addModel(page, 'Box from the test');
+
+  const viewer = page.locator('#DFG_3DViewer');
+  await expect(viewer).toHaveAttribute('3d', /\.glb$/);
+  await waitForViewer(page);
+  const toolbar = page.locator('#viewerEditorToolbar');
+  await expect(toolbar.locator('[data-tool="ruler"]').first()).toBeAttached();
+  await expect(toolbar.locator('[data-tool="liveLink"]')).toHaveCount(0);
+  // The entity's ID on the container (entity_id_uri /node/(\d+), attribute data-node-id).
+  await expect(viewer).toHaveAttribute('data-node-id', /^\d+$/);
+
+  expect(problems).toEqual([]);
+});
+
+test('the settings form writes what the viewer reads: a tool taken away leaves the toolbar', async ({ page }) => {
+  await logIn(page);
+  await setTools(page, 'all -liveLink -ruler');
+
+  const settings = await (await page.request.get('/modules/dfg_3dviewer/dist/drupal/main/viewer-settings.json')).json();
+  expect(settings.viewer.tools).toBe('all -liveLink -ruler');
+  // Kept: a key the form does not manage.
+  expect(settings.viewer.performanceMode).toEqual({ Performance: 'high-performance' });
+
+  await page.goto('/node/1');
+  await waitForViewer(page);
+  await expect(page.locator('#viewerEditorToolbar [data-tool="ruler"]')).toHaveCount(0);
+
+  await setTools(page, 'all -liveLink');
+});
+
+test('the settings form lists the bundles and their fields, and reloads the fields for another bundle', async ({ page }) => {
+  await logIn(page);
+  await page.goto('/admin/config/dfg_3dviewer');
+
+  const bundle = page.locator('#edit-dfg-3dviewer-entitybundle');
+  await expect(bundle).toHaveValue('model_3d');
+  await expect(bundle.locator('option[value="photo"]')).toHaveCount(1);
+
+  const viewerFile = page.locator('#edit-dfg-3dviewer-viewer-file-name');
+  await expect(viewerFile).toHaveValue('field_model_viewer');
+  await expect(viewerFile.locator('optgroup[label="file"] option[value="field_model_upload"]')).toHaveCount(1);
+  await expect(page.locator('#edit-dfg-3dviewer-image-generation optgroup[label="image"] option[value="field_model_views"]')).toHaveCount(1);
+
+  // Another bundle: its fields, by AJAX, without saving.
+  await bundle.selectOption('photo');
+  // (The lists are replaced: their IDs change, their names do not.)
+  const thumbnails = page.locator('select[name="dfg_3dviewer_image_generation"]');
+  await expect(thumbnails.locator('option[value="field_image"]')).toHaveCount(1);
+  // The saved value stays chosen, marked as not in this bundle.
+  await expect(thumbnails.locator('option:checked')).toHaveText('field_model_views (not found here)');
+
+  // "Other" opens a text field for an ID the list does not have.
+  const other = page.locator('input[name="dfg_3dviewer_api_3d_file_field_other"]');
+  await expect(other).toBeHidden();
+  await page.locator('select[name="dfg_3dviewer_api_3d_file_field"]').selectOption('__other');
+  await expect(other).toBeVisible();
+});
+
+test('the help page has the install steps, linked from the settings form', async ({ page }) => {
+  await logIn(page);
+  await page.goto('/admin/config/dfg_3dviewer');
+  await page.getByRole('link', { name: 'help page' }).click();
+  await expect(page).toHaveURL(/\/admin\/help\/dfg_3dviewer$/);
+  await expect(page.getByRole('heading', { name: 'Install (Docker worker, recommended)' })).toBeVisible();
+  await expect(page.locator('pre').filter({ hasText: 'docker compose up -d --build worker' }).first()).toBeVisible();
+  await expect(page.locator('pre').filter({ hasText: /chown www-data \/.+\/dist\/drupal\/main\/viewer-settings\.json/ }).first()).toBeVisible();
+});

@@ -1675,10 +1675,19 @@ export const getModuleAssetBasePath = function() {
 
   // When the loaded Drupal bundle lives in a different module root than config
   // (for example /modules/custom/... vs /modules/...), trust the bundle path.
+  // The same place written as a path and as a full URL is no difference.
+  const sameAsScript = (() => {
+    try {
+      const trim = (url) => url.replace(/\/+$/, '');
+      return trim(new URL(basePath, window.location.href).href) === trim(new URL(scriptBasePath, window.location.href).href);
+    } catch {
+      return false;
+    }
+  })();
   if (
     scriptLooksLikeDrupalAssets &&
     basePath &&
-    basePath !== scriptBasePath &&
+    !sameAsScript &&
     /\/modules\//.test(basePath)
   ) {
     console.warn('[loaders] baseModulePath differs from loaded script path; using script path instead.', {

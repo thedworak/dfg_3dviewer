@@ -209,6 +209,26 @@ services:
       - worker
     restart: unless-stopped
 
+  # A Drupal site with the module mounted from this checkout, a "3D model"
+  # content type and the worker as its conversion backend: for trying the
+  # module out and for its end-to-end test (docs/drupal.md, "Try it in
+  # Docker"). Only with the profile: docker compose --profile drupal up -d
+  drupal:
+    profiles: ["drupal"]
+    build: docker/drupal
+    ports:
+      - "${DRUPAL_PORT:-127.0.0.1:8088}:80"
+    volumes:
+      - drupal-sites:/opt/drupal/web/sites
+      - .:/opt/drupal/web/modules/dfg_3dviewer
+    environment:
+      DRUPAL_PUBLIC_URL: "${DRUPAL_PUBLIC_URL:-http://localhost:8088}"
+      DRUPAL_ADMIN_USER: "${DRUPAL_ADMIN_USER:-admin}"
+      DRUPAL_ADMIN_PASSWORD: "${DRUPAL_ADMIN_PASSWORD:-admin}"
+      WORKER_URL: "${DRUPAL_WORKER_URL:-http://worker:8080}"
+    depends_on:
+      - worker
+
   # Optional: your own Overpass API for the water of the generated
   # surroundings (viewer/editor/surroundings-map.js, docs/surroundings.md),
   # instead of the public server and its limits. Started only with
@@ -247,6 +267,7 @@ services:
 volumes:
   overpass-db:
   worker-jobs:
+  drupal-sites:
   viewer-test-settings:
   viewer-dev-settings:
   viewer-sandbox-settings:

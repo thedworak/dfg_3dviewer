@@ -54,6 +54,43 @@ If `git pull` refuses because the form changed `viewer-settings.json`, run `git 
 
 The same steps, with this site's paths filled in, are on the module's help page in Drupal (`/admin/help/dfg_3dviewer`, with the Help module on), linked from the settings form. The sections below explain each step.
 
+## Try it in Docker (a test site)
+
+`docker-compose.yml` has a Drupal site with the module, for trying it out and for the module's end-to-end tests - not for production (SQLite, the module mounted from this checkout):
+
+```bash
+docker compose --profile drupal up -d --build drupal   # also starts the worker
+```
+
+Open http://localhost:8088 and log in as `admin` / `admin`. The first start installs Drupal and sets it up (`docker/drupal/setup.php`):
+
+- a **3D model** content type (`model_3d`) with the fields the module uses - Model file, Viewer file, Views, the two DFG-Viewer links - and the viewer's formatter on the model file;
+- a **Photo** content type, a second bundle for the settings form;
+- the settings form saved with this kit's values: the worker at `http://worker:8080`, tools `all -liveLink`.
+
+Add a 3D model at `/node/add/model_3d`: a GLB is shown as it is, another format is converted by the worker. Follow it in the log: `docker compose exec drupal drush watchdog:show --type=dfg_3dviewer`.
+
+| Variable (`.env`) | Default | |
+|---|---|---|
+| `DRUPAL_PORT` | `127.0.0.1:8088` | where the site is published |
+| `DRUPAL_PUBLIC_URL` | `http://localhost:8088` | the Main URL, as the browser reaches the site |
+| `DRUPAL_ADMIN_USER`, `DRUPAL_ADMIN_PASSWORD` | `admin`, `admin` | the account of the first start |
+| `DRUPAL_WORKER_URL` | `http://worker:8080` | the worker, as the Drupal container reaches it |
+
+Notes:
+
+- The site uses the checkout's built viewer (`dist/drupal/main`). After changing the viewer, rebuild it (`pnpm run build:drupal`) and restart the container (`docker compose --profile drupal restart drupal`): the build replaces `viewer-settings.json`, and the start gives it back to the web server. Then save the settings form once, or the viewer reads the build's default settings.
+- The form writes the checkout's `dist/drupal/main/viewer-settings.json`: `git checkout` it before committing.
+- Start from scratch: `docker compose --profile drupal down -v` (it also removes the worker's volumes).
+
+The tests (`tests/drupal/`: log in, upload a model through Drupal's form, the viewer on its page, the settings form and its field lists, the help page), against the running site:
+
+```bash
+pnpm exec playwright test -c playwright.drupal.config.js
+```
+
+`DRUPAL_URL`, `DRUPAL_ADMIN_USER` and `DRUPAL_ADMIN_PASSWORD` point them at another site with the same setup.
+
 ## 1. The module
 
 ```bash

@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
+  // The Drupal module's tests need the Drupal kit: playwright.drupal.config.js.
+  testIgnore: ['drupal/**'],
   // CI renders with software WebGL on small runners (2 vCPU for a private
   // repository): waits on rendered frames take several times longer there.
   timeout: process.env.CI ? 60_000 : 30_000,

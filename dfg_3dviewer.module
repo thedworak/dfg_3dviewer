@@ -853,6 +853,9 @@ function dfg_3dviewer_entity_presave(Drupal\Core\Entity\EntityInterface $entity)
 	$source_uri = $uploaded_file ? $uploaded_file->getFileUri() : '';
 
 	if (empty($entity_id)) {
+		// A new entity: entity_insert queues it. Remembered here too, for a
+		// bundle without field_processing_status (a plain content type).
+		$GLOBALS['dfg_3dviewer_deferred_to_insert'][spl_object_id($entity)] = TRUE;
 		\Drupal::logger('dfg_3dviewer')->notice(
 			'Entity ID is not available in presave; enqueue deferred to entity_insert for file @file_id.',
 			[
@@ -928,7 +931,9 @@ function dfg_3dviewer_entity_insert(Drupal\Core\Entity\EntityInterface $entity) 
 		? (string) $entity->get('field_processing_status')->value
 		: '';
 
-	if ($status !== 'queued') {
+	$deferred = !empty($GLOBALS['dfg_3dviewer_deferred_to_insert'][spl_object_id($entity)]);
+	unset($GLOBALS['dfg_3dviewer_deferred_to_insert'][spl_object_id($entity)]);
+	if ($status !== 'queued' && !$deferred) {
 		\Drupal::logger('dfg_3dviewer')->notice(
 			'entity_insert skip: processing status is "@status" (expected "queued") for entity @entity_id.',
 			[
@@ -1276,7 +1281,8 @@ function dfg_3dviewer_get_library(): string {
     'prod'          => 'dfg_3dviewer/dfg_3dviewer.drupal',
   ];
 
-  if (!isset($map[$env])) {
+  // Not set: the main Drupal build, without a warning.
+  if ($env !== '' && !isset($map[$env])) {
     // Keep default as Drupal mode by default, and log when unknown value is used.
     \Drupal::logger('dfg_3dviewer')->warning('Unknown dfg_env "@env"; falling back to @fallback.', [
       '@env' => $env,

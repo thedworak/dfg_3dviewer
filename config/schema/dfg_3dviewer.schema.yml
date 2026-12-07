@@ -10,7 +10,8 @@ dfg_3dviewer.settings:
       label: 'Conversion backend (local or docker)'
     dfg_3dviewer_worker_url:
       type: string
-      label: 'Standalone worker container base URL'    dfg_3dviewer_ui:
+      label: 'Standalone worker container base URL'
+    dfg_3dviewer_ui:
       type: string
       label: 'Toolbar layout (menus or classic)'
     dfg_3dviewer_tools:
