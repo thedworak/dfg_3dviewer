@@ -478,15 +478,11 @@ export async function completeUploadThumbnails(viewer, imageUrls) {
   }
 }
 
-async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
-  const box = modelBox();
-  if (box.isEmpty()) {
-    toastHelper("previewSaveError", "error");
-    return;
-  }
-  const logo = await loadWatermark();
-
-  toastHelper("thumbnailsGenerating", "info");
+// The views (ALL_VIEWS names) of the model, square at CAPTURE_SIZE:
+// [{ view, blob }] as PNGs, with the logo when given. The camera is put
+// back as it was.
+function captureViews(viewer, views, box = modelBox(), logo = null) {
+  if (box.isEmpty()) return Promise.reject(new Error("no model to capture"));
   const front = viewer.getThumbnailFrontAngle?.(box) ?? 0;
   const camera = core.camera;
   const saved = {
@@ -498,28 +494,45 @@ async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
     far: camera.far,
     target: core.controls?.target?.clone(),
   };
+  let captures;
   try {
-    let captures;
-    try {
-      captures = withCaptureCanvas(() =>
-        wanted.map((view) => {
-          placeCaptureCamera(view, box, front);
-          return renderToBlob(viewer, logo).then((blob) => ({ view, blob }));
-        })
-      );
-    } finally {
-      camera.position.copy(saved.position);
-      camera.quaternion.copy(saved.quaternion);
-      camera.up.copy(saved.up);
-      camera.zoom = saved.zoom;
-      camera.near = saved.near;
-      camera.far = saved.far;
-      camera.updateProjectionMatrix();
-      if (saved.target) core.controls.target.copy(saved.target);
-      core.controls?.update?.();
-      renderFrame();
-    }
-    const views = await Promise.all(captures);
+    captures = withCaptureCanvas(() =>
+      views.map((view) => {
+        placeCaptureCamera(view, box, front);
+        return renderToBlob(viewer, logo).then((blob) => ({ view, blob }));
+      })
+    );
+  } finally {
+    camera.position.copy(saved.position);
+    camera.quaternion.copy(saved.quaternion);
+    camera.up.copy(saved.up);
+    camera.zoom = saved.zoom;
+    camera.near = saved.near;
+    camera.far = saved.far;
+    camera.updateProjectionMatrix();
+    if (saved.target) core.controls.target.copy(saved.target);
+    core.controls?.update?.();
+    renderFrame();
+  }
+  return Promise.all(captures);
+}
+
+// The views as PNGs without the logo (a .one4d's `views`, one/one-export.js).
+export function captureViewsPng(viewer, views = ALL_VIEWS) {
+  return captureViews(viewer, views);
+}
+
+async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
+  const box = modelBox();
+  if (box.isEmpty()) {
+    toastHelper("previewSaveError", "error");
+    return;
+  }
+  const logo = await loadWatermark();
+
+  toastHelper("thumbnailsGenerating", "info");
+  try {
+    const views = await captureViews(viewer, wanted, box, logo);
     if (target.kind === "manifest") {
       await saveManifestThumbnails(viewer, target.name, views);
     } else if (target.kind === "example") {

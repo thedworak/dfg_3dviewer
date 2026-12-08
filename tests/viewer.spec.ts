@@ -20,7 +20,7 @@ import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterial
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
-import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, writeOneContainer } from '../viewer/one/one-container.js';
+import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, validateOneManifest, variantsForViewer, writeOneContainer } from '../viewer/one/one-container.js';
 import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId, normalizeSessionBackground, normalizeSessionCamera, sameSessionCamera, sessionLook, SESSION_ID_PATTERN } from '../viewer/live-link-rules.js';
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
 
@@ -11201,6 +11201,167 @@ async function packOneSample() {
   }, { 'mesh/lod1.glb': full, 'mesh/lod0.glb': preview });
 }
 
+// Reconstruction variants in a .one4d (`variants`, items naming parts): the
+// variant not shown is not read until it is shown; the certainty view
+// paints the parts by their own `certainty`.
+test('.one4d variants: parts read when their variant is shown, coloured by their certainty', async ({ page }) => {
+  test.setTimeout(120_000);
+  const preview = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda-progressive.preview.glb'));
+  const box = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  const up = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 12, 0, 1];
+  const { bytes, problems } = await writeOneContainer({
+    format: 'one',
+    version: '0.1',
+    parts: [
+      { id: 'model', kind: 'mesh', role: 'primary', path: 'mesh/pagoda.glb', certainty: 'A' },
+      { id: 'roof-a', kind: 'mesh', path: 'mesh/roof-a.glb', transform: up, certainty: 'C' },
+      { id: 'roof-b', kind: 'mesh', path: 'mesh/roof-b.glb', transform: up, certainty: 'B' },
+    ],
+    variants: {
+      label: 'Roof',
+      items: [
+        { id: 'hipped', label: 'Hipped roof', parts: ['roof-a'] },
+        { id: 'gabled', label: 'Gabled roof', parts: ['roof-b'] },
+      ],
+    },
+    certainty: { levels: [
+      { value: 10, code: 'A', color: '#2e7d32' },
+      { value: 6, code: 'B', color: '#f9a825' },
+      { value: 2, code: 'C', color: '#c62828' },
+    ] },
+  }, { 'mesh/pagoda.glb': preview, 'mesh/roof-a.glb': box, 'mesh/roof-b.glb': box });
+  expect(problems.filter((problem) => problem.level === 'error')).toEqual([]);
+  const one = await openOneContainer(bufferSource(bytes));
+  // An item's parts become the viewer's node names, as in a timeline stage.
+  expect(variantsForViewer(one.manifest).items.map((item) => item.nodes)).toEqual([['one-roof-a'], ['one-roof-b']]);
+  const names = new Set(['mesh/a.glb']);
+  const checked = validateOneManifest({
+    format: 'one', version: '0.1',
+    parts: [{ id: 'a', kind: 'mesh', path: 'mesh/a.glb' }],
+    variants: { items: [{ id: 'x', parts: ['a'] }, { id: 'x', parts: ['roof'] }] },
+  }, names).filter((problem) => problem.level === 'error').map((problem) => problem.message);
+  expect(checked).toEqual(['variants.items[1]: the id "x" is used twice', 'variants.items[1] names part "roof", which is not in parts']);
+  await page.route('**/examples/variants.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes) }));
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fvariants.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasVariants?.(), null, { timeout: 60_000 });
+
+  const state = () => page.evaluate(() => {
+    const part = (id) => {
+      const node = window.Viewer.getCertaintyRoots()[0].getObjectByName(`one-${id}`);
+      let meshes = 0;
+      node?.traverse((child) => { if (child.isMesh && !child.userData.isCertaintyOverlay) meshes += 1; });
+      return { level: node?.userData.onePart?.level, meshes, visible: node?.visible };
+    };
+    return { active: window.Viewer.getActiveVariant()?.id, a: part('roof-a'), b: part('roof-b') };
+  });
+  // The first variant shown; the other's part not read yet.
+  expect(await state()).toMatchObject({ active: 'hipped', a: { level: 0, visible: true }, b: { level: -1, meshes: 0, visible: false } });
+  await expect(page.locator('.viewer-variants')).toBeVisible();
+
+  // Shown: read then, the first one hidden.
+  await page.evaluate(() => window.Viewer.setActiveVariant('gabled'));
+  await expect.poll(async () => (await state()).b.meshes, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(await state()).toMatchObject({ active: 'gabled', a: { visible: false }, b: { level: 0, visible: true } });
+
+  // The certainty view: each part in its own level's colour.
+  const colours = await page.evaluate(() => {
+    window.Viewer.setCertaintyView(true);
+    const byPart = {};
+    window.Viewer.certaintyOverlays.forEach((overlay, mesh) => {
+      let node = mesh;
+      while (node && !node.userData?.onePart) node = node.parent;
+      byPart[node?.userData.onePart.id] = `#${overlay.material.color.getHexString()}`;
+    });
+    return byPart;
+  });
+  expect(colours).toEqual({ model: '#2e7d32', 'roof-a': '#c62828', 'roof-b': '#f9a825' });
+
+  // Opened again: comparing the two variants reads the other one too.
+  await page.reload();
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasVariants?.(), null, { timeout: 60_000 });
+  expect((await state()).b.level).toBe(-1);
+  expect(await page.evaluate(() => window.Viewer.openCompare({ mode: 'swipe', left: 'hipped', right: 'gabled' }))).toBe(true);
+  await expect.poll(async () => (await state()).b.meshes, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect((await state()).active).toBe('hipped');
+});
+
+// A reconstruction variant added from a file (editor/variant-add.js): the
+// form, the variant beside the model as it is (what it replaces hidden),
+// Save as .one4d writing it as a part named by the variant, opened again.
+test('a variant added from a file: replaces what was ticked, saved in the .one4d as a part', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openViewer(page, '/examples/pagoda/Pagoda-progressive.glb');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 90_000 });
+  const chooser = page.waitForEvent('filechooser');
+  await page.evaluate(() => { window.Viewer.addVariantFromFile(); });
+  await (await chooser).setFiles({ name: 'tower.glb', mimeType: 'model/gltf-binary', buffer: fs.readFileSync('viewer/examples/box.glb') });
+  const form = page.locator('.variant-add-dialog');
+  await expect(form).toBeVisible();
+  await form.locator('input[name="label"]').fill('Tower');
+  await form.locator('.variant-add-node', { hasText: /^Roof.3$/ }).locator('input').check();
+  await form.locator('.variant-add-node', { hasText: /^Finial$/ }).locator('input').check();
+  await form.locator('select[name="certainty"]').selectOption({ index: 2 });
+  await form.locator('button[type="submit"]').click();
+  await expect(form).toHaveCount(0);
+
+  const shown = () => page.evaluate(() => {
+    const root = window.Viewer.variantModelRoot();
+    const visible = (name) => {
+      const node = root.getObjectByName(name);
+      if (!node) return null;
+      for (let at = node; at; at = at.parent) if (!at.visible) return false;
+      return true;
+    };
+    return { active: window.Viewer.getActiveVariant()?.id, roof: visible('Roof_3'), tower: visible('one-tower') };
+  });
+  // Read and added once the form is sent.
+  await expect.poll(shown, { timeout: 30_000 }).toEqual({ active: 'tower', roof: false, tower: true });
+  await page.evaluate(() => window.Viewer.setActiveVariant('original'));
+  expect(await shown()).toEqual({ active: 'original', roof: true, tower: false });
+  await expect(page.locator('.viewer-variants .viewer-variants_item')).toHaveCount(2);
+  const certainty = await page.evaluate(() => window.Viewer.variantsState.items[1].certainty);
+  expect(certainty).toBeGreaterThan(0);
+
+  const exported = await page.evaluate(async () => {
+    window.Viewer.setActiveVariant('tower');
+    const result = await window.Viewer.exportOneContainer({ save: false, coarse: false });
+    let binary = '';
+    for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  });
+  const bytes = Buffer.from(exported, 'base64');
+  const one = await openOneContainer(bufferSource(new Uint8Array(bytes)));
+  expect(one.manifest.parts.map((part) => part.id)).toEqual(['model', 'tower']);
+  expect(one.manifest.parts[1]).toMatchObject({ kind: 'mesh', label: 'Tower', path: 'mesh/variant-tower.glb' });
+  expect(Buffer.from(await one.readFile('mesh/variant-tower.glb')).equals(fs.readFileSync('viewer/examples/box.glb'))).toBe(true);
+  expect(one.manifest.variants.active).toBe('tower');
+  expect(one.manifest.variants.items).toEqual([
+    { id: 'original', label: 'As modelled', nodes: ['Roof_3', 'Finial'] },
+    { id: 'tower', label: 'Tower', certainty, parts: ['tower'] },
+  ]);
+
+  // Opened again: the model as it is shows what the tower replaced.
+  await page.route('**/examples/with-variant.one4d', (route) => route.fulfill({ status: 200, body: bytes }));
+  await page.goto('/?e2eModel=%2Fexamples%2Fwith-variant.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasVariants?.(), null, { timeout: 90_000 });
+  await expect.poll(() => page.evaluate(() => {
+    let meshes = 0;
+    window.Viewer.getCertaintyRoots()[0].getObjectByName('one-tower')?.traverse((child) => { if (child.isMesh) meshes += 1; });
+    return meshes;
+  }), { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.evaluate(() => window.Viewer.setActiveVariant('original'));
+  const reopened = await page.evaluate(() => {
+    const root = window.Viewer.getCertaintyRoots()[0];
+    const visible = (name) => {
+      for (let at = root.getObjectByName(name); at; at = at.parent) if (!at.visible) return false;
+      return Boolean(root.getObjectByName(name));
+    };
+    return { roof: visible('Roof_3'), tower: visible('one-tower') };
+  });
+  expect(reopened).toEqual({ roof: true, tower: false });
+});
+
 test('.one4d container: manifest first, parts aligned and in loading order, hashes checked', async () => {
   const { bytes, manifest } = await packOneSample();
   expect(isOneContainer(bytes)).toBe(true);
@@ -11693,6 +11854,16 @@ test('Save as .one4d: the model, its scene and the files the scene links to, ope
   expect(one.manifest.scene).toBe('meta/scene.json');
   expect(one.manifest.preview).toBe('meta/preview.webp');
   expect(one.manifest.parts[0].lods.map((lod) => lod.path)).toEqual(['mesh/Tempietto.glb']);
+  // The model from every side, as a server renders it: a repository takes
+  // them as its thumbnails.
+  const viewNames = ['side0', 'side45', 'side90', 'side135', 'side180', 'side225', 'side270', 'side315', 'top'];
+  expect(Object.keys(one.manifest.views)).toEqual(viewNames);
+  const viewImages = await Promise.all(viewNames.map((view) => one.readFile(one.manifest.views[view])));
+  const viewInfo = await Promise.all(viewImages.map((data) => sharp(Buffer.from(data)).metadata()));
+  viewInfo.forEach((info) => expect([info.format, info.width, info.height]).toEqual(['webp', 512, 512]));
+  console.log(`views: ${viewImages.reduce((sum, data) => sum + data.byteLength, 0)} bytes`);
+  // Not the same picture nine times.
+  expect(new Set(viewImages.map((data) => Buffer.from(data).toString('base64'))).size).toBe(9);
   const scene = await one.readJSON('meta/scene.json');
   expect(scene.AIM3DViewer.photos[0].src).toBe('./res/Tempietto_1783.webp');
   expect(JSON.stringify(scene)).not.toContain('/examples/tempietto/');
@@ -12635,6 +12806,20 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
     for (const file of gltfDependencies(gltf, await inside.readFile(gltf))) expect(inside.has(file), file).toBe(true);
   }
   expect(validateAIM3DManifest(await inside.readJSON(inside.manifest.scene)).errors).toEqual([]);
+  // Two reconstructions of the top as variants, each part with its level
+  // of certainty; the variants' textures are the body's files.
+  const variants = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda_Variants.one4d'))));
+  expect(validateOneManifest(variants.manifest, new Set(variants.entries.keys())).filter((problem) => problem.level === 'error')).toEqual([]);
+  expect(variants.manifest.parts.map((part) => `${part.id}:${part.certainty}`)).toEqual(['body:A', 'crown-print:C', 'crown-analogy:D']);
+  expect(variantsForViewer(variants.manifest).items.map((item) => `${item.id}:${item.nodes}`)).toEqual(['print:one-crown-print', 'analogy:one-crown-analogy']);
+  const texturesOf = async (path) => gltfDependencies(path, await variants.readFile(path)).filter((file) => file.startsWith('mesh/textures/'));
+  const bodyTextures = await texturesOf('mesh/body.gltf');
+  for (const crown of ['mesh/crown-print.gltf', 'mesh/crown-analogy.gltf']) {
+    const textures = await texturesOf(crown);
+    expect(textures.length, crown).toBeGreaterThan(0);
+    expect(textures.filter((file) => !bodyTextures.includes(file)), crown).toEqual([]);
+    for (const file of gltfDependencies(crown, await variants.readFile(crown))) expect(variants.has(file), file).toBe(true);
+  }
 
   // Opened from the list's entry (a manifest naming the file): the file's
   // scene wins over the manifest's, the history hidden at 2026 stays at its

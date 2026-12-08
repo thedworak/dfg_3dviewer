@@ -10,6 +10,9 @@ they are - the viewer reads them by range from /files/ (static_files.py).
                             (a damaged upload is refused, not served).
   write_preview(path, png) -> the manifest's preview image as a PNG
                             thumbnail (views/<name>_side45.png), or None.
+  write_views(path, folder, stem) -> the manifest's views (`views`: side0
+                            ... side315, top) as PNG thumbnails
+                            (<folder>/<stem>_<view>.png), those written.
   model_metadata_from(manifest) -> the repository's model metadata
                             (model_metadata.py) the manifest gives: title,
                             creator, rights, date... (the summary's
@@ -36,6 +39,10 @@ MAX_TOTAL_BYTES = 0xFFFFFFFF
 PIECE_BYTES = 1024 * 1024
 # The preview is read whole: a thumbnail, not a texture.
 MAX_PREVIEW_BYTES = 32 * 1024 * 1024
+# The views a container may carry (`views`), named as the server's renders
+# (scripts/render.py): around the up axis from the model's front, and from
+# above. ONE_VIEWS in one-container.js.
+VIEWS = ("side0", "side45", "side90", "side135", "side180", "side225", "side270", "side315", "top")
 
 
 class OneError(ValueError):
@@ -86,6 +93,14 @@ def manifest_problems(manifest, names: set) -> list:
     for field in ("preview", "scene"):
         if manifest.get(field) is not None and _normal(manifest[field]) not in names:
             errors.append(f"{field} {manifest[field]} is not in the container")
+    views = manifest.get("views")
+    if views is not None:
+        if not isinstance(views, dict):
+            errors.append("views must be an object (view: path)")
+        else:
+            for view, view_path in views.items():
+                if not isinstance(view_path, str) or _normal(view_path) not in names:
+                    errors.append(f"views.{view}: {view_path} is not in the container")
     parts = manifest.get("parts")
     if not isinstance(parts, list) or not parts:
         errors.append("parts must list at least one part")
@@ -124,6 +139,25 @@ def manifest_problems(manifest, names: set) -> list:
             for part_id in named if isinstance(named, list) else ([named] if named is not None else []):
                 if part_id not in ids:
                     errors.append(f'timeline.stages[{index}] names part "{part_id}", which is not in parts')
+    # Reconstruction variants: items naming parts (validateOneManifest).
+    variants = manifest.get("variants")
+    if variants is not None:
+        items = variants.get("items") if isinstance(variants, dict) else None
+        if not isinstance(items, list):
+            errors.append("variants must be an object with items")
+        else:
+            variant_ids = set()
+            for index, item in enumerate(items):
+                item_id = item.get("id") if isinstance(item, dict) else None
+                if not isinstance(item_id, str) or not item_id:
+                    errors.append(f"variants.items[{index}] has no id")
+                elif item_id in variant_ids:
+                    errors.append(f'variants.items[{index}]: the id "{item_id}" is used twice')
+                variant_ids.add(item_id)
+                named = item.get("parts") if isinstance(item, dict) else None
+                for part_id in named if isinstance(named, list) else ([named] if named is not None else []):
+                    if part_id not in ids:
+                        errors.append(f'variants.items[{index}] names part "{part_id}", which is not in parts')
     return errors
 
 
@@ -209,28 +243,26 @@ def check(path: Path, checksums: bool = True) -> dict:
         "checked": checked,
         "bytes": total,
         "preview": _normal(manifest["preview"]) if manifest.get("preview") else None,
+        # The views this server knows; others are skipped.
+        "views": {
+            view: _normal(view_path)
+            for view, view_path in (manifest.get("views") or {}).items() if view in VIEWS
+        },
     }
 
 
-def write_preview(path: Path, target: Path, preview: str = None):
-    """The manifest's preview as a PNG at target, or None when the file has
-    none or Pillow cannot read it (a thumbnail is best effort)."""
-    with _open(Path(path)) as archive:
-        if preview is None:
-            try:
-                manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
-            except (KeyError, UnicodeDecodeError, ValueError):
-                return None
-            preview = _normal(manifest.get("preview")) if isinstance(manifest, dict) and manifest.get("preview") else None
-        if not preview:
-            return None
-        try:
-            info = archive.getinfo(preview)
-        except KeyError:
-            return None
-        if info.file_size > MAX_PREVIEW_BYTES:
-            return None
-        data = archive.read(info)
+def _image_bytes(archive: zipfile.ZipFile, name: str):
+    try:
+        info = archive.getinfo(name)
+    except KeyError:
+        return None
+    if info.file_size > MAX_PREVIEW_BYTES:
+        return None
+    return archive.read(info)
+
+
+def _save_png(data: bytes, target: Path):
+    """data (any image Pillow reads) as a PNG at target, or None."""
     try:
         from PIL import Image
     except ImportError:
@@ -245,6 +277,46 @@ def write_preview(path: Path, target: Path, preview: str = None):
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
     return target
+
+
+def _read_manifest(archive: zipfile.ZipFile):
+    try:
+        manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+    except (KeyError, UnicodeDecodeError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def write_preview(path: Path, target: Path, preview: str = None):
+    """The manifest's preview as a PNG at target, or None when the file has
+    none or Pillow cannot read it (a thumbnail is best effort)."""
+    with _open(Path(path)) as archive:
+        if preview is None:
+            manifest = _read_manifest(archive)
+            preview = _normal(manifest.get("preview")) if manifest and manifest.get("preview") else None
+        if not preview:
+            return None
+        data = _image_bytes(archive, preview)
+    return _save_png(data, target) if data is not None else None
+
+
+def write_views(path: Path, folder: Path, stem: str, views: dict = None) -> dict:
+    """The manifest's views (`views`) as PNGs at <folder>/<stem>_<view>.png:
+    {view: path} of those written. Views this server does not know, and
+    images Pillow cannot read, are skipped (thumbnails are best effort)."""
+    written = {}
+    with _open(Path(path)) as archive:
+        if views is None:
+            manifest = _read_manifest(archive) or {}
+            views = manifest.get("views") if isinstance(manifest.get("views"), dict) else {}
+        for view, name in views.items():
+            if view not in VIEWS or not isinstance(name, str):
+                continue
+            data = _image_bytes(archive, _normal(name))
+            target = _save_png(data, Path(folder) / f"{stem}_{view}.png") if data is not None else None
+            if target:
+                written[view] = target
+    return written
 
 
 # The model metadata of the repository (model_metadata.py) a manifest gives,

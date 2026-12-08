@@ -119,6 +119,24 @@ async function configureGLTFDecoders(loader) {
   return decoders.dispose;
 }
 
+// A GLB or a self-contained glTF (bytes) as a scene, read with the
+// viewer's decoders (Meshopt, Draco, KTX2) and its materials set up as the
+// model's: a reconstruction variant added from a file
+// (editor/variant-add.js).
+export async function loadGLTFObject(data) {
+  const loader = await createLoader("glb");
+  const disposeDecoders = await configureGLTFDecoders(loader);
+  try {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const gltf = await loader.parseAsync(buffer, "");
+    traverseMesh(gltf.scene);
+    return gltf.scene;
+  } finally {
+    disposeDecoders();
+  }
+}
+
 // Progressive loading: a lightweight "<name>.preview.glb" next to the model
 // (simplified geometry, small textures - written by the worker, see
 // worker/optimize.py) is shown first and swapped for the full model once
@@ -977,7 +995,7 @@ export async function loadModel() {
       // once when a part loaded later is due.
       const key = viewKey();
       const viewHeight = core.renderer?.domElement?.clientHeight || window.innerHeight;
-      const due = !first && (continuing || (!lod.deferredDone() && lod.differs(lod.wanted(core.camera, viewHeight))));
+      const due = !first && (continuing || ((!lod.deferredDone() || lod.onDemandWaiting()) && lod.differs(lod.wanted(core.camera, viewHeight))));
       if (!first && !due) {
         if (key !== lastSample) {
           lastSample = key;
@@ -1520,7 +1538,11 @@ export async function loadModel() {
           ktx2: sharedKtx2Loader,
           // viewer.meshlets: { screenError, maxTriangles } (one/one-cluster-stream.js).
           meshletOptions: () => core.CONFIG?.viewer?.meshlets || {},
-        }, { sectioned: () => !core.PRESENTATION_MODE && (core.activeClippingPlanes?.length || 0) > 0 });
+        }, {
+          sectioned: () => !core.PRESENTATION_MODE && (core.activeClippingPlanes?.length || 0) > 0,
+          // The variants shown or compared (editor/compare.js): their parts are read then.
+          requested: () => window.Viewer?.getVariantNodesInUse?.() || null,
+        });
         const root = await lod.rootFor(lod.firstLevels());
         window.viewer.oneDeferredLoaded = lod.deferredDone();
         updateLoadingStage("loadingLog.preparingGeometry", 99);

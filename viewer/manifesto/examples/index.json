@@ -158,6 +158,23 @@
       "excludeFromMobile": true
     },
     {
+      "url": "./manifests/pagoda-aim3d-local-one-variants.json",
+      "name": {
+        "en": "Pagoda - The One Variants: two reconstructions of the top (localhost)",
+        "pl": "Pagoda - The One Variants: dwie rekonstrukcje zwieńczenia (localhost)",
+        "de": "Pagode - The One Variants: zwei Rekonstruktionen der Spitze (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Variants: two reconstructions of the top",
+        "pl": "The One Variants: dwie rekonstrukcje zwieńczenia",
+        "de": "The One Variants: zwei Rekonstruktionen der Spitze"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/pagoda-aim3d-local.json",
       "name": {
         "en": "Pagoda (localhost)",

@@ -22,6 +22,10 @@ export const ONE_MANIFEST = "one.json";
 export const ONE_EXTENSIONS = ["one4d", "one"];
 export const ONE_MEDIA_TYPE = "model/vnd.one4d+zip";
 export const ONE_ALIGNMENT = 64;
+// The views a container may carry (`views`: view -> image), named as the
+// server's renders (scripts/render.py): around the up axis from the model's
+// front, and from above. VIEWS in worker/one4d.py.
+export const ONE_VIEWS = ["side0", "side45", "side90", "side135", "side180", "side225", "side270", "side315", "top"];
 // Extra field ID of the alignment padding ("NO" little-endian: 0x4F4E).
 const PADDING_EXTRA_ID = 0x4f4e;
 // The part kinds this version defines; others are kept and skipped.
@@ -636,6 +640,15 @@ export function validateOneManifest(manifest, entries = null) {
 
   if (manifest.preview != null && !exists(manifest.preview)) error(`preview ${manifest.preview} is not in the container`);
   if (manifest.scene != null && !exists(manifest.scene)) error(`scene ${manifest.scene} is not in the container`);
+  if (manifest.views != null) {
+    if (typeof manifest.views !== "object" || Array.isArray(manifest.views)) error("views must be an object (view: path)");
+    else {
+      Object.entries(manifest.views).forEach(([view, path]) => {
+        if (typeof path !== "string" || !exists(path)) error(`views.${view}: ${path} is not in the container`);
+        else if (!ONE_VIEWS.includes(view)) warning(`views.${view}: not a view this reader knows (${ONE_VIEWS.join(", ")}); skipped`);
+      });
+    }
+  }
 
   const parts = manifest.parts;
   if (!Array.isArray(parts) || !parts.length) {
@@ -674,6 +687,25 @@ export function validateOneManifest(manifest, entries = null) {
       });
     });
   }
+  const variants = manifest.variants;
+  if (variants != null) {
+    const items = variants && typeof variants === "object" && Array.isArray(variants.items) ? variants.items : null;
+    if (!items) error("variants must be an object with items");
+    else {
+      if (items.length < 2) warning("variants: fewer than two items, none is offered");
+      const variantIds = new Set();
+      items.forEach((item, index) => {
+        const id = item?.id;
+        if (typeof id !== "string" || !id) error(`variants.items[${index}] has no id`);
+        else if (variantIds.has(id)) error(`variants.items[${index}]: the id "${id}" is used twice`);
+        variantIds.add(id);
+        toList(item?.parts).forEach((partId) => {
+          if (!ids.has(partId)) error(`variants.items[${index}] names part "${partId}", which is not in parts`);
+        });
+      });
+      if (variants.active != null && !variantIds.has(variants.active)) warning(`variants.active "${variants.active}" is not one of the items; the first is shown`);
+    }
+  }
   return problems;
 }
 
@@ -707,6 +739,30 @@ export function timelineForViewer(manifest) {
     return nodes.length ? { ...rest, nodes } : rest;
   });
   return { ...timeline, ...(stages.length ? { stages } : {}) };
+}
+
+// The container's reconstruction variants (`variants`) as the viewer's
+// (AIM3DViewer.variants, editor/compare.js): an item's `parts` become the
+// node names of those parts (one-<id>), as in a timeline stage.
+export function variantsForViewer(manifest) {
+  const variants = manifest?.variants;
+  if (!variants || typeof variants !== "object" || !Array.isArray(variants.items)) return null;
+  const items = variants.items.filter((item) => item && typeof item === "object").map((item) => {
+    const { parts, ...rest } = item;
+    const nodes = [...toList(rest.nodes), ...toList(parts).map((id) => `one-${id}`)];
+    return nodes.length ? { ...rest, nodes } : rest;
+  });
+  return { ...variants, items };
+}
+
+// The parts of the variants (`variants.items[].parts`): read only once their
+// variant is shown (or compared). The first shown: those of `active`, else
+// of the first item.
+export function variantParts(manifest) {
+  const items = Array.isArray(manifest?.variants?.items) ? manifest.variants.items.filter((item) => item && typeof item === "object") : [];
+  const all = new Set(items.flatMap((item) => toList(item.parts)));
+  const active = items.find((item) => item.id === manifest.variants.active) || items[0];
+  return { all, first: new Set(toList(active?.parts)) };
 }
 
 // ---------------------------------------------------------------------------

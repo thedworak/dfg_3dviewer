@@ -146,6 +146,32 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(target.is_file())
         self.assertTrue(target.read_bytes().startswith(b"\x89PNG"))
 
+    @unittest.skipUnless(Image is not None, "Pillow not installed")
+    def test_views_become_pngs(self):
+        files = {"mesh/box.glb": GLB, "meta/views/side0.png": png_bytes(), "meta/views/top.png": png_bytes(rgb=(0, 0, 200))}
+        views = {"side0": "meta/views/side0.png", "top": "./meta/views/top.png", "bottom": "meta/views/top.png"}
+        path = write_container(self.dir / "box.one4d", files, manifest_for(files, views=views))
+        summary = one4d.check(path)
+        # A view this server does not know is skipped.
+        self.assertEqual(summary["views"], {"side0": "meta/views/side0.png", "top": "meta/views/top.png"})
+        written = one4d.write_views(path, self.dir / "views", "box")
+        self.assertEqual(sorted(written), ["side0", "top"])
+        self.assertTrue((self.dir / "views" / "box_top.png").read_bytes().startswith(b"\x89PNG"))
+
+    def test_view_not_in_container(self):
+        files = {"mesh/box.glb": GLB}
+        path = write_container(self.dir / "box.one4d", files, manifest_for(files, views={"side0": "meta/views/side0.png"}))
+        with self.assertRaisesRegex(one4d.OneError, "views.side0"):
+            one4d.check(path)
+
+    def test_variants_name_parts(self):
+        files = {"mesh/box.glb": GLB}
+        good = manifest_for(files, variants={"items": [{"id": "a", "parts": ["box"]}, {"id": "b"}]})
+        self.assertEqual(one4d.check(write_container(self.dir / "a.one4d", files, good))["parts"][0]["id"], "box")
+        bad = manifest_for(files, variants={"items": [{"id": "a", "parts": ["roof"]}, {"id": "a"}]})
+        with self.assertRaisesRegex(one4d.OneError, 'names part "roof".*used twice'):
+            one4d.check(write_container(self.dir / "b.one4d", files, bad))
+
     def test_no_preview(self):
         path = write_container(self.dir / "box.one4d", {"mesh/box.glb": GLB})
         self.assertIsNone(one4d.write_preview(path, self.dir / "x.png"))
@@ -189,6 +215,22 @@ class PipelineTest(unittest.TestCase):
         scanned = server.scan_job(job_id, server.JOBS_DIR / job_id)
         self.assertEqual(scanned["modelUrl"], f"/files/{job_id}/box.one4d")
         self.assertEqual(len(scanned["imageUrls"]), images)
+
+    @unittest.skipUnless(Image is not None, "Pillow not installed")
+    def test_views_with_the_preview_first(self):
+        files = {"mesh/box.glb": GLB, "meta/preview.png": png_bytes()}
+        views = {}
+        for view in one4d.VIEWS:
+            files[f"meta/views/{view}.png"] = png_bytes(rgb=(10, 10, 10))
+            views[view] = f"meta/views/{view}.png"
+        job_id, job = self.run_job(files, manifest_for(files, preview="meta/preview.png", views=views))
+        self.assertEqual(job["status"], "ready", job.get("message"))
+        names = [url.split("/views/")[1].split("?")[0] for url in job["image_urls"]]
+        self.assertEqual(names, ["box_side45.png"] + [f"box_{view}.png" for view in one4d.VIEWS if view != "side45"])
+        # side45 is the preview (the author's picture), not the container's side45 view.
+        side45 = next((server.JOBS_DIR / job_id).rglob("views/box_side45.png"))
+        with Image.open(side45) as image:
+            self.assertEqual(image.convert("RGB").getpixel((0, 0)), (200, 30, 30))
 
     def test_metadata_from_manifest(self):
         files = {"mesh/box.glb": GLB}

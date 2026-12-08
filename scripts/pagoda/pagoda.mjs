@@ -57,12 +57,14 @@ const smooth = (e0, e1, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// The layout of every storey: levels and the roof's parameters.
-export function layout() {
+// The layout of every storey: levels and the roof's parameters. `topRoof`:
+// other roof parameters (rise, pow, lift, overhang) for the top storey - a
+// reconstruction variant (scripts/build-pagoda-variants.mjs).
+export function layout(topRoof = null) {
   const out = [];
   let base = PLATFORM.height;
   for (let i = 0; i < STOREYS.length; i += 1) {
-    const s = STOREYS[i];
+    const s = i === STOREYS.length - 1 && topRoof ? { ...STOREYS[i], ...topRoof } : STOREYS[i];
     const next = STOREYS[i + 1];
     const wallTop = base + s.wall;
     const E = s.c + s.overhang;
@@ -507,8 +509,8 @@ function interior(b, s) {
   });
 }
 
-// The finial (sorin) on the top roof.
-function finial(b, s) {
+// The finial (sorin) on the top roof, with `rings` rings (nine, as built).
+function finial(b, s, rings = 9) {
   b.setPart('Finial');
   const y = s.top - 0.15;
   // Dew basin (roban).
@@ -528,7 +530,7 @@ function finial(b, s) {
   // Nine rings, close together (a squat finial suits the wide roofs).
   const RING = 0.3;
   const FLAME = 0.78;
-  for (let k = 0; k < 9; k += 1) {
+  for (let k = 0; k < rings; k += 1) {
     const r = 0.4 - k * 0.012;
     const ring = [];
     for (let a = 0; a <= 10; a += 1) {
@@ -539,7 +541,7 @@ function finial(b, s) {
     // Cross bars to the pole.
     b.box('bronze', [-r + 0.06, h + 0.09 + k * RING, -0.02], [r - 0.06, h + 0.13 + k * RING, 0.02]);
   }
-  h += 9 * RING + 0.12;
+  h += rings * RING + 0.12;
   // Water flame (suien): four pierced plates as stacked tongues.
   b.fourSides(() => {
     for (let k = 0; k < 7; k += 1) {
@@ -562,8 +564,10 @@ function finial(b, s) {
 }
 
 // The whole pagoda into the builder; returns facts the scene needs.
-export function buildPagoda(b) {
-  const storeys = layout();
+// `options.top`: the top roof's parameters, `options.rings`: the finial's
+// rings - both as built when not given.
+export function buildPagoda(b, options = {}) {
+  const storeys = layout(options.top);
   const bells = [];
   platform(b);
   for (const s of storeys) {
@@ -588,6 +592,6 @@ export function buildPagoda(b) {
   b.setPart('Interior');
   b.cylinder('wood', [0, storeys[0].wallTop, 0], [0, storeys[2].top, 0], 0.3, 20, false);
   interior(b, storeys[0]);
-  const height = finial(b, storeys[storeys.length - 1]);
+  const height = finial(b, storeys[storeys.length - 1], options.rings);
   return { storeys, height, platform: PLATFORM, bells };
 }

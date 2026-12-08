@@ -6,7 +6,8 @@
 //       files it names; every file in the folder is packed.
 //   node scripts/one-pack.mjs pack --mesh lod0.glb --mesh lod1.glb \
 //       [--points scan.laz] [--splats capture.spz] [--preview preview.webp] \
-//       [--scene manifest.json] [--title "..."] [--timeline timeline.json] -o model.one4d
+//       [--scene manifest.json] [--title "..."] [--timeline timeline.json] \
+//       [--view side0=side0.webp --view top=top.webp ...] -o model.one4d
 //       One.json written from the options: the --mesh files are the levels
 //       of detail of one mesh part, coarsest first; a .oneref refines the
 //       level before it (scripts/one-refine.mjs).
@@ -22,12 +23,13 @@
 //   node scripts/one-pack.mjs unpack model.one4d -d folder
 
 import { readFileSync, realpathSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   ONE_ALIGNMENT,
   ONE_FORMAT,
   ONE_MANIFEST,
+  ONE_VIEWS,
   ONE_VERSION,
   bufferSource,
   crc32,
@@ -40,7 +42,7 @@ import { embedGlbFiles, glbExternalFiles } from "../viewer/one/one-glb.js";
 
 function usage(message) {
   if (message) console.error(`one-pack: ${message}\n`);
-  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 22).join("\n");
+  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 23).join("\n");
   console.error(text.replace(/^\/\/ ?/gm, ""));
   process.exit(message ? 2 : 0);
 }
@@ -62,7 +64,7 @@ function parseArgs(argv) {
     if (value === undefined || value.startsWith("--")) usage(`${arg} needs a value`);
     i += 1;
     const name = { o: "output", d: "dir" }[key] || key;
-    if (["mesh", "points", "splats"].includes(name)) (options[name] ??= []).push(value);
+    if (["mesh", "points", "splats", "view"].includes(name)) (options[name] ??= []).push(value);
     else options[name] = value;
   }
   return options;
@@ -198,6 +200,17 @@ async function packFromOptions(options) {
   };
   if (options.preview) manifest.preview = add("meta", options.preview);
   if (options.scene) manifest.scene = add("meta", options.scene);
+  // The model from every side, as a server renders it (`views`).
+  for (const entry of options.view || []) {
+    const at = entry.indexOf("=");
+    const view = entry.slice(0, at);
+    if (at < 1 || !ONE_VIEWS.includes(view)) usage(`--view ${entry}: give <view>=<image>, the view one of ${ONE_VIEWS.join(", ")}`);
+    const path = entry.slice(at + 1);
+    const name = `meta/views/${view}${extname(path).toLowerCase()}`;
+    if (files[name]) usage(`--view ${view} given twice`);
+    files[name] = readBytes(path);
+    (manifest.views ??= {})[view] = name;
+  }
   if (options.timeline) manifest.timeline = JSON.parse(readFileSync(options.timeline, "utf8"));
   if (options.certainty) manifest.certainty = JSON.parse(readFileSync(options.certainty, "utf8"));
   return { manifest, files };
@@ -237,6 +250,8 @@ async function inspect(path) {
   if (manifest.generator) console.log(`  generator: ${manifest.generator}${manifest.created ? `, ${manifest.created}` : ""}`);
   console.log(`  units: ${manifest.units || "m"}, up: ${manifest.upAxis || "Y"}`);
   if (manifest.preview) console.log(`  preview: ${manifest.preview}`);
+  if (manifest.views) console.log(`  views: ${Object.keys(manifest.views).join(", ")}`);
+  if (manifest.variants?.items) console.log(`  variants: ${manifest.variants.items.map((item) => `${item.id}${item.parts ? ` (${[item.parts].flat().join(", ")})` : ""}`).join(", ")}`);
   if (manifest.scene) console.log(`  scene manifest: ${manifest.scene}`);
   console.log("  parts:");
   manifest.parts.forEach((part) => {

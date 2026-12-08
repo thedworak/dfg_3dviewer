@@ -26,15 +26,19 @@
 import { core } from "../core.js";
 import { isSplatPly } from "../loaders.js";
 import { ifcPropertiesUrlForModel } from "../ifc-properties.js";
-import { captureViewPng } from "../editor/thumbnail-capture.js";
+import { captureViewPng, captureViewsPng } from "../editor/thumbnail-capture.js";
 import { modelBasename } from "../model-extension.js";
 import { embedGlbFiles } from "./one-glb.js";
 import { oneMetadataFromModel } from "./one-model-metadata.js";
-import { ONE_FORMAT, ONE_MANIFEST, ONE_VERSION, partLods, platformDeflate, writeOneContainer } from "./one-container.js";
+import { ONE_FORMAT, ONE_MANIFEST, ONE_VERSION, ONE_VIEWS, partLods, platformDeflate, writeOneContainer } from "./one-container.js";
 import { COARSE_MIN_BYTES } from "./one-coarse.js";
 
 const SCENE_PATH = "meta/scene.json";
 const PREVIEW_PATH = "meta/preview.webp";
+// The model from every side (`views`), as the server renders it: what a
+// repository takes as the model's thumbnails when the file is uploaded.
+const VIEWS_FOLDER = "meta/views";
+const VIEW_WIDTH = 512;
 // Keys whose value is a file the scene uses (AIM3DViewer schema), and file
 // extensions that make any other string value one.
 const RESOURCE_KEYS = new Set(["src", "layoutUrl", "waterUrl", "environmentMap", "metadataUrl", "thumbnail", "audio", "image"]);
@@ -103,12 +107,14 @@ async function modelParts(problems) {
   if (["one4d", "one"].includes(ext) && core.oneContainer) {
     const one = core.oneContainer;
     const files = {};
+    const oldViews = new Set(Object.values(one.manifest.views || {}).map((path) => String(path).replace(/^(\.\/)+/, "")));
     for (const name of one.entries.keys()) {
-      if (name === ONE_MANIFEST || name === one.manifest.scene || name === one.manifest.preview) continue;
+      // The preview and the views are made anew from the view shown.
+      if (name === ONE_MANIFEST || name === one.manifest.scene || name === one.manifest.preview || oldViews.has(name)) continue;
       files[name] = await one.readFile(name);
     }
-    const { parts, timeline, certainty, metadata, units, upAxis, title } = one.manifest;
-    return { parts, files, sourceUrl, carried: { timeline, certainty, metadata, units, upAxis, title } };
+    const { parts, timeline, certainty, variants, compare, metadata, units, upAxis, title } = one.manifest;
+    return { parts, files, sourceUrl, carried: { timeline, certainty, variants, compare, metadata, units, upAxis, title } };
   }
 
   if (ext === "glb") {
@@ -166,7 +172,16 @@ async function modelParts(problems) {
     if (!root) throw new OneExportUnsupported(ext);
     problems.push(`${ext.toUpperCase()} saved as the GLB of the scene shown (three.js GLTFExporter), not as the original file`);
     const path = `mesh/${base}.glb`;
-    return { parts: [{ id: "model", kind: "mesh", role: "primary", path }], files: { [path]: await exportSceneAsGlb(root) }, sourceUrl };
+    // Without the variants added from files: parts of their own (below).
+    const added = (window.Viewer?.addedVariantParts || []).map(({ object }) => [object, object.parent]).filter(([, parent]) => parent);
+    added.forEach(([object]) => object.removeFromParent());
+    let glb;
+    try {
+      glb = await exportSceneAsGlb(root);
+    } finally {
+      added.forEach(([object, parent]) => parent.add(object));
+    }
+    return { parts: [{ id: "model", kind: "mesh", role: "primary", path }], files: { [path]: glb }, sourceUrl };
   }
   throw new OneExportUnsupported(ext);
 }
@@ -205,9 +220,9 @@ function retarget(value, from, to) {
 // The view, at most PREVIEW_WIDTH wide, as WebP (PNG where the browser
 // cannot write WebP).
 const PREVIEW_WIDTH = 1024;
-async function previewImage(png) {
+async function previewImage(png, width = PREVIEW_WIDTH) {
   const bitmap = await createImageBitmap(png);
-  const scale = Math.min(1, PREVIEW_WIDTH / bitmap.width);
+  const scale = Math.min(1, width / bitmap.width);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
@@ -215,6 +230,27 @@ async function previewImage(png) {
   bitmap.close?.();
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.85));
   return new Uint8Array(await (blob?.type === "image/webp" ? blob : png).arrayBuffer());
+}
+
+// The viewer's variants (AIM3DViewer.variants) as one.json's: a node that
+// is a part's root (one-<id>) named as that part. null without variants.
+function oneVariants(exported, parts) {
+  if (!exported?.items?.length) return null;
+  const ids = new Set(parts.map((part) => part.id));
+  return {
+    ...exported,
+    items: exported.items.map(({ nodes = [], ...item }) => {
+      const named = nodes.map((node) => (node.startsWith("one-") && ids.has(node.slice(4)) ? { part: node.slice(4) } : { node }));
+      const partIds = named.filter((entry) => entry.part).map((entry) => entry.part);
+      const rest = named.filter((entry) => entry.node).map((entry) => entry.node);
+      return { ...item, ...(partIds.length ? { parts: partIds } : {}), ...(rest.length ? { nodes: rest } : {}) };
+    }),
+  };
+}
+
+// RIFF....WEBP
+function isWebp(data) {
+  return data.length > 12 && data[0] === 0x52 && data[1] === 0x49 && data[8] === 0x57 && data[9] === 0x45;
 }
 
 // The stored metadata of the repository model shown, or null (a local
@@ -233,6 +269,15 @@ export async function prepareOneExport(Viewer) {
   const problems = [];
   const { parts, files, sourceUrl, carried = {}, linked: linkedByModel = [] } = await modelParts(problems);
   const repository = oneMetadataFromModel(await repositoryMetadata(Viewer));
+
+  // Variants added from files (editor/variant-add.js): a part each, as the
+  // file was read.
+  for (const added of Viewer.getAddedVariantParts?.() || []) {
+    const path = `mesh/variant-${safeName(added.id)}.${/\.gltf$/i.test(added.fileName) ? "gltf" : "glb"}`;
+    files[path] = added.data;
+    parts.push({ id: added.id, kind: "mesh", label: added.label, path });
+  }
+  const variants = oneVariants(Viewer.getVariantsForExport?.(), parts) ?? carried.variants;
 
   // The scene as the viewer would export it now.
   let scene = Viewer.build3IFManifest?.();
@@ -297,6 +342,21 @@ export async function prepareOneExport(Viewer) {
     problems.push(`no preview image (${error.message})`);
   }
 
+  let views = null;
+  try {
+    const captures = await captureViewsPng(Viewer, ONE_VIEWS);
+    views = {};
+    for (const { view, blob } of captures) {
+      const data = await previewImage(blob, VIEW_WIDTH);
+      const path = `${VIEWS_FOLDER}/${view}.${isWebp(data) ? "webp" : "png"}`;
+      files[path] = data;
+      views[view] = path;
+    }
+  } catch (error) {
+    views = null;
+    problems.push(`no views of the model (${error.message})`);
+  }
+
   const label = scene.label && typeof scene.label === "object" ? Object.values(scene.label)[0]?.[0] : null;
   const manifest = {
     format: ONE_FORMAT,
@@ -307,10 +367,13 @@ export async function prepareOneExport(Viewer) {
     units: repository.units || carried.units || "m",
     upAxis: carried.upAxis || "Y",
     ...(preview ? { preview } : {}),
+    ...(views ? { views } : {}),
     scene: SCENE_PATH,
     parts,
     ...(carried.timeline ? { timeline: carried.timeline } : {}),
     ...(carried.certainty ? { certainty: carried.certainty } : {}),
+    ...(variants ? { variants } : {}),
+    ...(carried.compare ? { compare: carried.compare } : {}),
     metadata: {
       ...(carried.metadata || {}),
       ...(scene.rights ? { rights: scene.rights } : {}),

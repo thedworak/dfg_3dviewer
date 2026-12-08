@@ -21,6 +21,8 @@ import {
   primaryPart,
   timelineForViewer,
   urlSource,
+  variantParts,
+  variantsForViewer,
   ONE_PART_KINDS,
 } from "./one-container.js";
 import { chooseLevel, screenMeasure } from "./one-lod.js";
@@ -609,9 +611,16 @@ function isShown(object) {
 // The parts and the levels they show, and roots built for other levels.
 // `loaders` as for buildLevel. `sectioned()`: whether a section cuts the
 // model now (the inside shows: parts loaded later come in at once).
-export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
+export function createOneLod(one, loaders, { sectioned = () => false, requested = () => null } = {}) {
   const parts = shownParts(one.manifest);
   if (!parts.length) throw new Error("The .one4d file has no part this viewer shows (mesh, points, splats)");
+  // The parts of the variants not shown first (`variants`): read once the
+  // viewer shows or compares their variant - `requested()`, the node names
+  // (one-<id>) it asks for.
+  const variants = variantParts(one.manifest);
+  const onDemand = (part) => variants.all.has(part.id) && !variants.first.has(part.id);
+  const asked = new Set();
+  const notYet = (part) => isDeferred(part) || onDemand(part);
   // part id -> { level, object } of the root shown.
   const shown = new Map();
   const sphereOf = new Map();
@@ -625,9 +634,17 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
 
   return {
     parts,
-    refinable: parts.some((part) => partLods(part).length > 1 || isDeferred(part)),
-    // The levels shown first: level 0, nothing yet of a part loaded later.
-    firstLevels: () => parts.map((part) => (isDeferred(part) ? -1 : 0)),
+    refinable: parts.some((part) => partLods(part).length > 1 || notYet(part)),
+    // The levels shown first: level 0, nothing yet of a part loaded later
+    // or of a variant not shown.
+    firstLevels: () => parts.map((part) => (notYet(part) ? -1 : 0)),
+    // A variant's part the viewer shows or compares now, not read yet.
+    onDemandWaiting() {
+      const waiting = parts.filter((part) => onDemand(part) && (shown.get(part.id)?.level ?? -1) < 0);
+      if (!waiting.length) return false;
+      const wantedNodes = requested();
+      return waiting.some((part) => asked.has(part.id) || wantedNodes?.has(`one-${part.id}`));
+    },
     // Whether every part loaded later is in (or there is none).
     deferredDone: () => parts.every((part) => !isDeferred(part) || (shown.get(part.id)?.level ?? -1) >= 0),
     levels: () => parts.map((part) => shown.get(part.id)?.level ?? 0),
@@ -766,6 +783,15 @@ export function createOneLod(one, loaders, { sectioned = () => false } = {}) {
           if (released.has(part.id) && levels[index] < 0) levels[index] = 0;
         });
       }
+      const wantedNodes = parts.some(onDemand) ? requested() : null;
+      parts.forEach((part, index) => {
+        if (!onDemand(part) || levels[index] >= 0) return;
+        if (!asked.has(part.id) && wantedNodes?.has(`one-${part.id}`)) {
+          asked.add(part.id);
+          one.log?.event(`${part.id}: loading now (its variant is shown)`);
+        }
+        if (asked.has(part.id)) levels[index] = 0;
+      });
       return levels;
     },
     // Parts loaded later the view calls for now (wanted() releases them):
@@ -814,7 +840,11 @@ export async function applyOneScene(one, Viewer) {
         aim.measurements?.length && `${aim.measurements.length} measurements`,
         aim.location && "place and sun",
       ].filter(Boolean).join(", ")}`);
-      if (Viewer.import3IFManifest?.(scene, { quiet: true })) return;
+      if (Viewer.import3IFManifest?.(scene, { quiet: true })) {
+        // The container's own variants, unless the scene gives some.
+        if (!scene.AIM3DViewer?.variants) applyOneVariants(manifest, Viewer);
+        return;
+      }
       console.warn(`[one] ${manifest.scene}: not imported (invalid or newer AIM3D manifest)`);
     } catch (error) {
       console.warn(`[one] ${manifest.scene}: ${error.message}`);
@@ -823,6 +853,14 @@ export async function applyOneScene(one, Viewer) {
   if (manifest.certainty) Viewer.setCertaintyScale?.(manifest.certainty);
   const timeline = timelineForViewer(manifest);
   if (timeline) Viewer.apply3IFManifestTimeline?.(timeline);
+  applyOneVariants(manifest, Viewer);
+}
+
+// `variants` (and `compare`) of one.json as the viewer's variants panel and
+// comparison (editor/compare.js).
+function applyOneVariants(manifest, Viewer) {
+  const variants = variantsForViewer(manifest);
+  if (variants) Viewer.apply3IFManifestVariants?.(variants, manifest.compare ?? null);
 }
 
 // The scene manifest with every string naming a file of the container

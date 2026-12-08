@@ -130,6 +130,34 @@ export function attachCertainty(Viewer) {
         .sort((a, b) => a.depth - b.depth);
     },
 
+    // A level given as its code ("B") or a value on the scale.
+    getCertaintyLevelByCodeOrValue(raw) {
+      if (raw == null || raw === "") return null;
+      const byCode = Viewer.certaintyScale.levels.find((level) => level.code === String(raw));
+      return byCode || Viewer.getCertaintyLevel(raw);
+    },
+
+    // Objects assessed by the model itself rather than by an annotation:
+    // reconstruction variants with a `certainty` (editor/compare.js), then
+    // the parts of a .one4d (`certainty` of a part, its code or value) -
+    // the more specific last, so it wins.
+    getCertaintyObjectLevels() {
+      const found = [];
+      (Viewer.variantsState?.items || []).forEach((item) => {
+        const level = Viewer.getCertaintyLevelByCodeOrValue(item.certainty);
+        if (level) item.objects.forEach((node) => found.push({ level, node }));
+      });
+      const parts = new Map((core.oneContainer?.manifest?.parts || []).map((part) => [part?.id, part]));
+      if (parts.size) {
+        Viewer.getCertaintyRoots().forEach((root) => root.traverse((node) => {
+          const id = node.userData?.onePart?.id;
+          const level = id != null ? Viewer.getCertaintyLevelByCodeOrValue(parts.get(id)?.certainty) : null;
+          if (level) found.push({ level, node });
+        }));
+      }
+      return found;
+    },
+
     getCertaintyRoots() {
       const slots = Array.isArray(core.mainObject) ? core.mainObject : [core.mainObject];
       return slots.flat().filter((item) => item?.isObject3D);
@@ -199,6 +227,12 @@ export function attachCertainty(Viewer) {
         root.traverse((child) => paint(child, Viewer.certaintyScale.unassessedColor, UNASSESSED));
       });
       const counts = new Map();
+      // The variants' and a .one4d's parts' own levels, then the
+      // annotations' assessments over them.
+      Viewer.getCertaintyObjectLevels().forEach(({ level, node }) => {
+        node.traverse((child) => paint(child, level.color, level.code));
+        counts.set(level.code, (counts.get(level.code) || 0) + 1);
+      });
       Viewer.getCertaintyAssessments().forEach(({ level, node }) => {
         node.traverse((child) => paint(child, level.color, level.code));
         counts.set(level.code, (counts.get(level.code) || 0) + 1);

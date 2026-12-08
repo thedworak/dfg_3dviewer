@@ -1079,16 +1079,27 @@ def run_pipeline(job_id: str, input_path: Path, original_ext: str) -> None:
             # The model's metadata from one.json, unless some is stored
             # already (the viewer's form, sent while the file was checked).
             store_one_metadata(job_id, summary["metadata"], work_path)
-            # The container's own preview is the thumbnail (no Blender render).
-            image_urls = []
+            # The container's own views and preview are the thumbnails (no
+            # Blender render: it reads neither KTX2 textures nor meshopt).
+            # The preview, the author's picture, is the main one (side45).
+            # Views missing are rendered by the viewer once it shows the
+            # model (editor/thumbnail-capture.js completeUploadThumbnails).
+            views_dir = job_root / "views"
+            images = {}
             try:
-                preview = one4d.write_preview(
-                    work_path, job_root / "views" / f"{work_path.stem}_side45.png", summary["preview"],
-                )
+                images = one4d.write_views(work_path, views_dir, work_path.stem, summary["views"])
+            except Exception as exc:  # noqa: BLE001 - thumbnails are best-effort
+                print(f"[job {job_id}] .one4d views failed: {exc}", file=sys.stderr)
+            try:
+                preview = one4d.write_preview(work_path, views_dir / f"{work_path.stem}_side45.png", summary["preview"])
                 if preview:
-                    image_urls = [thumbnail_url(job_id, preview, job_root)]
+                    images["side45"] = preview
             except Exception as exc:  # noqa: BLE001 - thumbnails are best-effort
                 print(f"[job {job_id}] .one4d preview failed: {exc}", file=sys.stderr)
+            image_urls = [
+                thumbnail_url(job_id, images[view], job_root)
+                for view in sorted(images, key=lambda view: (view != "side45", one4d.VIEWS.index(view)))
+            ]
             set_job(
                 job_id,
                 status="ready",

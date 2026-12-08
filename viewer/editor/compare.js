@@ -225,6 +225,8 @@ export function attachCompare(Viewer) {
       const previousCompare = wasComparing ? Viewer.getCompareForExport() : null;
       Viewer.disposeVariants({ keepConfig: true });
       Viewer.variantsRoots = roots;
+      // Variants added from a file (editor/variant-add.js) go on with a new root.
+      Viewer.reattachAddedVariants?.(roots);
       if (roots.length) {
         const variants = buildVariants(roots, Viewer.variantsManifestConfig);
         if (variants) {
@@ -259,6 +261,19 @@ export function attachCompare(Viewer) {
       Viewer.applyVariantVisibility();
       Viewer.syncVariantsPanel();
       return true;
+    },
+
+    // The nodes of the variant shown and of those compared: a .one4d reads
+    // their parts then (one/one-viewer.js createOneLod).
+    getVariantNodesInUse() {
+      const state = Viewer.variantsState;
+      if (!state) return null;
+      const ids = new Set([state.active]);
+      const compare = Viewer.compareState;
+      if (compare?.active && compare.kind !== "look") {
+        [compare.left, compare.right].forEach((side) => side?.variant != null && ids.add(side.variant));
+      }
+      return new Set(state.items.filter((item) => ids.has(item.id)).flatMap((item) => item.nodes));
     },
 
     // Only the objects of `id` (the active variant without) among the
@@ -897,9 +912,13 @@ export function attachCompare(Viewer) {
       const title = el("span", "viewer-variants_title");
       const compareButton = el("button", "viewer-variants_compare");
       compareButton.type = "button";
+      // Another variant from a file (editor/variant-add.js).
+      const addButton = el("button", "viewer-variants_add", "+");
+      addButton.type = "button";
+      addButton.hidden = Viewer.canAddVariant?.() !== true;
       const collapseButton = el("button", "viewer-variants_collapse");
       collapseButton.type = "button";
-      header.append(title, compareButton, collapseButton);
+      header.append(title, addButton, compareButton, collapseButton);
 
       const body = el("div", "viewer-variants_body");
       const info = el("p", "viewer-variants_info");
@@ -931,13 +950,14 @@ export function attachCompare(Viewer) {
         panel.addEventListener(type, (event) => event.stopPropagation());
       });
       compareButton.addEventListener("click", () => Viewer.toggleCompare());
+      addButton.addEventListener("click", () => Viewer.addVariantFromFile?.());
       collapseButton.addEventListener("click", () => {
         panel.classList.toggle("is-collapsed");
         Viewer.updateVariantsLabels();
       });
 
       getViewerSideStack()?.append(panel);
-      state.ui = { panel, title, info, compareButton, collapseButton, buttons, description, source };
+      state.ui = { panel, title, info, compareButton, addButton, collapseButton, buttons, description, source };
       Viewer.attachVariantsAI?.(ai);
       Viewer.updateVariantsLabels();
     },
@@ -956,6 +976,10 @@ export function attachCompare(Viewer) {
         ui.collapseButton.title = collapsed ? t("compare.expand", "Show variants") : t("compare.collapse", "Hide variants");
         ui.collapseButton.setAttribute("aria-label", ui.collapseButton.title);
         ui.collapseButton.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        if (ui.addButton) {
+          ui.addButton.title = t("variantAdd.button", "Add a variant from a file");
+          ui.addButton.setAttribute("aria-label", ui.addButton.title);
+        }
         ui.buttons.forEach(({ item, name, badge }) => {
           name.textContent = readText(item.label) || item.id;
           const level = item.certainty != null ? Viewer.getCertaintyLevel?.(item.certainty) : null;
@@ -1053,6 +1077,7 @@ export function attachCompare(Viewer) {
       Viewer.variantsAIContainer = null;
       Viewer.variantsState = null;
       if (!keepConfig) {
+        Viewer.disposeAddedVariants?.();
         Viewer.variantsManifestConfig = null;
         Viewer.compareManifestConfig = null;
         Viewer.variantsRoots = null;

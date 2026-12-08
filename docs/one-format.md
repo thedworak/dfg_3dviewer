@@ -45,6 +45,7 @@ model.one4d
 ├── one.json            the manifest (always the first entry)
 ├── meta/preview.webp   thumbnail, shown before any 3D data
 ├── meta/scene.json     optional: an AIM3D manifest (annotations, camera, looks)
+├── meta/views/*.webp   optional: the model from every side (thumbnails)
 ├── meta/record.jsonld  optional: descriptive metadata, linked data
 ├── mesh/lod0.glb       coarsest level of the mesh
 ├── mesh/lod1.glb
@@ -57,7 +58,8 @@ model.one4d
 Folder names are a convention: the manifest names every path. The writer
 orders the entries itself (`containerOrder` in `one-container.js`):
 `one.json`, the preview, the scene manifest, then level 0 of every part
-(primary part first), level 1 of every part, and so on, then the rest.
+(primary part first), level 1 of every part, and so on, then the rest
+(the views among it: nothing needs them to show the model).
 
 ### Container rules (version 0.1)
 
@@ -83,6 +85,7 @@ orders the entries itself (`containerOrder` in `one-container.js`):
   "units": "m",
   "upAxis": "Y",
   "preview": "meta/preview.webp",
+  "views": { "side0": "meta/views/side0.webp", "side45": "meta/views/side45.webp", "top": "meta/views/top.webp" },
   "scene": "meta/scene.json",
   "metadata": {
     "creator": "…",
@@ -138,10 +141,13 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | `generator`, `created`, `title` | What wrote the file, when, and what it shows. |
 | `units`, `upAxis` | The unit of the parts' coordinates and their up axis (`Y` as in glTF, or `Z`). |
 | `preview` | An image shown before any 3D data. |
+| `views` | The model from every side, as a repository shows it in its gallery: `{ view: path }`, the views `side0`, `side45`, … `side315` (around the up axis, the angle from the model's front, as `scripts/render.py` renders them) and `top`. Square images. All are optional; a reader skips names it does not know. |
 | `scene` | An AIM3D manifest (the viewer's own, `viewer/manifesto/AIM3DViewer-schema.json`): annotations, cameras, lights, looks, tour, sounds, photos, data, surroundings... Applied over the parts once they are shown. **Any string in it that names a file of the container** (`"./res/bell.ogg"`) is read from the container. |
 | `metadata` | Descriptive metadata: free fields, `rights`, `record` (a JSON-LD file in the container, e.g. CIDOC-CRM from WissKI), `provenance` (the steps from capture to this file: paradata). |
 | `parts` | What is drawn, see below. At least one. |
 | `timeline` | The time axis (4D), see below. |
+| `variants` | Reconstruction variants: alternative hypotheses, each a set of parts, see below. |
+| `compare` | Optional: the comparison opened at first (the same object as `AIM3DViewer.compare`: `mode` `swipe` or `split`, `left` and `right` sides `{ "variant": id }` or `{ "year": n }`). |
 | `certainty` | The Level of Certainty scale (the same object as `AIM3DViewer.certainty`). |
 | `files` | Written by the packer: each file's `size`, `sha256`, `mediaType`, and where its data lies: `offset` (from the start of the file), `length` and `compression: "deflate"` when deflated. |
 
@@ -457,12 +463,53 @@ positions per stage, as image rows; 16-bit PNG, EXR or KTX2), so a
 deforming object (a crack widening, a wall leaning) needs one mesh and a
 texture, not a mesh per stage.
 
+### Reconstruction variants
+
+Alternative hypotheses of the same object - two roofs, three versions of a
+lost tower - as parts. The same object as the viewer's
+`AIM3DViewer.variants` (`label`, `description`, `active`, `items` with
+`id`, `label`, `description`, `source`, `certainty`), with one addition,
+as in the timeline: an item names **parts** (`parts: ["roof-a"]`)
+instead of glTF nodes.
+
+```json
+"variants": {
+  "label": "Roof",
+  "active": "hipped",
+  "items": [
+    { "id": "hipped", "label": "Hipped roof", "parts": ["roof-a"], "source": "Drawing, 1820" },
+    { "id": "gabled", "label": "Gabled roof", "parts": ["roof-b"] }
+  ]
+},
+"compare": { "mode": "swipe", "left": { "variant": "hipped" }, "right": { "variant": "gabled" } }
+```
+
+The viewer shows one variant at a time, picked in its variants panel;
+parts of no variant are always shown. **A variant's parts are read only
+when it is shown or compared**: the file holds every hypothesis, the first
+view costs only the one shown (`active`, else the first). The comparison
+view draws two variants (or two years of the timeline) side by side or
+split by a divider. A scene manifest with its own `AIM3DViewer.variants`
+is used instead.
+
+**Adding a variant in the viewer.** *File → Add variant from a file…*
+(the **+** in the variants panel; `viewer/editor/variant-add.js`) loads a
+GLB or glTF in the model's coordinates as a new hypothesis: its name, its
+level of certainty and, for the first variant, what it replaces in the
+model (ticked nodes become the item of the model as it is, e.g. *As
+modelled*; nothing ticked makes the variant an addition). It is shown at
+once and can be compared. *Save as .one4d* (or saving to the repository)
+writes it as a part (`mesh/variant-<id>.glb`) and the item names that
+part, so the file opens with both hypotheses.
+
 ### Level of Certainty
 
-`certainty` is the scale; a part's `certainty` is its level. The viewer
-keeps the scale, and the scene manifest's annotations carry assessments as
-usual. Planned: the parts' own levels coloured by the viewer's certainty
-view, and per-surface certainty as a texture mask (which areas were
+`certainty` is the scale; a part's `certainty` is its level (the level's
+`code`, or a value on the scale). The viewer's certainty view paints each
+part in its level's colour, a variant with a `certainty` in its own, and
+the scene manifest's assessed annotations over them (the most specific
+wins). Meshes are painted; point clouds and splats keep their colours.
+Planned: per-surface certainty as a texture mask (which areas were
 measured, which were reconstructed).
 
 ## Reading a file over the network
@@ -513,6 +560,9 @@ already compressed, and on-the-fly compression breaks ranges).
 # From the levels of a model (coarsest first) - one.json is written for you
 node scripts/one-pack.mjs pack --mesh model.preview.glb --mesh model.glb \
   --points scan.laz --preview thumb.webp --title "Pagoda" -o pagoda.one4d
+
+# With the views a repository shows (any of side0 … side315, top)
+node scripts/one-pack.mjs pack --mesh model.glb --view side0=side0.webp --view top=top.webp -o model.one4d
 
 # From a folder: one.json (without "files") and the files it names
 node scripts/one-pack.mjs pack folder/ -o pagoda.one4d
@@ -614,12 +664,20 @@ part (with a scene manifest and its files beside it).
 
 The server takes a `.one4d` as it is: `worker/one4d.py` checks the
 container, the manifest and every file's SHA-256 (a damaged file is
-refused with the reason), makes the preview the thumbnail and fills the
+refused with the reason), makes the preview the main thumbnail and the
+container's `views` the others (`<name>_side0.png` … `_top.png`, as its
+renders of other models are named), and fills the
 model's metadata (name, author, licence, date, place, description, type,
 unit) from `title`, `units` and `metadata` - `creator`, `rights` (a
 Creative Commons URL becomes the licence, other text the copyright line),
 `date`, `location`, `description`, `type` - unless the uploader's form
 gave it. The viewer reads the file by range from `/files/`.
+A container without some of the views (an older file, one packed without
+them) gets them from the viewer that uploaded it: once the model is shown
+in full quality, it renders those missing and saves them to the model
+(`completeUploadThumbnails`, `viewer/editor/thumbnail-capture.js`). The
+server cannot render them itself: Blender reads neither the KTX2 textures
+nor the meshopt geometry such files hold.
 
 A `.one4d` packed in a `.zip` (a download, a folder zipped with the GLB
 it was made from) is the model: the worker takes it before any other
@@ -705,9 +763,18 @@ soon as the camera goes inside, or when a section cuts the model. The
 pagoda is mostly outside, so it gains little: it shows how the inside
 comes.
 
+`viewer/examples/pagoda/Pagoda_Variants.one4d` (2.8 MB,
+`node scripts/build-pagoda-variants.mjs`) holds two reconstructions of the
+top roof and finial (an invented story: burnt in 1886) as *Reconstruction
+variants*: after a print of 1830 (the model's own top, certainty C) and
+by analogy (a lower roof and a five-ring finial from the pagoda's
+generator, certainty D), over the rest of the pagoda (A). Each is a
+`.gltf` whose KTX2 textures are the body's files: a variant adds 0.1 MB,
+read when it is shown or compared.
+
 The example list offers them as "The One" in the Pagoda's group
-(`manifests/pagoda-aim3d-local-one.json`, `-one-4d.json` and
-`-one-inside.json`, manifests
+(`manifests/pagoda-aim3d-local-one.json`, `-one-4d.json`,
+`-one-inside.json` and `-one-variants.json`, manifests
 naming the files; the scene inside a file is applied after its manifest). Logo files:
 `viewer/examples/one/`.
 
@@ -749,8 +816,12 @@ writes the model shown with all the viewer knows about it:
   settings (`AIM3DViewer.viewer`: credits' logos, links, services) belong
   to the deployment and stay out. A file that cannot be fetched stays a
   link, and the viewer says so;
+- reconstruction variants, those added from a file as parts of their
+  own (see *Reconstruction variants*);
 - the building properties of a converted IFC model; a picture of the
-  view (`meta/preview.webp`); a provenance step ("export", date, source).
+  view (`meta/preview.webp`); the model from every side (`views`,
+  `meta/views/<view>.webp`, 512 px, about 25 KB each); a provenance step
+  ("export", date, source).
 
 Opened again, such a file needs nothing from the server it came from.
 
@@ -775,17 +846,18 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 | BIM: IFC element properties | a part's `properties` | ✓ |
 | Annotations, views, cameras, lights, materials, looks (shading, raking light, AO...), clipping, measurements, tour | `scene` | ✓ |
 | Timeline (4D) | `timeline` (stages naming parts) or the scene's `AIM3DViewer.timeline` (stages naming nodes) | ✓ |
-| Level of Certainty | `certainty` scale, the scene's assessed annotations | ✓ scale and annotations; parts' own `certainty` in the certainty view: planned |
+| Level of Certainty | `certainty` scale, parts' and variants' `certainty`, the scene's assessed annotations | ✓ parts, variants and annotations in the certainty view; per-surface masks: planned |
 | Sounds in the scene, narrated annotations, room acoustics | `scene` + files in `res/` | ✓ |
 | Historical photos | `scene` + `res/` | ✓ |
 | Live data tables | `scene` + `res/` (a snapshot) | ✓ a snapshot; a live table stays a link on purpose |
 | Surroundings (old map GeoJSON, water), sun, weather, location | `scene` + `res/` | ✓ map tiles (XYZ) stay links |
 | Environment map (HDR) | `scene` + `res/` | ✓ |
 | Descriptive metadata, provenance, rights | `metadata`, `metadata.record` (JSON-LD), the scene's metadata | ✓ |
-| Several scenes of one manifest, variants, comparisons with another model | - | ✗ planned: further parts with `hidden: true`, scenes naming parts |
+| Reconstruction variants, their comparison | `variants` (items naming parts), `compare` | ✓ a variant's parts read when it is shown or compared |
+| Several scenes of one manifest, comparisons with another model | - | ✗ planned |
 | Volumes (CT, microscopy, DICOM) | reserved kind `volume` | ✗ planned: the converted volume (`.dfgvol`: a manifest and chunks read by range) fits as it is |
 | Audio files and 2D images as the main content | reserved kinds `audio`, `image` | ✗ planned |
-| Thumbnails | `preview` | ✓ one picture; the server's set of views: planned |
+| Thumbnails | `preview`, `views` | ✓ the preview and the model from every side (the server's set of views) |
 | Live link (a shared session) | - | not a file's matter: a session follows the file |
 
 See [the measurements](one-format-benchmarks.md) for what the format
