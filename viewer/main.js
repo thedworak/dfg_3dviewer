@@ -125,7 +125,7 @@ import { attachImagePanel } from "./editor/image-panel.js";
 import { isDicomFile, modelBasename, modelExtension } from "./model-extension.js";
 import { attachModelUnits } from "./editor/model-units.js";
 import { createWebGLRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
-import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
+import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
 
 import { loadModel, outlineClipping, getModuleAssetBasePath, syncSceneEnvironment } from "./loaders.js";
@@ -3072,6 +3072,10 @@ export const Viewer = {
 
   generateThumbnails() {
     return generateAllThumbnails(this);
+  },
+
+  completeUploadThumbnails(imageUrls) {
+    return completeUploadThumbnails(this, imageUrls);
   },
 
   refreshThumbnailAccess() {

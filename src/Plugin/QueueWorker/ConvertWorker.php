@@ -590,8 +590,10 @@ class ConvertWorker extends QueueWorkerBase {
         $views_dirs[] = $dir_uri . '/views';
       }
 
+      // The main view (side45) first; side0 is rendered too (render.py).
       $suffixes = [
         '_side45.png',
+        '_side0.png',
         '_side90.png',
         '_side135.png',
         '_side180.png',

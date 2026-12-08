@@ -435,7 +435,50 @@ export async function generateAllThumbnails(viewer) {
   }
 }
 
-async function renderAndUploadAllViews(viewer, target) {
+// A .one4d's worker job holds only the container's own preview (as side45):
+// the worker renders no views of it (Blender reads neither its KTX2 textures
+// nor its meshopt geometry). Once the uploaded model is shown in full
+// quality, the views missing from imageUrls are rendered here and saved to
+// the job, side45 (the author's preview) kept. Quiet when the model cannot
+// take them (another one shown meanwhile, not the user's job).
+const UPLOAD_SETTLE_TIMEOUT = 60000;
+
+export function missingViews(imageUrls) {
+  const have = new Set((imageUrls || []).map((url) => {
+    const match = /_(side\d+|top)\.png$/i.exec(String(url).split(/[?#]/)[0]);
+    return match ? match[1].toLowerCase() : null;
+  }));
+  return ALL_VIEWS.filter((view) => !have.has(view));
+}
+
+async function modelSettled(path) {
+  const started = Date.now();
+  while (Date.now() - started < UPLOAD_SETTLE_TIMEOUT) {
+    if (core.fileObject?.path !== path) return false;
+    if (window.viewer?.fullModelLoaded === true && window.viewer?.isCameraAnimating?.() !== true) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+export async function completeUploadThumbnails(viewer, imageUrls) {
+  const views = missingViews(imageUrls);
+  if (!views.length || generatingThumbnails) return;
+  const path = core.fileObject?.path;
+  const target = thumbnailTarget(viewer);
+  if (target?.kind !== "job") return;
+  if (!(await modelSettled(path))) return;
+  if ((await fetchJob(target.jobId))?.canDelete === false) return;
+  if (generatingThumbnails || core.fileObject?.path !== path) return;
+  generatingThumbnails = true;
+  try {
+    await renderAndUploadAllViews(viewer, target, views);
+  } finally {
+    generatingThumbnails = false;
+  }
+}
+
+async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
   const box = modelBox();
   if (box.isEmpty()) {
     toastHelper("previewSaveError", "error");
@@ -459,7 +502,7 @@ async function renderAndUploadAllViews(viewer, target) {
     let captures;
     try {
       captures = withCaptureCanvas(() =>
-        ALL_VIEWS.map((view) => {
+        wanted.map((view) => {
           placeCaptureCamera(view, box, front);
           return renderToBlob(viewer, logo).then((blob) => ({ view, blob }));
         })

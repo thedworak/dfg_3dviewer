@@ -371,7 +371,15 @@ class ConvertProcessService {
                     if ($image_url === '') {
                         continue;
                     }
-                    $target = rtrim($thumbnails_dir, '/\\') . '/' . basename($image_url);
+                    // The worker versions a thumbnail's URL by its time
+                    // (views/<name>_side45.png?v=...): the file is named
+                    // without it, as the renderer wrote it and as
+                    // ConvertWorker looks for it.
+                    $image_name = basename((string) parse_url($image_url, PHP_URL_PATH));
+                    if ($image_name === '' || strtolower(pathinfo($image_name, PATHINFO_EXTENSION)) !== 'png') {
+                        continue;
+                    }
+                    $target = rtrim($thumbnails_dir, '/\\') . '/' . $image_name;
                     $this->downloadWorkerFile($workerUrl . $image_url, $target);
                 }
             }

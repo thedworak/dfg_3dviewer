@@ -858,6 +858,11 @@ export function attachUploadPanel(Viewer) {
         ) {
           this.renderModelGalleryImages((data.imageUrls || []).map(remoteAssetUrl));
         }
+        // A .one4d comes back with its own preview only: the other views
+        // are rendered here from the model shown (editor/thumbnail-capture.js).
+        if (ONE_EXTENSIONS.includes(modelExtension(data.modelUrl))) {
+          this.completeUploadThumbnails?.(data.imageUrls).catch((error) => console.warn("Thumbnails of the upload:", error));
+        }
       } else if (data.status === "failed" || data.status === "error") {
         toastHelper("uploadError", "error");
       }

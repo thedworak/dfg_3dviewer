@@ -4368,6 +4368,55 @@ test('uploads are sent in pieces, a failed piece again, then converted', async (
   await expect.poll(() => metadata).toMatchObject({ name: 'box', type: 'object', license: '' });
 });
 
+// A .one4d comes back from the worker with only the container's preview
+// (worker/server.py renders no views of it): the viewer renders the other
+// views from the model shown and saves them to the job, side45 kept.
+test('a .one4d upload gets its missing thumbnail views from the viewer', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route('**/api/auth/config', (route) =>
+    route.fulfill({ json: { mode: 'off', registration: 'closed', maxUploadBytes: 104857600 } })
+  );
+  const content = fs.readFileSync('viewer/examples/pagoda/Pagoda_4D.one4d');
+  const uploadId = 'b'.repeat(32);
+  await page.route('**/api/model/upload/start', (route) => route.fulfill({ json: { uploadId, chunkBytes: content.length } }));
+  await page.route(`**/api/model/upload/${uploadId}?offset=*`, (route) =>
+    route.fulfill({ json: { received: content.length } })
+  );
+  await page.route(`**/api/model/upload/${uploadId}/finish`, (route) =>
+    route.fulfill({ json: { entity_id: 'job1', status: 'started' } })
+  );
+  await page.route('**/api/jobs/job1/metadata', (route) => route.fulfill({ json: { status: 'ok', metadata: {} } }));
+  await page.route('**/api/jobs', (route) => route.fulfill({ json: { jobs: [{ id: 'job1', canDelete: true }] } }));
+  await page.route('**/files/job1/upload/Pagoda_4D.one4d', (route) =>
+    route.fulfill({ contentType: 'application/octet-stream', body: content })
+  );
+  await page.route('**/api/model/status/job1', (route) =>
+    route.fulfill({
+      json: {
+        status: 'ready',
+        progress: 100,
+        modelUrl: '/files/job1/upload/Pagoda_4D.one4d',
+        imageUrls: ['/files/job1/views/Pagoda_4D_side45.png?v=1'],
+      },
+    })
+  );
+  const views = [];
+  await page.route('**/api/model/thumbnail', (route) => {
+    const view = /name="view"\r\n\r\n([^\r]+)/.exec(route.request().postDataBuffer()?.toString('latin1') || '')?.[1];
+    views.push(view);
+    return route.fulfill({ json: { status: 'ok' } });
+  });
+
+  await openViewer(page);
+  await waitForModel(page);
+  await page.evaluate(() => window.Viewer.openUploadPanel());
+  await page.setInputFiles('#uploadPanelFileInput', { name: 'Pagoda_4D.one4d', mimeType: 'application/octet-stream', buffer: content });
+  await submitUpload(page);
+
+  await expect.poll(() => views.length, { timeout: 90_000 }).toBe(8);
+  expect([...views].sort()).toEqual(['side0', 'side135', 'side180', 'side225', 'side270', 'side315', 'side90', 'top']);
+});
+
 // The metadata form (ui/model-metadata.js): the name and the type are
 // required; cancelling it sends nothing.
 test('upload asks for the model metadata, name and type required', async ({ page }) => {
