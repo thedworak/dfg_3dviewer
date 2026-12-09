@@ -826,14 +826,34 @@
       "additionalProperties": true
     },
     "variants": {
-      "description": "Reconstruction variants: alternative hypotheses of the same object, each a set of model nodes. One is shown at a time; nodes of no variant are always shown. Variants come from the model (glTF scene extras `variants`, or node extras `variant`) unless listed here.",
+      "description": "Reconstruction variants: alternative hypotheses of the same object, each a set of model nodes. One is shown at a time in each group (variants of different things: the roof, the tower); nodes of no variant are always shown. Variants come from the model (glTF scene extras `variants`, or node extras `variant`) unless listed here.",
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean", "description": "false: the model's own variants are not used (default true)." },
         "showPanel": { "type": "boolean", "description": "Show the variants panel (default true)." },
         "label": { "$ref": "#/$defs/languageMap" },
         "description": { "$ref": "#/$defs/languageMap" },
-        "active": { "type": "string", "description": "Id of the variant shown (default the first)." },
+        "active": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ],
+          "description": "Id of the variant shown (default the first), or one per group, the one described first."
+        },
+        "groups": {
+          "type": "array",
+          "description": "Groups of variants of different things, each with one variant shown. Items without a group form one of their own.",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "#/$defs/languageMap" },
+              "description": { "$ref": "#/$defs/languageMap" }
+            },
+            "additionalProperties": true
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -845,6 +865,7 @@
               "description": { "$ref": "#/$defs/languageMap" },
               "source": { "$ref": "#/$defs/languageMap" },
               "certainty": { "type": "number", "description": "Level of Certainty value on the manifest's scale (AIM3DViewer.certainty), shown as the level's badge." },
+              "group": { "type": "string", "description": "Id of the item's group (groups); left out: the group of items without one." },
               "nodes": { "type": "array", "items": { "type": "string" }, "description": "Model nodes of this variant. Left out: those of the model's variant with the same id." }
             },
             "additionalProperties": true

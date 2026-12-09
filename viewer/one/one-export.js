@@ -271,11 +271,11 @@ export async function prepareOneExport(Viewer) {
   const repository = oneMetadataFromModel(await repositoryMetadata(Viewer));
 
   // Variants added from files (editor/variant-add.js): a part each, as the
-  // file was read.
+  // file was read, placed by its `transform` (editor/variant-place.js).
   for (const added of Viewer.getAddedVariantParts?.() || []) {
     const path = `mesh/variant-${safeName(added.id)}.${/\.gltf$/i.test(added.fileName) ? "gltf" : "glb"}`;
     files[path] = added.data;
-    parts.push({ id: added.id, kind: "mesh", label: added.label, path });
+    parts.push({ id: added.id, kind: "mesh", label: added.label, path, ...(added.transform ? { transform: added.transform } : {}) });
   }
   const variants = oneVariants(Viewer.getVariantsForExport?.(), parts) ?? carried.variants;
 

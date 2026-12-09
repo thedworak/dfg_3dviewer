@@ -18,6 +18,10 @@
 
 export const ONE_FORMAT = "one";
 export const ONE_VERSION = "0.1";
+// The version a ZIP64 container (over 4 GB) is written as, and the newest
+// this reader reads.
+export const ZIP64_VERSION = "0.2";
+export const ONE_READ_VERSION = "0.2";
 export const ONE_MANIFEST = "one.json";
 export const ONE_EXTENSIONS = ["one4d", "one"];
 export const ONE_MEDIA_TYPE = "model/vnd.one4d+zip";
@@ -35,6 +39,15 @@ export const ONE_PART_KINDS = ["mesh", "points", "splats", "tiles", "image", "au
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const END_OF_CENTRAL = 0x06054b50;
+// ZIP64 (format 0.2, files over 4 GB): the end record and its locator, the
+// extra field with the sizes and offsets that do not fit in 32 bits.
+const ZIP64_END = 0x06064b50;
+const ZIP64_LOCATOR = 0x07064b50;
+const ZIP64_EXTRA_ID = 0x0001;
+const ZIP64_END_SIZE = 56;
+const ZIP64_LOCATOR_SIZE = 20;
+const MAX32 = 0xffffffff;
+const MAX16 = 0xffff;
 const LOCAL_HEADER_SIZE = 30;
 const CENTRAL_HEADER_SIZE = 46;
 const END_SIZE = 22;
@@ -342,6 +355,13 @@ export async function streamSource(url, {
 
 const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
+// The later of two "major.minor" versions.
+function newerVersion(a, b) {
+  const parse = (text) => String(text || "0.0").split(".").map(Number);
+  const [x, y] = [parse(a), parse(b)];
+  return x[0] > y[0] || (x[0] === y[0] && x[1] >= y[1]) ? String(a) : String(b);
+}
+
 // True for bytes that start like a .one4d file (a ZIP whose first entry is
 // one.json). 38 bytes are enough.
 export function isOneContainer(bytes) {
@@ -352,6 +372,23 @@ export function isOneContainer(bytes) {
   const nameLength = v.getUint16(26, true);
   if (nameLength !== ONE_MANIFEST.length) return false;
   return utf8Decoder.decode(b.subarray(LOCAL_HEADER_SIZE, LOCAL_HEADER_SIZE + nameLength)) === ONE_MANIFEST;
+}
+
+// The 64-bit values of a ZIP64 extra field (id 0x0001) among an entry's
+// extra fields, or null.
+function zip64Extra(extra) {
+  const v = view(extra);
+  for (let p = 0; p + 4 <= extra.byteLength;) {
+    const id = v.getUint16(p, true);
+    const length = v.getUint16(p + 2, true);
+    if (id === ZIP64_EXTRA_ID) {
+      const values = [];
+      for (let q = p + 4; q + 8 <= Math.min(p + 4 + length, extra.byteLength); q += 8) values.push(Number(v.getBigUint64(q, true)));
+      return values;
+    }
+    p += 4 + length;
+  }
+  return null;
 }
 
 async function readCentralDirectory(source) {
@@ -366,13 +403,25 @@ async function readCentralDirectory(source) {
     }
   }
   if (end < 0) throw new Error("Not a ZIP archive (no end of central directory)");
-  const count = v.getUint16(end + 10, true);
-  const cdSize = v.getUint32(end + 12, true);
-  const cdOffset = v.getUint32(end + 16, true);
-  if (count === 0xffff || cdOffset === 0xffffffff) {
-    throw new Error("ZIP64 archives are not supported by this version (files over 4 GB)");
-  }
+  let count = v.getUint16(end + 10, true);
+  let cdSize = v.getUint32(end + 12, true);
+  let cdOffset = v.getUint32(end + 16, true);
   const tailStart = source.size - tailLength;
+  // ZIP64: the real values in the ZIP64 end record, which the locator just
+  // before the end record points to.
+  if (count === MAX16 || cdSize === MAX32 || cdOffset === MAX32) {
+    const at = end - ZIP64_LOCATOR_SIZE;
+    if (at < 0 || v.getUint32(at, true) !== ZIP64_LOCATOR) throw new Error("Damaged ZIP64 archive (no ZIP64 end locator)");
+    const recordOffset = Number(v.getBigUint64(at + 8, true));
+    const record = recordOffset >= tailStart
+      ? tail.subarray(recordOffset - tailStart, recordOffset - tailStart + ZIP64_END_SIZE)
+      : await source.read(recordOffset, ZIP64_END_SIZE);
+    const rv = view(record);
+    if (record.byteLength < ZIP64_END_SIZE || rv.getUint32(0, true) !== ZIP64_END) throw new Error("Damaged ZIP64 end record");
+    count = Number(rv.getBigUint64(32, true));
+    cdSize = Number(rv.getBigUint64(40, true));
+    cdOffset = Number(rv.getBigUint64(48, true));
+  }
   const cd = cdOffset >= tailStart
     ? tail.subarray(cdOffset - tailStart, cdOffset - tailStart + cdSize)
     : await source.read(cdOffset, cdSize);
@@ -383,13 +432,24 @@ async function readCentralDirectory(source) {
     if (cv.getUint32(p, true) !== CENTRAL_HEADER) throw new Error("Damaged ZIP central directory");
     const method = cv.getUint16(p + 10, true);
     const crc32 = cv.getUint32(p + 16, true);
-    const compressedSize = cv.getUint32(p + 20, true);
-    const size = cv.getUint32(p + 24, true);
+    let compressedSize = cv.getUint32(p + 20, true);
+    let size = cv.getUint32(p + 24, true);
     const nameLength = cv.getUint16(p + 28, true);
     const extraLength = cv.getUint16(p + 30, true);
     const commentLength = cv.getUint16(p + 32, true);
-    const headerOffset = cv.getUint32(p + 42, true);
+    let headerOffset = cv.getUint32(p + 42, true);
     const name = utf8Decoder.decode(cd.subarray(p + CENTRAL_HEADER_SIZE, p + CENTRAL_HEADER_SIZE + nameLength));
+    // ZIP64: the fields set to 0xFFFFFFFF follow in its extra field, in
+    // this order.
+    if (size === MAX32 || compressedSize === MAX32 || headerOffset === MAX32) {
+      const wide = zip64Extra(cd.subarray(p + CENTRAL_HEADER_SIZE + nameLength, p + CENTRAL_HEADER_SIZE + nameLength + extraLength));
+      if (!wide) throw new Error(`Damaged ZIP64 entry ${name}`);
+      let k = 0;
+      if (size === MAX32) size = wide[k++];
+      if (compressedSize === MAX32) compressedSize = wide[k++];
+      if (headerOffset === MAX32) headerOffset = wide[k++];
+      if ([size, compressedSize, headerOffset].some((value) => value === undefined)) throw new Error(`Damaged ZIP64 entry ${name}`);
+    }
     if (!name.endsWith("/")) {
       entries.set(name, { name, method, crc32, compressedSize, size, headerOffset, nameLength, extraLength, dataOffset: null });
     }
@@ -633,10 +693,10 @@ export function validateOneManifest(manifest, entries = null) {
   }
   if (manifest.format !== ONE_FORMAT) error(`format must be "${ONE_FORMAT}"`);
   const [major, minor] = String(manifest.version || "").split(".").map(Number);
-  const [ownMajor, ownMinor] = ONE_VERSION.split(".").map(Number);
+  const [ownMajor, ownMinor] = ONE_READ_VERSION.split(".").map(Number);
   if (!Number.isInteger(major)) error("version is missing (\"major.minor\")");
-  else if (major > ownMajor) error(`version ${manifest.version} is newer than this reader (${ONE_VERSION})`);
-  else if (major === ownMajor && minor > ownMinor) warning(`version ${manifest.version} is newer than this reader (${ONE_VERSION}); unknown fields are skipped`);
+  else if (major > ownMajor) error(`version ${manifest.version} is newer than this reader (${ONE_READ_VERSION})`);
+  else if (major === ownMajor && minor > ownMinor) warning(`version ${manifest.version} is newer than this reader (${ONE_READ_VERSION}); unknown fields are skipped`);
 
   if (manifest.preview != null && !exists(manifest.preview)) error(`preview ${manifest.preview} is not in the container`);
   if (manifest.scene != null && !exists(manifest.scene)) error(`scene ${manifest.scene} is not in the container`);
@@ -702,8 +762,13 @@ export function validateOneManifest(manifest, entries = null) {
         toList(item?.parts).forEach((partId) => {
           if (!ids.has(partId)) error(`variants.items[${index}] names part "${partId}", which is not in parts`);
         });
+        if (item?.group != null && (typeof item.group !== "string" || !item.group)) error(`variants.items[${index}].group must be a group's id`);
       });
-      if (variants.active != null && !variantIds.has(variants.active)) warning(`variants.active "${variants.active}" is not one of the items; the first is shown`);
+      if (variants.groups != null && !Array.isArray(variants.groups)) error("variants.groups must be an array");
+      // An id, or one per group.
+      toList(variants.active).forEach((id) => {
+        if (!variantIds.has(id)) warning(`variants.active "${id}" is not one of the items; the first is shown`);
+      });
     }
   }
   return problems;
@@ -756,13 +821,21 @@ export function variantsForViewer(manifest) {
 }
 
 // The parts of the variants (`variants.items[].parts`): read only once their
-// variant is shown (or compared). The first shown: those of `active`, else
-// of the first item.
+// variant is shown (or compared). The first shown: those of `active` (an
+// id, or one per group), else of each group's first item.
 export function variantParts(manifest) {
   const items = Array.isArray(manifest?.variants?.items) ? manifest.variants.items.filter((item) => item && typeof item === "object") : [];
   const all = new Set(items.flatMap((item) => toList(item.parts)));
-  const active = items.find((item) => item.id === manifest.variants.active) || items[0];
-  return { all, first: new Set(toList(active?.parts)) };
+  // One shown in each group (`group`; none: a group of its own).
+  const wanted = toList(manifest?.variants?.active);
+  const first = new Set();
+  const groups = [...new Set(items.map((item) => item.group ?? ""))];
+  groups.forEach((group) => {
+    const inGroup = items.filter((item) => (item.group ?? "") === group);
+    const active = inGroup.find((item) => wanted.includes(item.id)) || inGroup[0];
+    toList(active?.parts).forEach((part) => first.add(part));
+  });
+  return { all, first };
 }
 
 // ---------------------------------------------------------------------------
@@ -783,7 +856,17 @@ export function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+// Web Crypto hashes less than 2 GB at once: a larger file (in Node, a
+// part of a ZIP64 container) is hashed piece by piece by node:crypto.
+const SUBTLE_DIGEST_MAX = 1024 * 1024 * 1024;
+
 export async function sha256Hex(bytes) {
+  const nodeCrypto = bytes.byteLength > SUBTLE_DIGEST_MAX ? globalThis.process?.getBuiltinModule?.("node:crypto") : null;
+  if (nodeCrypto) {
+    const hash = nodeCrypto.createHash("sha256");
+    for (let at = 0; at < bytes.byteLength; at += SUBTLE_DIGEST_MAX) hash.update(bytes.subarray(at, at + SUBTLE_DIGEST_MAX));
+    return hash.digest("hex");
+  }
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -838,13 +921,19 @@ const READ_BY_RANGE = /((^|\/)(octree|hierarchy)\.bin|\.copc\.laz|\.onemesh|\.ra
 // Deflated only when it saves at least this share.
 const DEFLATE_GAIN = 0.1;
 
-function layoutOffsets(names, lengths, manifestLength) {
+// A local header's ZIP64 extra field: the sizes, when one does not fit in
+// 32 bits (header 4 + two 8-byte sizes).
+const ZIP64_LOCAL_EXTRA = 20;
+const needsLocalZip64 = (size, compressedSize) => size >= MAX32 || compressedSize >= MAX32;
+
+function layoutOffsets(names, lengths, manifestLength, sizes = lengths) {
   // Where each entry's data starts, one.json first (see the loop below).
   const offsets = [];
   let offset = 0;
   names.forEach((name, index) => {
     const nameLength = utf8.encode(name).length;
-    const base = offset + LOCAL_HEADER_SIZE + nameLength + 4;
+    const wide = index > 0 && needsLocalZip64(sizes[index], lengths[index]) ? ZIP64_LOCAL_EXTRA : 0;
+    const base = offset + LOCAL_HEADER_SIZE + nameLength + wide + 4;
     const pad = (ONE_ALIGNMENT - (base % ONE_ALIGNMENT)) % ONE_ALIGNMENT;
     const dataOffset = base + pad;
     offsets.push(dataOffset);
@@ -861,7 +950,26 @@ function layoutOffsets(names, lengths, manifestLength) {
 // platformDeflate, Node's zlib.deflateRawSync), when given, compresses the
 // files whose format is not compressed already, when that saves at least
 // 10%. Returns { bytes, manifest, problems }.
-export async function writeOneContainer(manifest, files, { date = new Date(), mediaTypes = {}, deflate = null } = {}) {
+//
+// Over 4 GB, or with 65535 files or more, the archive is ZIP64 and one.json
+// says version 0.2 (`zip64: true` asks for it whatever the size: a test).
+// A reader that finds its files by one.json's offsets reads it all the
+// same; one that reads the central directory needs ZIP64.
+export async function writeOneContainer(manifest, files, options = {}) {
+  const { chunks, size, manifest: written, problems, zip64 } = await writeOneContainerChunks(manifest, files, options);
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  chunks.forEach((chunk) => {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  });
+  return { bytes, manifest: written, problems, zip64 };
+}
+
+// The same, as the pieces of the file in order ({ chunks, size, manifest,
+// problems, zip64 }): what a writer of a file over what one buffer holds
+// streams to disk (scripts/one-pack.mjs).
+export async function writeOneContainerChunks(manifest, files, { date = new Date(), mediaTypes = {}, deflate = null, zip64: forceZip64 = false } = {}) {
   const paths = Object.keys(files).map(normalizePath);
   const byPath = Object.fromEntries(Object.entries(files).map(([path, data]) => [normalizePath(path), data]));
   const order = containerOrder(manifest, paths, (path) => gltfDependencies(path, byPath[path]));
@@ -898,7 +1006,18 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
     const { path, ...rest } = part;
     return { ...rest, lods };
   });
-  const finalManifest = { ...manifest, ...(manifest.parts ? { parts } : {}), files: fileInfo };
+  // ZIP64 when the file would pass 4 GB (headers counted at their largest)
+  // or hold 65535 entries or more.
+  const entryCount = order.length + 1;
+  const estimate = [ONE_MANIFEST, ...order].reduce((sum, path) => sum + LOCAL_HEADER_SIZE + ZIP64_LOCAL_EXTRA + 4 + ONE_ALIGNMENT
+    + CENTRAL_HEADER_SIZE + 28 + 2 * utf8.encode(path).length + (stored[path]?.byteLength || 0), 1024 * 1024);
+  const zip64 = Boolean(forceZip64) || entryCount >= MAX16 || estimate >= MAX32;
+  const finalManifest = {
+    ...manifest,
+    ...(zip64 ? { version: newerVersion(manifest.version, ZIP64_VERSION) } : {}),
+    ...(manifest.parts ? { parts } : {}),
+    files: fileInfo,
+  };
   const problems = validateOneManifest(finalManifest, new Set(paths));
   const errors = problems.filter((problem) => problem.level === "error");
   if (errors.length) throw new Error(`Invalid manifest:\n${errors.map((problem) => `- ${problem.message}`).join("\n")}`);
@@ -907,10 +1026,11 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
   // until one.json keeps its length (padded with spaces if it got shorter).
   const names = [ONE_MANIFEST, ...order];
   const lengths = [0, ...order.map((path) => stored[path].byteLength)];
+  const sizes = [0, ...order.map((path) => byPath[path].byteLength)];
   let manifestBytes = null;
   let length = 0;
   for (let pass = 0; pass < 16; pass += 1) {
-    const offsets = layoutOffsets(names, lengths, length);
+    const offsets = layoutOffsets(names, lengths, length, sizes);
     order.forEach((path, index) => {
       fileInfo[path].offset = offsets[index + 1];
     });
@@ -930,75 +1050,108 @@ export async function writeOneContainer(manifest, files, { date = new Date(), me
     ...order.map((path) => [path, byPath[path], stored[path]]),
   ];
   const { time, date: dosDate } = dosDateTime(date);
+  const needed = zip64 ? 45 : 20;
   const chunks = [];
   const central = [];
   let offset = 0;
+  const u64 = (target, at, value) => view(target).setBigUint64(at, BigInt(value), true);
   for (const [name, data, body] of entries) {
     const nameBytes = utf8.encode(name);
     const crc = crc32(data);
     const method = body === data ? 0 : 8;
+    // A size over 32 bits: in the local header's ZIP64 extra field.
+    const wide = name !== ONE_MANIFEST && needsLocalZip64(data.byteLength, body.byteLength);
+    const zipExtra = new Uint8Array(wide ? ZIP64_LOCAL_EXTRA : 0);
+    if (wide) {
+      view(zipExtra).setUint16(0, ZIP64_EXTRA_ID, true);
+      view(zipExtra).setUint16(2, 16, true);
+      u64(zipExtra, 4, data.byteLength);
+      u64(zipExtra, 12, body.byteLength);
+    }
     // Padding so the data starts on ONE_ALIGNMENT (an extra field of at
     // least its 4-byte header).
-    const base = offset + LOCAL_HEADER_SIZE + nameBytes.length + 4;
+    const base = offset + LOCAL_HEADER_SIZE + nameBytes.length + zipExtra.length + 4;
     const pad = (ONE_ALIGNMENT - (base % ONE_ALIGNMENT)) % ONE_ALIGNMENT;
-    const extra = new Uint8Array(4 + pad);
-    view(extra).setUint16(0, PADDING_EXTRA_ID, true);
-    view(extra).setUint16(2, pad, true);
+    const extra = new Uint8Array(zipExtra.length + 4 + pad);
+    extra.set(zipExtra);
+    view(extra).setUint16(zipExtra.length, PADDING_EXTRA_ID, true);
+    view(extra).setUint16(zipExtra.length + 2, pad, true);
     const header = new Uint8Array(LOCAL_HEADER_SIZE);
     const h = view(header);
     h.setUint32(0, LOCAL_HEADER, true);
-    h.setUint16(4, 20, true); // version needed
+    h.setUint16(4, wide ? 45 : 20, true); // version needed
     h.setUint16(6, 0x0800, true); // UTF-8 names
     h.setUint16(8, method, true);
     h.setUint16(10, time, true);
     h.setUint16(12, dosDate, true);
     h.setUint32(14, crc, true);
-    h.setUint32(18, body.byteLength, true);
-    h.setUint32(22, data.byteLength, true);
+    h.setUint32(18, wide ? MAX32 : body.byteLength, true);
+    h.setUint32(22, wide ? MAX32 : data.byteLength, true);
     h.setUint16(26, nameBytes.length, true);
     h.setUint16(28, extra.length, true);
     chunks.push(header, nameBytes, extra, body);
     central.push({ nameBytes, crc, method, compressedSize: body.byteLength, size: data.byteLength, offset });
     if (name !== ONE_MANIFEST && fileInfo[name].offset !== base + pad) throw new Error(`Layout error at ${name}`);
     offset += header.length + nameBytes.length + extra.length + body.byteLength;
-    if (offset > 0xffffffff) throw new Error("The container would be over 4 GB (ZIP64 is not supported by this version)");
+    if (!zip64 && offset > MAX32) throw new Error("Layout error: over 4 GB without ZIP64");
   }
   const cdOffset = offset;
   for (const entry of central) {
+    // ZIP64: the sizes and the offset in the extra field, the fields 0xFFFFFFFF.
+    const values = zip64 ? [entry.size, entry.compressedSize, entry.offset] : [];
+    const extra = new Uint8Array(values.length ? 4 + 8 * values.length : 0);
+    if (values.length) {
+      view(extra).setUint16(0, ZIP64_EXTRA_ID, true);
+      view(extra).setUint16(2, 8 * values.length, true);
+      values.forEach((value, index) => u64(extra, 4 + 8 * index, value));
+    }
     const record = new Uint8Array(CENTRAL_HEADER_SIZE);
     const r = view(record);
     r.setUint32(0, CENTRAL_HEADER, true);
-    r.setUint16(4, 20, true); // made by
-    r.setUint16(6, 20, true); // needed
+    r.setUint16(4, needed, true); // made by
+    r.setUint16(6, needed, true); // needed
     r.setUint16(8, 0x0800, true);
     r.setUint16(10, entry.method, true);
     r.setUint16(12, time, true);
     r.setUint16(14, dosDate, true);
     r.setUint32(16, entry.crc, true);
-    r.setUint32(20, entry.compressedSize, true);
-    r.setUint32(24, entry.size, true);
+    r.setUint32(20, zip64 ? MAX32 : entry.compressedSize, true);
+    r.setUint32(24, zip64 ? MAX32 : entry.size, true);
     r.setUint16(28, entry.nameBytes.length, true);
-    r.setUint32(42, entry.offset, true);
-    chunks.push(record, entry.nameBytes);
-    offset += record.length + entry.nameBytes.length;
+    r.setUint16(30, extra.length, true);
+    r.setUint32(42, zip64 ? MAX32 : entry.offset, true);
+    chunks.push(record, entry.nameBytes, extra);
+    offset += record.length + entry.nameBytes.length + extra.length;
+  }
+  const cdSize = offset - cdOffset;
+  if (zip64) {
+    const record = new Uint8Array(ZIP64_END_SIZE);
+    const r = view(record);
+    r.setUint32(0, ZIP64_END, true);
+    u64(record, 4, ZIP64_END_SIZE - 12); // the size of the rest of the record
+    r.setUint16(12, 45, true); // made by
+    r.setUint16(14, 45, true); // needed
+    u64(record, 24, central.length); // entries on this disk
+    u64(record, 32, central.length);
+    u64(record, 40, cdSize);
+    u64(record, 48, cdOffset);
+    const locator = new Uint8Array(ZIP64_LOCATOR_SIZE);
+    view(locator).setUint32(0, ZIP64_LOCATOR, true);
+    u64(locator, 8, offset);
+    view(locator).setUint32(16, 1, true); // disks
+    chunks.push(record, locator);
+    offset += ZIP64_END_SIZE + ZIP64_LOCATOR_SIZE;
   }
   const end = new Uint8Array(END_SIZE);
   const e = view(end);
   e.setUint32(0, END_OF_CENTRAL, true);
-  e.setUint16(8, central.length, true);
-  e.setUint16(10, central.length, true);
-  e.setUint32(12, offset - cdOffset, true);
-  e.setUint32(16, cdOffset, true);
+  e.setUint16(8, zip64 ? MAX16 : central.length, true);
+  e.setUint16(10, zip64 ? MAX16 : central.length, true);
+  e.setUint32(12, zip64 ? MAX32 : cdSize, true);
+  e.setUint32(16, zip64 ? MAX32 : cdOffset, true);
   chunks.push(end);
   offset += END_SIZE;
-
-  const out = new Uint8Array(offset);
-  let p = 0;
-  chunks.forEach((chunk) => {
-    out.set(chunk, p);
-    p += chunk.byteLength;
-  });
-  return { bytes: out, manifest: finalManifest, problems };
+  return { chunks, size: offset, manifest: finalManifest, problems, zip64 };
 }
 
 // The files a .gltf names (buffers, images), as container paths.

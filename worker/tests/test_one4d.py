@@ -172,6 +172,31 @@ class CheckTest(unittest.TestCase):
         with self.assertRaisesRegex(one4d.OneError, 'names part "roof".*used twice'):
             one4d.check(write_container(self.dir / "b.one4d", files, bad))
 
+    def test_zip64_version_0_2(self):
+        # ZIP64 records (as a container over 4 GB has them) and version 0.2.
+        files = {"mesh/box.glb": GLB}
+        path = self.dir / "big.one4d"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("one.json", json.dumps(manifest_for(files, version="0.2")))
+            with archive.open("mesh/box.glb", "w", force_zip64=True) as entry:
+                entry.write(GLB)
+        self.assertEqual(one4d.check(path)["version"], "0.2")
+        newer = write_container(self.dir / "newer.one4d", files, manifest_for(files, version="1.0"))
+        with self.assertRaisesRegex(one4d.OneError, "newer than this server reads"):
+            one4d.check(newer)
+
+    def test_variants_in_groups(self):
+        files = {"mesh/box.glb": GLB}
+        good = manifest_for(files, variants={
+            "active": ["a", "c"],
+            "groups": [{"id": "roof", "label": "Roof"}],
+            "items": [{"id": "a", "group": "roof", "parts": ["box"]}, {"id": "b", "group": "roof"}, {"id": "c", "group": "tower"}],
+        })
+        one4d.check(write_container(self.dir / "a.one4d", files, good))
+        bad = manifest_for(files, variants={"groups": {"id": "roof"}, "items": [{"id": "a", "group": ""}, {"id": "b"}]})
+        with self.assertRaisesRegex(one4d.OneError, r"group must be a group's id.*groups must be an array"):
+            one4d.check(write_container(self.dir / "b.one4d", files, bad))
+
     def test_no_preview(self):
         path = write_container(self.dir / "box.one4d", {"mesh/box.glb": GLB})
         self.assertIsNone(one4d.write_preview(path, self.dir / "x.png"))

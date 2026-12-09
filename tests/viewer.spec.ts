@@ -20,7 +20,7 @@ import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterial
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
-import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, validateOneManifest, variantsForViewer, writeOneContainer } from '../viewer/one/one-container.js';
+import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, validateOneManifest, variantParts, variantsForViewer, writeOneContainer } from '../viewer/one/one-container.js';
 import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId, normalizeSessionBackground, normalizeSessionCamera, sameSessionCamera, sessionLook, SESSION_ID_PATTERN } from '../viewer/live-link-rules.js';
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
 
@@ -11362,6 +11362,175 @@ test('a variant added from a file: replaces what was ticked, saved in the .one4d
   expect(reopened).toEqual({ roof: true, tower: false });
 });
 
+test('variants of two parts of the model: a group each, one shown in each, saved with the .one4d', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openViewer(page, '/examples/pagoda/Pagoda-progressive.glb');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 90_000 });
+  const box = [...fs.readFileSync('viewer/examples/box.glb')];
+  // The first: of the finial.
+  await page.evaluate(async (bytes) => {
+    await window.Viewer.addVariant({ data: new Uint8Array(bytes), fileName: 'spire.glb', label: 'Spire', replaces: ['Finial'], originalLabel: 'Finial as modelled' });
+  }, box);
+
+  // The second, from the form: of another part, the top roof.
+  const chooser = page.waitForEvent('filechooser');
+  await page.evaluate(() => { window.Viewer.addVariantFromFile(); });
+  await (await chooser).setFiles({ name: 'roof.glb', mimeType: 'model/gltf-binary', buffer: fs.readFileSync('viewer/examples/box.glb') });
+  const form = page.locator('.variant-add-dialog');
+  // Another hypothesis of the finial: nothing to tick.
+  await expect(form.locator('.variant-add-replaces')).toBeHidden();
+  await form.locator('select[name="target"]').selectOption('new');
+  await expect(form.locator('.variant-add-replaces')).toBeVisible();
+  await form.locator('input[name="label"]').fill('Lower roof');
+  await form.locator('input[name="groupLabel"]').fill('Top roof');
+  await form.locator('input[name="existingLabel"]').fill('Finial');
+  await form.locator('input[name="originalLabel"]').fill('Roof as modelled');
+  await form.locator('.variant-add-node', { hasText: /^Roof.3$/ }).locator('input').check();
+  await form.locator('input[name="adjust"]').uncheck();
+  await form.locator('button[type="submit"]').click();
+  await expect(form).toHaveCount(0);
+
+  const shown = () => page.evaluate(() => {
+    const root = window.Viewer.variantModelRoot();
+    const visible = (name) => {
+      for (let at = root.getObjectByName(name); at; at = at.parent) if (!at.visible) return false;
+      return true;
+    };
+    return { finial: visible('Finial'), spire: visible('one-spire'), roof: visible('Roof_3'), lower: visible('one-lower-roof') };
+  });
+  // One shown in each group: the spire stays.
+  await expect.poll(shown, { timeout: 30_000 }).toEqual({ finial: false, spire: true, roof: false, lower: true });
+  await expect(page.locator('.viewer-variants .viewer-variants_group')).toHaveText(['Finial', 'Top roof']);
+  await expect(page.locator('.viewer-variants .viewer-variants_list')).toHaveCount(2);
+  await page.locator('.viewer-variants_item', { hasText: 'Roof as modelled' }).click();
+  expect(await shown()).toEqual({ finial: false, spire: true, roof: true, lower: false });
+  await page.locator('.viewer-variants_item', { hasText: 'Finial as modelled' }).click();
+  expect(await shown()).toEqual({ finial: true, spire: false, roof: true, lower: false });
+  await page.locator('.viewer-variants_item', { hasText: 'Lower roof' }).click();
+  await expect(page.locator('.viewer-variants_item.is-active')).toHaveText(['Finial as modelled', 'Lower roof']);
+
+  // In the scene's manifest: groups, an item's group, one active per group.
+  const variants = await page.evaluate(() => window.Viewer.getVariantsForExport());
+  expect(variants.groups).toEqual([{ id: 'group-finial', label: 'Finial' }, { id: 'group-top-roof', label: 'Top roof' }]);
+  expect(variants.active).toEqual(['lower-roof', 'original']);
+  expect(variants.items.map((item) => [item.id, item.group])).toEqual([
+    ['original', 'group-finial'], ['spire', 'group-finial'], ['original-top-roof', 'group-top-roof'], ['lower-roof', 'group-top-roof'],
+  ]);
+  const manifest = await page.evaluate(() => window.Viewer.build3IFManifest());
+  expect(validateAIM3DManifest(manifest).errors).toEqual([]);
+  // The comparison: another hypothesis of the same part.
+  expect(await page.evaluate(() => window.Viewer.getDefaultCompareSides().map((option) => option.label)))
+    .toEqual(['Top roof: Lower roof', 'Top roof: Roof as modelled']);
+
+  const exported = await page.evaluate(async () => {
+    const result = await window.Viewer.exportOneContainer({ save: false, coarse: false });
+    let binary = '';
+    for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  });
+  const bytes = Buffer.from(exported, 'base64');
+  const one = await openOneContainer(bufferSource(new Uint8Array(bytes)));
+  expect(validateOneManifest(one.manifest, new Set(one.entries.keys())).filter((problem) => problem.level !== 'info')).toEqual([]);
+  expect(one.manifest.variants.groups).toHaveLength(2);
+  expect(one.manifest.variants.items.find((item) => item.id === 'lower-roof')).toMatchObject({ group: 'group-top-roof', parts: ['lower-roof'] });
+  // Read at the start: the variant shown in each group, here the lower roof only.
+  expect([...variantParts(one.manifest).first]).toEqual(['lower-roof']);
+  // A container without variants: nothing held back.
+  expect(variantParts({ format: 'one', version: '0.1', parts: [] })).toEqual({ all: new Set(), first: new Set() });
+
+  // Opened again: the same two shown.
+  await page.route('**/examples/two-groups.one4d', (route) => route.fulfill({ status: 200, body: bytes }));
+  await page.goto('/?e2eModel=%2Fexamples%2Ftwo-groups.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasVariants?.(), null, { timeout: 90_000 });
+  await expect.poll(shown, { timeout: 30_000 }).toEqual({ finial: true, spire: false, roof: false, lower: true });
+  await expect(page.locator('.viewer-variants .viewer-variants_group')).toHaveText(['Finial', 'Top roof']);
+});
+
+test('a variant from a file placed on the model: fitted to what it replaces, moved by hand, saved as the part\'s transform', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openViewer(page, '/examples/pagoda/Pagoda-progressive.glb');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 90_000 });
+  const chooser = page.waitForEvent('filechooser');
+  await page.evaluate(() => { window.Viewer.addVariantFromFile(); });
+  await (await chooser).setFiles({ name: 'spire.glb', mimeType: 'model/gltf-binary', buffer: fs.readFileSync('viewer/examples/box.glb') });
+  const form = page.locator('.variant-add-dialog');
+  // Nothing ticked: an addition, nothing to fit it to.
+  const fitOption = form.locator('select[name="place"] option[value="fit"]');
+  await expect(fitOption).toBeDisabled();
+  await form.locator('.variant-add-node', { hasText: /^Finial$/ }).locator('input').check();
+  await expect(fitOption).toBeEnabled();
+  await form.locator('select[name="place"]').selectOption('fit');
+  await expect(form.locator('input[name="adjust"]')).toBeChecked();
+  await form.locator('button[type="submit"]').click();
+
+  // Fitted: its base on the finial's, as wide; the placing panel open.
+  const panel = page.locator('#viewerVariantPlace');
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  const boxes = () => page.evaluate(() => {
+    const root = window.Viewer.variantModelRoot();
+    const box = (name) => {
+      const node = root.getObjectByName(name);
+      const visible = node.visible;
+      node.visible = true;
+      node.updateWorldMatrix(true, true);
+      const b = new window.THREE.Box3().setFromObject(node, true);
+      node.visible = visible;
+      return { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2, w: Math.max(b.max.x - b.min.x, b.max.z - b.min.z) };
+    };
+    return { spire: box('one-spire'), finial: box('Finial') };
+  });
+  const close = (a, b) => ['x', 'y', 'z', 'w'].forEach((key) => expect(a[key]).toBeCloseTo(b[key], 3));
+  const fitted = await boxes();
+  close(fitted.spire, fitted.finial);
+  await expect(page.locator('.viewer-variants_place')).toHaveAttribute('aria-pressed', 'true');
+
+  // The file's units: centimetres, a hundredth.
+  await panel.locator('.viewer-variant-place_units').selectOption('0.01');
+  expect(await page.evaluate(() => window.Viewer.variantsState && window.Viewer.addedVariantParts[0].object.scale.x)).toBeCloseTo(0.01, 6);
+  await expect(panel.locator('.viewer-variant-place_scale')).toHaveValue('0.01');
+  // As the file had it, then fitted again.
+  await panel.locator('.viewer-variant-place_reset').click();
+  expect(await page.evaluate(() => window.Viewer.getAddedVariantTransform('spire'))).toBeNull();
+  await panel.locator('.viewer-variant-place_fit').click();
+  close((await boxes()).spire, fitted.finial);
+  // The modes of its own gizmo, not the model's transform tool.
+  await panel.locator('.viewer-variant-place_mode[data-mode="rotate"]').click();
+  expect(await page.evaluate(() => ({
+    mode: window.Viewer.variantGizmo.getMode(),
+    on: window.Viewer.variantGizmo.object?.name,
+    model: window.Viewer.transformControl?.object ?? null,
+  }))).toEqual({ mode: 'rotate', on: 'one-spire', model: null });
+  // Another variant shown: the gizmo goes.
+  await page.evaluate(() => window.Viewer.setActiveVariant('original'));
+  await expect(panel).toHaveCount(0);
+  expect(await page.evaluate(() => window.Viewer.variantGizmo.object ?? null)).toBeNull();
+
+  const exported = await page.evaluate(async () => {
+    window.Viewer.setActiveVariant('spire');
+    const result = await window.Viewer.exportOneContainer({ save: false, coarse: false });
+    let binary = '';
+    for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  });
+  const bytes = Buffer.from(exported, 'base64');
+  const one = await openOneContainer(bufferSource(new Uint8Array(bytes)));
+  const spire = one.manifest.parts.find((part) => part.id === 'spire');
+  expect(spire.transform).toHaveLength(16);
+  expect(validateOneManifest(one.manifest, new Set(one.entries.keys())).filter((problem) => problem.level === 'error')).toEqual([]);
+
+  // Opened again: on the finial still.
+  await page.route('**/examples/placed-variant.one4d', (route) => route.fulfill({ status: 200, body: bytes }));
+  await page.goto('/?e2eModel=%2Fexamples%2Fplaced-variant.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasVariants?.(), null, { timeout: 90_000 });
+  await expect.poll(() => page.evaluate(() => {
+    let meshes = 0;
+    window.Viewer.variantModelRoot().getObjectByName('one-spire')?.traverse((child) => { if (child.isMesh) meshes += 1; });
+    return meshes;
+  }), { timeout: 30_000 }).toBeGreaterThan(0);
+  const reopened = await boxes();
+  close(reopened.spire, reopened.finial);
+});
+
 test('.one4d container: manifest first, parts aligned and in loading order, hashes checked', async () => {
   const { bytes, manifest } = await packOneSample();
   expect(isOneContainer(bytes)).toBe(true);
@@ -11577,6 +11746,36 @@ test('.one4d writer: range-read files kept stored, a range read from the archive
   const lod = manifest.parts.find((part) => part.id === 'inside').lods[0];
   const stored = (path) => manifest.files[path].length ?? manifest.files[path].size;
   expect(lod.bytes).toBe(stored('mesh/inside.gltf') + stored('mesh/inside.bin') + stored('mesh/textures/red.png'));
+});
+
+test('.one4d ZIP64 (version 0.2): written past what 32 bits hold, read from its central directory and by one.json, shown', async ({ page }) => {
+  test.setTimeout(120_000);
+  const glb = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  const manifest = { format: 'one', version: '0.1', title: 'ZIP64', parts: [{ id: 'box', kind: 'mesh', role: 'primary', path: 'mesh/box.glb' }] };
+  // Under 4 GB a container stays ZIP32, version 0.1.
+  const small = await writeOneContainer(manifest, { 'mesh/box.glb': glb });
+  expect([small.zip64, small.manifest.version]).toEqual([false, '0.1']);
+  // ZIP64 asked for: the records a file over 4 GB has.
+  const { bytes, manifest: written, zip64 } = await writeOneContainer(manifest, { 'mesh/box.glb': glb, 'data/notes.json': new TextEncoder().encode('{"a":1}') }, { zip64: true });
+  expect([zip64, written.version]).toEqual([true, '0.2']);
+  const tail = new DataView(bytes.buffer, bytes.byteOffset + bytes.byteLength - 22 - 20 - 56);
+  expect(tail.getUint32(0, true)).toBe(0x06064b50);
+  expect(new DataView(bytes.buffer, bytes.byteOffset + bytes.byteLength - 22).getUint32(16, true)).toBe(0xffffffff);
+  for (const directory of ['read', 'auto']) {
+    const one = await openOneContainer(bufferSource(bytes), { directory });
+    expect(one.problems.filter((problem) => problem.level !== 'info')).toEqual([]);
+    expect(Buffer.from(await one.readFile('mesh/box.glb')).equals(Buffer.from(glb))).toBe(true);
+    expect(await one.readJSON('data/notes.json')).toEqual({ a: 1 });
+  }
+
+  await page.route('**/examples/zip64.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes) }));
+  await page.goto('/?e2eModel=%2Fexamples%2Fzip64.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 90_000 });
+  expect(await page.evaluate(() => {
+    let meshes = 0;
+    window.Viewer.getCertaintyRoots()[0].traverse((child) => { if (child.isMesh) meshes += 1; });
+    return meshes;
+  })).toBeGreaterThan(0);
 });
 
 test('.one4d with a Potree cloud: shown by the streaming renderer, its nodes read by range from the container', async ({ page }) => {
@@ -12847,6 +13046,30 @@ test('Pagoda.one4d: history, today\'s model, scan and scene in one file, from th
   expect(log.some((line) => /meta\/preview\.png: the preview picture/.test(line))).toBe(true);
   await expect(page.locator('img.one-poster')).toHaveCount(0);
   await expect(page.locator('.one-bar [data-lane="files"] em')).toHaveText(/\d/);
+});
+
+test('a manifest comparing the Pagoda\'s parts: its own variants and comparison win over the .one4d\'s', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await page.evaluate(async () => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.setupManifesto('./manifests/pagoda-aim3d-local-compare-parts.json', 'url');
+  });
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 120_000 });
+  const state = () => page.evaluate(() => ({
+    groups: window.Viewer.variantsState?.groups.map((group) => group.id),
+    active: window.Viewer.variantsState?.activeByGroup,
+    items: window.Viewer.variantsState?.items.map((item) => [item.id, item.objects.length]),
+    compare: window.Viewer.getCompareForExport?.(),
+  }));
+  await expect.poll(state, { timeout: 60_000 }).toEqual({
+    groups: ['top', 'inside'],
+    active: { top: 'print', inside: 'interior' },
+    items: [['print', 1], ['analogy', 1], ['interior', 1], ['shell', 0]],
+    compare: { mode: 'split', left: { variant: 'print' }, right: { variant: 'analogy' } },
+  });
+  await expect(page.locator('.viewer-variants_group')).toHaveCount(2);
 });
 
 test('viewer.tools: "all -name" leaves tools out of both layouts, and ?tools= only narrows it', async ({ page }) => {

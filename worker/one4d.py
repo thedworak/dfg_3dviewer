@@ -24,18 +24,21 @@ Nothing is extracted: entries are read one at a time, in pieces.
 import hashlib
 import io
 import json
+import os
 import zipfile
 from pathlib import Path
 
 FORMATS = {"one4d", "one"}
 MANIFEST_NAME = "one.json"
 FORMAT_NAME = "one"
-# The version this reader follows (ONE_VERSION in one-container.js).
-VERSION = (0, 1)
+# The newest version this reader reads (ONE_READ_VERSION in
+# one-container.js): 0.2, a ZIP64 container over 4 GB.
+VERSION = (0, 2)
 PART_KINDS = {"mesh", "points", "splats", "tiles"}
-# ZIP without ZIP64 (container rule 5): 4 GB of entries at most, which
-# also bounds what a deflated entry may expand to.
-MAX_TOTAL_BYTES = 0xFFFFFFFF
+# What the entries may add up to, unpacked (ZIP64 lets a container pass
+# 4 GB): bounds what deflated entries may expand to, and the time their
+# checksums take. WORKER_ONE4D_MAX_TOTAL_BYTES, default 64 GiB.
+MAX_TOTAL_BYTES = int(os.environ.get("WORKER_ONE4D_MAX_TOTAL_BYTES", str(64 * 1024 ** 3)))
 PIECE_BYTES = 1024 * 1024
 # The preview is read whole: a thumbnail, not a texture.
 MAX_PREVIEW_BYTES = 32 * 1024 * 1024
@@ -158,6 +161,12 @@ def manifest_problems(manifest, names: set) -> list:
                 for part_id in named if isinstance(named, list) else ([named] if named is not None else []):
                     if part_id not in ids:
                         errors.append(f'variants.items[{index}] names part "{part_id}", which is not in parts')
+                group = item.get("group") if isinstance(item, dict) else None
+                if group is not None and (not isinstance(group, str) or not group):
+                    errors.append(f"variants.items[{index}].group must be a group's id")
+            groups = variants.get("groups")
+            if groups is not None and not isinstance(groups, list):
+                errors.append("variants.groups must be an array")
     return errors
 
 
@@ -192,12 +201,10 @@ def check(path: Path, checksums: bool = True) -> dict:
                 raise OneError(f"unsafe name in the container: {info.filename!r}")
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise OneError(f"{info.filename}: only stored or deflated entries are allowed")
-            if info.file_size > 0xFFFFFFFF or info.compress_size > 0xFFFFFFFF or info.header_offset > 0xFFFFFFFF:
-                raise OneError("ZIP64 containers (over 4 GB) are not supported yet")
             total += info.file_size
             names.add(info.filename)
         if total > MAX_TOTAL_BYTES:
-            raise OneError("the container's files add up to more than 4 GB")
+            raise OneError(f"the container's files add up to more than {MAX_TOTAL_BYTES // 1024 ** 3} GB")
 
         manifest_info = infos[0]
         if manifest_info.file_size > MAX_PREVIEW_BYTES:

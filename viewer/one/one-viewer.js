@@ -820,7 +820,15 @@ export function createOneLod(one, loaders, { sectioned = () => false, requested 
 // The container's scene manifest (an AIM3D manifest: annotations, camera,
 // looks...), else its own timeline and certainty scale, applied over the
 // model now shown.
-export async function applyOneScene(one, Viewer) {
+// `over`: the AIM3DViewer block of the manifest that opened the file. Its
+// own variants (and comparison) win over the container's: a manifest made
+// to compare the file's parts in its own way.
+export async function applyOneScene(one, Viewer, { over = null } = {}) {
+  await applyOneSceneItself(one, Viewer);
+  if (over?.variants) Viewer.apply3IFManifestVariants?.(over.variants, over.compare ?? null);
+}
+
+async function applyOneSceneItself(one, Viewer) {
   const { manifest } = one;
   // A building's properties (`properties`: the <name>_ifc.json the
   // conversion writes, ifc-properties.js), for the primary part.

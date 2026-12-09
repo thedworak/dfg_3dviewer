@@ -429,7 +429,8 @@ cross over, the earlier one leaving at the end of the fade.
 Reconstruction variants: alternative hypotheses of the same object (two
 roofs, three versions of a lost tower), each a set of model nodes. One
 variant is shown at a time, chosen in the variants panel; nodes that belong
-to no variant are always shown.
+to no variant are always shown. Variants of different things (the roof and
+the tower) are in groups, one shown in each.
 
 ```json
 {
@@ -450,7 +451,7 @@ to no variant are always shown.
 ```
 
 - `enabled`: `false` turns off variants the model carries itself (default `true`)
-- `active`: id of the variant shown (default the first); exported as the one shown
+- `active`: id of the variant shown (default the first); exported as the one shown. With groups, an array: one per group, the one described in the panel first
 - `label`, `description`: panel title and the text under it
 - `showPanel`: `false` hides the panel; `active` stays shown
 - `items[]` (at least two):
@@ -458,6 +459,25 @@ to no variant are always shown.
   - `label`, `description`, `source`: shown in the panel
   - `certainty`: a value on the Level of Certainty scale (`AIM3DViewer.certainty`, else the default one), shown as the level's code and symbol in its colour
   - `nodes`: names of the model nodes of the variant. Left out, the nodes of the model's variant with the same id are used
+  - `group`: the id of its group. Items without one are a group of their own
+- `groups[]`: variants of different things, each group with one variant
+  shown and a heading in the panel: `id` (required, unique), `label`,
+  `description`. A group named by items but not listed here is headed by
+  its id. A comparison side shows its variant instead of the one shown in
+  that group:
+
+```json
+{
+  "active": ["roof-hipped", "tower-lost"],
+  "groups": [{ "id": "roof", "label": "Roof" }, { "id": "tower", "label": "Tower" }],
+  "items": [
+    { "id": "roof-hipped", "group": "roof", "nodes": ["Roof_A"] },
+    { "id": "roof-gabled", "group": "roof", "nodes": ["Roof_B"] },
+    { "id": "tower-today", "group": "tower", "nodes": ["Tower_Stump"] },
+    { "id": "tower-lost", "group": "tower", "nodes": ["Tower_1820"] }
+  ]
+}
+```
 
 Keep the variants' nodes apart from the timeline's stage nodes: the timeline
 shows and hides its own nodes by year, the variants theirs by choice.

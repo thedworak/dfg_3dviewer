@@ -161,12 +161,14 @@ function buildVariants(roots, manifestConfig) {
       const nodes = toArray(raw.nodes ?? raw.node ?? inherited.nodes ?? inherited.node);
       const objects = nodes.map((name) => findObject(roots, name)).filter(Boolean);
       const certainty = Number(raw.certainty ?? inherited.certainty);
+      const group = raw.group ?? inherited.group;
       return {
         id,
         label: raw.label ?? inherited.label ?? id,
         description: raw.description ?? inherited.description ?? "",
         source: raw.source ?? inherited.source ?? null,
         certainty: Number.isFinite(certainty) ? certainty : null,
+        group: group != null && group !== "" ? String(group) : "",
         nodes,
         objects,
       };
@@ -174,9 +176,38 @@ function buildVariants(roots, manifestConfig) {
     .filter(Boolean);
   if (items.length < 2) return null;
 
-  const active = items.find((item) => item.id === String(config.active ?? model.active ?? ""))?.id ?? items[0].id;
+  // Groups: variants of different things (the roof, the tower), one shown
+  // in each. Those declared first (`groups`: id, label, description),
+  // then the others as their items come; items without one are a group of
+  // their own ("").
+  const declared = (Array.isArray(config.groups) ? config.groups : Array.isArray(model.groups) ? model.groups : [])
+    .filter((group) => isPlainObject(group) && group.id != null && group.id !== "");
+  const groups = [];
+  const groupOf = (id) => {
+    let group = groups.find((entry) => entry.id === id);
+    if (!group) {
+      const raw = declared.find((entry) => String(entry.id) === id) || {};
+      group = { id, label: raw.label ?? null, description: raw.description ?? null, items: [] };
+      groups.push(group);
+    }
+    return group;
+  };
+  declared.forEach((group) => {
+    if (items.some((item) => item.group === String(group.id))) groupOf(String(group.id));
+  });
+  items.forEach((item) => groupOf(item.group).items.push(item.id));
+
+  // `active`: an id, or one per group (the first the one described).
+  const wanted = toArray(config.active ?? model.active).map(String);
+  const activeByGroup = {};
+  groups.forEach((group) => {
+    activeByGroup[group.id] = wanted.find((id) => group.items.includes(id)) ?? group.items[0];
+  });
+  const active = wanted.find((id) => items.some((item) => item.id === id)) ?? items[0].id;
   return {
     items,
+    groups,
+    activeByGroup,
     active,
     label: config.label ?? model.label ?? null,
     description: config.description ?? model.description ?? null,
@@ -221,6 +252,7 @@ export function attachCompare(Viewer) {
     setupVariants(object) {
       const roots = (Array.isArray(object) ? object.flat() : [object]).filter((root) => root?.isObject3D);
       const previousActive = Viewer.variantsState?.active;
+      const previousGroups = Viewer.variantsState?.activeByGroup;
       const wasComparing = Viewer.compareState?.active === true;
       const previousCompare = wasComparing ? Viewer.getCompareForExport() : null;
       Viewer.disposeVariants({ keepConfig: true });
@@ -233,7 +265,14 @@ export function attachCompare(Viewer) {
           Viewer.variantsState = { ...variants, ui: null };
           const urlVariant = new URLSearchParams(window.location.search).get("variant");
           const keep = [previousActive, urlVariant].find((id) => id && variants.items.some((item) => item.id === id));
-          if (keep) Viewer.variantsState.active = keep;
+          // The variants shown before (a finer level, the full model
+          // after its preview), then the one the URL asks for.
+          if (previousGroups) {
+            Object.values(previousGroups).forEach((id) => {
+              if (variants.items.some((item) => item.id === id)) Viewer.setActiveVariantState(id);
+            });
+          }
+          if (keep) Viewer.setActiveVariantState(keep);
           Viewer.applyVariantVisibility();
           if (Viewer.variantsState.showPanel && Viewer.urlOptions?.hideUi !== true) Viewer.createVariantsPanel();
         }
@@ -254,10 +293,33 @@ export function attachCompare(Viewer) {
       return state?.items.find((item) => item.id === state.active) || null;
     },
 
-    setActiveVariant(id) {
+    // The variant shown in its group, and the one described.
+    setActiveVariantState(id) {
       const state = Viewer.variantsState;
-      if (!state || !state.items.some((item) => item.id === String(id))) return false;
-      state.active = String(id);
+      const item = state?.items.find((entry) => entry.id === String(id));
+      if (!item) return false;
+      state.active = item.id;
+      state.activeByGroup[item.group] = item.id;
+      return true;
+    },
+
+    // The variants shown, one per group.
+    getShownVariants() {
+      const state = Viewer.variantsState;
+      if (!state) return [];
+      return state.groups.map((group) => state.items.find((item) => item.id === state.activeByGroup[group.id])).filter(Boolean);
+    },
+
+    getVariantGroupLabel(groupId) {
+      const group = Viewer.variantsState?.groups.find((entry) => entry.id === groupId);
+      return readText(group?.label) || groupId || "";
+    },
+
+    setActiveVariant(id) {
+      if (!Viewer.setActiveVariantState(id)) return false;
+      const state = Viewer.variantsState;
+      // The placing gizmo stays with the variant it moves.
+      if (Viewer.variantPlacing && Viewer.variantPlacing !== state.active) Viewer.stopPlacingVariant?.();
       Viewer.applyVariantVisibility();
       Viewer.syncVariantsPanel();
       return true;
@@ -268,7 +330,7 @@ export function attachCompare(Viewer) {
     getVariantNodesInUse() {
       const state = Viewer.variantsState;
       if (!state) return null;
-      const ids = new Set([state.active]);
+      const ids = new Set(Object.values(state.activeByGroup));
       const compare = Viewer.compareState;
       if (compare?.active && compare.kind !== "look") {
         [compare.left, compare.right].forEach((side) => side?.variant != null && ids.add(side.variant));
@@ -276,12 +338,15 @@ export function attachCompare(Viewer) {
       return new Set(state.items.filter((item) => ids.has(item.id)).flatMap((item) => item.nodes));
     },
 
-    // Only the objects of `id` (the active variant without) among the
-    // variants' objects are shown.
-    applyVariantVisibility(id = Viewer.variantsState?.active) {
+    // Among the variants' objects only those of the variant shown in each
+    // group; `id` (a side of the comparison) instead of its group's.
+    applyVariantVisibility(id = null) {
       const state = Viewer.variantsState;
       if (!state) return;
-      const shown = new Set(state.items.find((item) => item.id === id)?.objects || []);
+      const actives = { ...state.activeByGroup };
+      const override = id != null ? state.items.find((item) => item.id === String(id)) : null;
+      if (override) actives[override.group] = override.id;
+      const shown = new Set(state.items.filter((item) => actives[item.group] === item.id).flatMap((item) => item.objects));
       state.items.forEach((item) => item.objects.forEach((object) => {
         object.visible = shown.has(object);
       }));
@@ -300,8 +365,11 @@ export function attachCompare(Viewer) {
         });
         return options;
       }
+      const grouped = (Viewer.variantsState?.groups.length || 0) > 1;
       Viewer.variantsState?.items.forEach((item) => {
-        options.push({ side: { variant: item.id }, label: readText(item.label) || item.id, item });
+        const label = readText(item.label) || item.id;
+        const group = grouped ? Viewer.getVariantGroupLabel(item.group) : "";
+        options.push({ side: { variant: item.id }, label: group ? `${group}: ${label}` : label, item });
       });
       const timeline = Viewer.timelineState;
       timeline?.visualStages.forEach((stage) => {
@@ -368,7 +436,9 @@ export function attachCompare(Viewer) {
       if (variants.length >= 2) {
         const active = Viewer.variantsState?.active;
         const left = variants.find((option) => option.item.id === active) || variants[0];
-        const right = variants.find((option) => option !== left);
+        // Another hypothesis of the same thing, if there is one.
+        const right = variants.find((option) => option !== left && option.item.group === left.item.group)
+          || variants.find((option) => option !== left);
         return [left, right];
       }
       return [options[0], options[options.length - 1]];
@@ -922,9 +992,22 @@ export function attachCompare(Viewer) {
 
       const body = el("div", "viewer-variants_body");
       const info = el("p", "viewer-variants_info");
-      const list = el("div", "viewer-variants_list");
-      list.setAttribute("role", "radiogroup");
+      // A list per group (one with its heading when there are several).
+      const lists = el("div", "viewer-variants_groups");
+      const grouped = state.groups.length > 1;
+      const groupUi = state.groups.map((group) => {
+        const heading = grouped ? el("p", "viewer-variants_group") : null;
+        if (heading) heading.id = `viewerVariantsGroup-${state.groups.indexOf(group)}`;
+        const groupList = el("div", "viewer-variants_list");
+        groupList.setAttribute("role", "radiogroup");
+        if (heading) groupList.setAttribute("aria-labelledby", heading.id);
+        groupList.dataset.group = group.id;
+        if (heading) lists.append(heading);
+        lists.append(groupList);
+        return { group, heading, list: groupList };
+      });
       const buttons = state.items.map((item) => {
+        const list = groupUi.find((entry) => entry.group.id === item.group).list;
         const button = el("button", "viewer-variants_item");
         button.type = "button";
         button.setAttribute("role", "radio");
@@ -939,11 +1022,20 @@ export function attachCompare(Viewer) {
       const card = el("div", "viewer-variants_card");
       const description = el("p", "viewer-variants_description");
       const source = el("p", "viewer-variants_source");
-      card.append(description, source);
+      // A variant added from a file: placed on the model (editor/variant-place.js).
+      const placeButton = el("button", "viewer-variants_place");
+      placeButton.type = "button";
+      placeButton.hidden = true;
+      placeButton.addEventListener("click", () => {
+        const id = Viewer.variantsState?.active;
+        if (Viewer.variantPlacing === id) Viewer.stopPlacingVariant?.();
+        else Viewer.placeVariant?.(id);
+      });
+      card.append(description, source, placeButton);
       // The AI comparison and paradata review (ai/variants-review.js).
       const ai = el("div", "viewer-variants_ai");
       ai.hidden = true;
-      body.append(info, list, card, ai);
+      body.append(info, lists, card, ai);
       panel.append(header, body);
 
       ["pointerdown", "pointerup", "wheel", "keydown"].forEach((type) => {
@@ -957,7 +1049,7 @@ export function attachCompare(Viewer) {
       });
 
       getViewerSideStack()?.append(panel);
-      state.ui = { panel, title, info, compareButton, addButton, collapseButton, buttons, description, source };
+      state.ui = { panel, title, info, compareButton, addButton, collapseButton, buttons, groupUi, description, source, placeButton };
       Viewer.attachVariantsAI?.(ai);
       Viewer.updateVariantsLabels();
     },
@@ -980,6 +1072,9 @@ export function attachCompare(Viewer) {
           ui.addButton.title = t("variantAdd.button", "Add a variant from a file");
           ui.addButton.setAttribute("aria-label", ui.addButton.title);
         }
+        ui.groupUi?.forEach(({ group, heading }) => {
+          if (heading) heading.textContent = readText(group.label) || group.id || t("compare.variantsGroupDefault", "Variants");
+        });
         ui.buttons.forEach(({ item, name, badge }) => {
           name.textContent = readText(item.label) || item.id;
           const level = item.certainty != null ? Viewer.getCertaintyLevel?.(item.certainty) : null;
@@ -1002,7 +1097,7 @@ export function attachCompare(Viewer) {
       if (!ui) return;
       const comparing = Viewer.isComparing("content");
       ui.buttons.forEach(({ item, button }) => {
-        const active = item.id === state.active;
+        const active = state.activeByGroup[item.group] === item.id;
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-checked", active ? "true" : "false");
       });
@@ -1012,6 +1107,13 @@ export function attachCompare(Viewer) {
       const source = readText(active?.source);
       ui.source.textContent = source ? t("timeline.source", { source }, "Source: {source}") : "";
       ui.source.hidden = !source;
+      if (ui.placeButton) {
+        const added = Boolean(active && Viewer.isAddedVariant?.(active.id));
+        const placing = added && Viewer.variantPlacing === active.id;
+        ui.placeButton.hidden = !added;
+        ui.placeButton.textContent = placing ? t("variantPlace.done", "Done") : t("variantPlace.open", "Place on the model…");
+        ui.placeButton.setAttribute("aria-pressed", placing ? "true" : "false");
+      }
       ui.compareButton.classList.toggle("is-active", comparing);
       ui.compareButton.setAttribute("aria-pressed", comparing ? "true" : "false");
       ui.compareButton.textContent = t("compare.title", "Compare");
@@ -1024,13 +1126,24 @@ export function attachCompare(Viewer) {
     getVariantsForExport() {
       const state = Viewer.variantsState;
       if (!state) return Viewer.variantsManifestConfig?.enabled === false ? { enabled: false } : undefined;
+      const grouped = state.groups.length > 1;
+      const groups = state.groups.filter((group) => group.id).map((group) => ({
+        id: group.id,
+        ...(group.label != null && group.label !== "" ? { label: group.label } : {}),
+        ...(group.description ? { description: group.description } : {}),
+      }));
       return {
         ...(state.label ? { label: state.label } : {}),
         ...(state.description ? { description: state.description } : {}),
-        active: state.active,
+        // One per group, the one described first.
+        active: grouped
+          ? [state.active, ...state.groups.map((group) => state.activeByGroup[group.id]).filter((id) => id !== state.active)]
+          : state.active,
         ...(state.showPanel ? {} : { showPanel: false }),
+        ...(groups.length ? { groups } : {}),
         items: state.items.map((item) => ({
           id: item.id,
+          ...(item.group ? { group: item.group } : {}),
           ...(item.label != null && item.label !== item.id ? { label: item.label } : {}),
           ...(item.description ? { description: item.description } : {}),
           ...(item.source ? { source: item.source } : {}),

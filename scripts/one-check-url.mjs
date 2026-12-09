@@ -82,7 +82,15 @@ if (first.header("content-encoding")) {
 if (first.response.status === 206 && first.body.byteLength !== Math.min(65536, size)) fail(`asked for 65536 bytes, got ${first.body.byteLength}`);
 if (!isOneContainer(first.body)) fail("the file does not start like a .one4d (one.json first)");
 else ok(`starts like a .one4d; ${first.header("content-type") || "no Content-Type"}`);
-if (first.header("accept-ranges") !== "bytes") warn(`Accept-Ranges: ${first.header("accept-ranges") || "none"}`);
+// Accept-Ranges belongs to the whole file's answer (a 206 from Cloudflare
+// has none): asked of a HEAD when the range did not carry it.
+let acceptRanges = first.header("accept-ranges");
+if (!acceptRanges) {
+  requests += 1;
+  const head = await fetch(url, { method: "HEAD", headers });
+  acceptRanges = head.headers.get("accept-ranges");
+}
+if (acceptRanges !== "bytes") warn(`Accept-Ranges: ${acceptRanges || "none"}`);
 if (!first.header("etag") && !first.header("last-modified")) warn("no ETag or Last-Modified: caches cannot revalidate");
 console.log(`        size ${size} bytes, Cache-Control: ${first.header("cache-control") || "none"}`);
 if (problems.length) {
@@ -91,9 +99,12 @@ if (problems.length) {
 }
 
 // 2. Asked again: from a cache now (a warning only - caches warm slowly).
+// REVALIDATED: from Cloudflare's cache once the server said it had not
+// changed (Cache-Control: no-cache, as for the viewer's examples).
 const again = await get("bytes=0-65535");
 if (!Buffer.from(again.body).equals(Buffer.from(first.body))) fail("the same range asked twice gave other bytes");
 else if (/HIT/i.test(caches(again))) ok(`asked again: ${caches(again)}`);
+else if (/REVALIDATED/i.test(caches(again))) ok(`asked again: ${caches(again)}, from the cache once the server said it had not changed`);
 else warn(`asked again, not from a cache: ${caches(again)}`);
 
 // 3. Ranges across nginx's 1 MB slices, at the end, past the end.

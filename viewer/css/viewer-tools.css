@@ -3342,7 +3342,8 @@
 }
 
 /* Reconstruction variants (editor/compare.js): the hypothesis shown. */
-.viewer-variants {
+.viewer-variants,
+.viewer-variant-place {
   width: 300px;
   max-width: 100%;
   padding: 8px 12px 10px;
@@ -3356,11 +3357,13 @@
   box-sizing: border-box;
 }
 
-.viewer-variants [hidden] {
+.viewer-variants [hidden],
+.viewer-variant-place [hidden] {
   display: none !important;
 }
 
-.viewer-variants button {
+.viewer-variants button,
+.viewer-variant-place button {
   border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
   background: transparent;
@@ -3369,11 +3372,13 @@
   cursor: pointer;
 }
 
-.viewer-variants button:hover {
+.viewer-variants button:hover,
+.viewer-variant-place button:hover {
   background: var(--viewer-gui-widget-hover-bg, rgba(255, 255, 255, 0.2));
 }
 
-.viewer-variants button:focus-visible {
+.viewer-variants button:focus-visible,
+.viewer-variant-place button:focus-visible {
   outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
   outline-offset: 2px;
 }
@@ -3427,6 +3432,19 @@
   margin-top: 8px;
 }
 
+/* Variants of different things (the roof, the tower): a heading each. */
+.viewer-variants_group {
+  margin: 10px 0 -4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.8;
+}
+
+.viewer-variants_group:first-child {
+  margin-top: 8px;
+}
+
 .viewer-variants_item {
   display: flex;
   align-items: center;
@@ -3469,6 +3487,77 @@
   color: var(--viewer-variant-level, #a89c8c);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* A variant added from a file, placed on the model (editor/variant-place.js). */
+.viewer-variants_place {
+  margin-top: 6px;
+  padding: 4px 10px;
+}
+
+.viewer-variant-place_title {
+  margin: 0 0 6px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-variant-place_modes,
+.viewer-variant-place_row,
+.viewer-variant-place_actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.viewer-variant-place_mode {
+  flex: 1 1 0;
+  padding: 4px 6px;
+}
+
+.viewer-variant-place_mode.is-active {
+  border-color: var(--viewer-brand-secondary, #d9c3a0);
+  background: var(--viewer-gui-widget-focus-bg, #4a3d2c);
+}
+
+.viewer-variant-place_label {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viewer-variant-place_scale,
+.viewer-variant-place_units {
+  flex: 1 1 auto;
+  width: 0;
+  min-width: 48px;
+  padding: 3px 6px;
+  border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font: inherit;
+}
+
+.viewer-variant-place_actions button {
+  padding: 4px 8px;
+}
+
+.viewer-variant-place_fit {
+  flex: 1 1 100%;
+}
+
+.viewer-variant-place_done {
+  margin-inline-start: auto;
+}
+
+.viewer-variant-place button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .viewer-variants_card {

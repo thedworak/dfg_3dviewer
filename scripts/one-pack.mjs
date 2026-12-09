@@ -22,7 +22,7 @@
 //   node scripts/one-pack.mjs verify model.one4d      CRC-32 and SHA-256 of every part
 //   node scripts/one-pack.mjs unpack model.one4d -d folder
 
-import { readFileSync, realpathSync, writeFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, writeFileSync, writeSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
@@ -31,12 +31,11 @@ import {
   ONE_MANIFEST,
   ONE_VIEWS,
   ONE_VERSION,
-  bufferSource,
   crc32,
   gltfDependencies,
   openOneContainer,
   partLods,
-  writeOneContainer,
+  writeOneContainerChunks,
 } from "../viewer/one/one-container.js";
 import { embedGlbFiles, glbExternalFiles } from "../viewer/one/one-glb.js";
 
@@ -77,7 +76,41 @@ function walk(folder) {
   });
 }
 
-const readBytes = (path) => new Uint8Array(readFileSync(path));
+// A file whole, also one over the 2 GB readFileSync gives.
+function readBytes(path) {
+  const fd = openSync(path, "r");
+  try {
+    const out = new Uint8Array(fstatSync(fd).size);
+    for (let at = 0; at < out.byteLength;) {
+      const read = readSync(fd, out, at, Math.min(out.byteLength - at, 1 << 30), at);
+      if (!read) break;
+      at += read;
+    }
+    return out;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// A container on disk read by range: a file over 2 GB is more than
+// readFileSync gives.
+function fileSource(path) {
+  const fd = openSync(path, "r");
+  const size = fstatSync(fd).size;
+  return {
+    name: basename(path),
+    size,
+    async read(offset, length) {
+      const out = new Uint8Array(Math.max(0, Math.min(length, size - offset)));
+      for (let at = 0; at < out.byteLength;) {
+        const read = readSync(fd, out, at, Math.min(out.byteLength - at, 1 << 30), offset + at);
+        if (!read) break;
+        at += read;
+      }
+      return out;
+    },
+  };
+}
 const toPosix = (path) => path.split(sep).join("/");
 
 // The file on disk a model names (`uri`, from `folder`): an image or a
@@ -224,23 +257,32 @@ async function pack(options) {
   manifest.format ??= ONE_FORMAT;
   manifest.version ??= ONE_VERSION;
   const deflate = options.store ? null : (data) => new Uint8Array(deflateRawSync(data, { level: 9 }));
-  const { bytes, problems, manifest: written } = await writeOneContainer(manifest, files, { deflate });
+  const { chunks, size, problems, manifest: written, zip64 } = await writeOneContainerChunks(manifest, files, { deflate });
   const deflated = Object.entries(written.files).filter(([, info]) => info.compression);
   deflated.forEach(([name, info]) => console.log(`  deflated ${name}: ${formatSize(info.size)} -> ${formatSize(info.length)}`));
   problems.forEach((problem) => console.warn(`${problem.level}: ${problem.message}`));
   mkdirSync(dirname(resolve(options.output)), { recursive: true });
-  writeFileSync(options.output, bytes);
-  console.log(`${options.output}: ${Object.keys(files).length + 1} entries, ${formatSize(bytes.byteLength)}`);
+  // Piece by piece: a container over 4 GB (ZIP64) is more than one buffer.
+  const fd = openSync(options.output, "w");
+  try {
+    for (const chunk of chunks) {
+      for (let at = 0; at < chunk.byteLength;) at += writeSync(fd, chunk, at, Math.min(chunk.byteLength - at, 1 << 30));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  console.log(`${options.output}: ${Object.keys(files).length + 1} entries, ${formatSize(size)}${zip64 ? ", ZIP64 (version 0.2)" : ""}`);
 }
 
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 async function open(path) {
-  return openOneContainer(bufferSource(readBytes(path), basename(path)), { inflate: (data) => new Uint8Array(inflateRawSync(data)), directory: "read" });
+  return openOneContainer(fileSource(path), { inflate: (data) => new Uint8Array(inflateRawSync(data)), directory: "read" });
 }
 
 async function inspect(path) {

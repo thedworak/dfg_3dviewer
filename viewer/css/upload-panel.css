@@ -628,6 +628,10 @@
 
 /* Adding a reconstruction variant from a file (editor/variant-add.js): the
    model's objects it replaces, a scrolling list of checkboxes. */
+.variant-add-dialog [hidden] {
+  display: none !important;
+}
+
 .variant-add-replaces {
   margin: 0;
   padding: 0;
@@ -655,7 +659,17 @@
   cursor: pointer;
 }
 
-.variant-add-node input[type="checkbox"] {
+.variant-add-adjust {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: end;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.variant-add-node input[type="checkbox"],
+.variant-add-adjust input[type="checkbox"] {
   flex: none;
   width: auto;
   margin: 0;

@@ -1,4 +1,4 @@
-# The One (`.one4d`) — draft 0.1
+# The One (`.one4d`) — draft 0.2
 
 <img src="../viewer/examples/one/the-one-logo-light.png" alt="The One - one file, the model sooner - .one4d" height="120">
 
@@ -7,9 +7,9 @@ levels of detail (LoD), point clouds, Gaussian splats, textures, its
 history in time (4D), the Level of Certainty (LoC) of a reconstruction, and
 its descriptive metadata and provenance.
 
-> **Status: draft.** Version 0.1 is a prototype to try the idea. Fields may
-> still change; a file says which version it follows, and a reader refuses
-> a newer major version.
+> **Status: draft.** Version 0.1 is a prototype to try the idea; 0.2 adds
+> ZIP64, for files over 4 GB. Fields may still change; a file says which
+> version it follows, and a reader refuses a newer major version.
 
 - Reader and writer (browser and Node, no dependencies): `viewer/one/one-container.js`
 - Viewer support: `viewer/one/one-viewer.js`, opened like any model (drop the file, or `?model=…/x.one4d`)
@@ -61,7 +61,7 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 (primary part first), level 1 of every part, and so on, then the rest
 (the views among it: nothing needs them to show the model).
 
-### Container rules (version 0.1)
+### Container rules (version 0.2)
 
 1. ZIP; each entry **stored** (method 0) or **deflated** (method 8). A
    writer deflates an entry only when it saves at least 10%; a reader
@@ -71,7 +71,16 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 3. Each entry's data starts at an offset divisible by 64. The padding is
    an extra field in the local header, ID `0x4F4E`, that readers ignore.
 4. Names are UTF-8, relative, `/`-separated, without `..`.
-5. No ZIP64 yet: a file is at most 4 GB. (Version 0.2 adds ZIP64.)
+5. **ZIP64 only where needed** (version 0.2): a container over 4 GB, or
+   with 65535 entries or more, has ZIP64's end record and locator, and
+   its central directory gives every entry's sizes and offset in the
+   ZIP64 extra field (`0x0001`). A local header has that field only when
+   the entry's own size passes 4 GB; `one.json`'s never does. Such a
+   container says `"version": "0.2"`; one under 4 GB stays ZIP32 and
+   `0.1`. Since `files` in `one.json` gives every entry's offset, a reader
+   that goes by it (the viewer) reaches the parts without reading the
+   central directory: a 0.1 viewer opens a 0.2 file with a warning about
+   the version. Offsets are JSON numbers, exact up to 2^53.
 
 ## The manifest, `one.json`
 
@@ -485,7 +494,26 @@ instead of glTF nodes.
 ```
 
 The viewer shows one variant at a time, picked in its variants panel;
-parts of no variant are always shown. **A variant's parts are read only
+parts of no variant are always shown. **Variants of different things** -
+two roofs and, apart from them, two towers - are in groups (`groups`: `id`,
+`label`, `description`; an item's `group`): one is shown in each, the
+panel lists them under a heading each, and `active` is then one id per
+group. A comparison side shows its variant instead of the one shown in its
+group.
+
+```json
+"variants": {
+  "active": ["gabled", "tower-1820"],
+  "groups": [{ "id": "roof", "label": "Roof" }, { "id": "tower", "label": "Tower" }],
+  "items": [
+    { "id": "hipped", "group": "roof", "parts": ["roof-a"] },
+    { "id": "gabled", "group": "roof", "parts": ["roof-b"] },
+    { "id": "tower-today", "group": "tower", "nodes": ["Tower_Stump"] },
+    { "id": "tower-1820", "group": "tower", "parts": ["tower"] }
+  ]
+}
+```
+ **A variant's parts are read only
 when it is shown or compared**: the file holds every hypothesis, the first
 view costs only the one shown (`active`, else the first). The comparison
 view draws two variants (or two years of the timeline) side by side or
@@ -494,13 +522,31 @@ is used instead.
 
 **Adding a variant in the viewer.** *File → Add variant from a file…*
 (the **+** in the variants panel; `viewer/editor/variant-add.js`) loads a
-GLB or glTF in the model's coordinates as a new hypothesis: its name, its
-level of certainty and, for the first variant, what it replaces in the
-model (ticked nodes become the item of the model as it is, e.g. *As
-modelled*; nothing ticked makes the variant an addition). It is shown at
-once and can be compared. *Save as .one4d* (or saving to the repository)
-writes it as a part (`mesh/variant-<id>.glb`) and the item names that
-part, so the file opens with both hypotheses.
+GLB or glTF as a new hypothesis: its name, its level of certainty and, for
+the first variant, what it replaces in the model (ticked nodes become the
+item of the model as it is, e.g. *As modelled*; nothing ticked makes the
+variant an addition). It is shown at once and can be compared. A later
+one is either **another hypothesis** of a group (fitted to the variant
+shown in it) or **a variant of another part of the model**: a new group,
+with its name, the model's own variant of that part and what it replaces;
+the variants already there can be named as a group too.
+
+A model made elsewhere is seldom in the model's coordinates, so the
+variant is placed (`viewer/editor/variant-place.js`):
+
+- **as in the file**, or **fitted to what it replaces**: uniformly scaled
+  so that its footprint (the larger horizontal side) matches theirs, its
+  base centre on theirs; its height follows, so a lower roof stays lower.
+  A later variant is fitted to the variant shown when it was added;
+- **by hand**: *Place on the model…* in the variants panel opens a gizmo
+  of its own (move, turn, scale), the scale typed or picked by the file's
+  units (m, cm, mm, in, ft, the model taken to be in metres), fit again,
+  or back to the file's placement.
+
+*Save as .one4d* (or saving to the repository) writes the variant as a
+part (`mesh/variant-<id>.glb`) with its placement as the part's
+`transform`, and the item names that part, so the file opens with both
+hypotheses where they were put.
 
 ### Level of Certainty
 
@@ -571,6 +617,12 @@ node scripts/one-pack.mjs inspect pagoda.one4d   # parts, levels, offsets, align
 node scripts/one-pack.mjs verify pagoda.one4d    # CRC-32 and SHA-256 of every entry
 node scripts/one-pack.mjs unpack pagoda.one4d -d out/
 ```
+
+A container over 4 GB comes out as ZIP64 (version 0.2), written to disk
+piece by piece; `inspect` and `verify` read it by range. Tried with a
+4.6 GB container of three parts (two of 2.2 GB, one past the 4 GB mark):
+`one-pack verify`, Python's `zipfile` and the worker's check, `unzip -t`,
+and `one-check-url.mjs` over HTTP ranges all read it.
 
 ## COPC point clouds
 
@@ -728,9 +780,24 @@ container by range and checks its files against the SHA-256 in
 end). Exit status 1 on a problem; warnings (a cache that missed, no
 `ETag`) do not fail it.
 
+Checked on the deployed server (explora4d.eu, Cloudflare before nginx),
+2026-12-09: the examples (`/viewer/examples/pagoda/*.one4d`, four files)
+and an uploaded container (`/files/<job>/…one4d`, 218 MB) pass. Ranges
+are answered with 206, uncompressed, the same bytes across the slices and
+the file's end. An uploaded file is cached by Cloudflare (`max-age` 30
+days: `HIT` the second time). The examples are `no-cache`, so they come
+from Cloudflare's cache once nginx says they have not changed
+(`REVALIDATED`). A 206 from Cloudflare carries no `Accept-Ranges`; the
+script asks for it with a `HEAD`.
+
 ## What this version does not do yet
 
-- ZIP64 (files over 4 GB), signatures.
+- Signatures (a signed container).
+- A part over 2 GB is held whole in memory by the writer, and a browser
+  holds the whole container while it writes it: a container over 4 GB is
+  made with `one-pack.mjs` (it writes the file piece by piece) from parts
+  that each fit in memory. Read, such a container is read by range like
+  any other.
 
 ## The example: the Pagoda in one file
 
@@ -774,8 +841,13 @@ read when it is shown or compared.
 
 The example list offers them as "The One" in the Pagoda's group
 (`manifests/pagoda-aim3d-local-one.json`, `-one-4d.json`,
-`-one-inside.json` and `-one-variants.json`, manifests
-naming the files; the scene inside a file is applied after its manifest). Logo files:
+`-one-inside.json`, `-one-variants.json` and `-compare-parts.json`,
+manifests naming the files; the scene inside a file is applied after its
+manifest, except the manifest's own `variants` and `compare`, which win
+over the file's). `pagoda-aim3d-local-compare-parts.json` uses that to
+compare parts of `Pagoda_Variants.one4d` in its own way: two groups (the
+top roof and finial; the interior, shown or left out), the two tops side
+by side in a split view, the certainty scale for its codes. Logo files:
 `viewer/examples/one/`.
 
 A point cloud part keeps the file's coordinates: the viewer's LAS reader

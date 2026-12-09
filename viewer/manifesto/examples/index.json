@@ -175,6 +175,23 @@
       "excludeFromMobile": true
     },
     {
+      "url": "./manifests/pagoda-aim3d-local-compare-parts.json",
+      "name": {
+        "en": "Pagoda - comparing its parts: the top and the interior (localhost)",
+        "pl": "Pagoda - porównanie części: zwieńczenie i wnętrze (localhost)",
+        "de": "Pagode - ihre Teile im Vergleich: Spitze und Inneres (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "Comparing its parts: the top and the interior",
+        "pl": "Porównanie części: zwieńczenie i wnętrze",
+        "de": "Teile im Vergleich: Spitze und Inneres"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/pagoda-aim3d-local.json",
       "name": {
         "en": "Pagoda (localhost)",

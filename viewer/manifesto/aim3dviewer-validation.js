@@ -575,7 +575,32 @@ function validateVariants(variants, path, errors) {
   });
   if (variants.label !== undefined) validateLanguageMap(variants.label, `${path}.label`, errors);
   if (variants.description !== undefined) validateLanguageMap(variants.description, `${path}.description`, errors);
-  if (variants.active !== undefined) validateString(variants.active, `${path}.active`, errors);
+  // An id, or one per group.
+  if (variants.active !== undefined && !isString(variants.active)
+    && !(Array.isArray(variants.active) && variants.active.length && variants.active.every(isString))) {
+    pushError(errors, `${path}.active`, "must be an item's id, or an array of ids (one per group)");
+  }
+  const groupIds = new Set();
+  if (variants.groups !== undefined) {
+    if (!Array.isArray(variants.groups)) pushError(errors, `${path}.groups`, "must be an array");
+    else {
+      variants.groups.forEach((group, index) => {
+        const groupPath = `${path}.groups[${index}]`;
+        if (!isPlainObject(group)) {
+          pushError(errors, groupPath, "must be an object");
+          return;
+        }
+        validateString(group.id, `${groupPath}.id`, errors);
+        if (isString(group.id)) {
+          if (groupIds.has(group.id)) pushError(errors, `${groupPath}.id`, "must be unique");
+          groupIds.add(group.id);
+        }
+        ["label", "description"].forEach((key) => {
+          if (group[key] !== undefined) validateLanguageMap(group[key], `${groupPath}.${key}`, errors);
+        });
+      });
+    }
+  }
   if (variants.items === undefined) return;
   if (!Array.isArray(variants.items)) {
     pushError(errors, `${path}.items`, "must be an array");
@@ -597,11 +622,13 @@ function validateVariants(variants, path, errors) {
       if (item[key] !== undefined) validateLanguageMap(item[key], `${itemPath}.${key}`, errors);
     });
     if (item.certainty !== undefined) validateNumber(item.certainty, `${itemPath}.certainty`, errors);
+    if (item.group !== undefined) validateString(item.group, `${itemPath}.group`, errors);
     if (item.nodes !== undefined && !(Array.isArray(item.nodes) && item.nodes.every(isString))) {
       pushError(errors, `${itemPath}.nodes`, "must be an array of node names");
     }
   });
-  if (isString(variants.active) && ids.size && !ids.has(variants.active)) {
+  const actives = isString(variants.active) ? [variants.active] : Array.isArray(variants.active) ? variants.active.filter(isString) : [];
+  if (ids.size && actives.some((id) => !ids.has(id))) {
     pushError(errors, `${path}.active`, "must be the id of one of the items");
   }
 }

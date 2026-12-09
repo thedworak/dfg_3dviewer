@@ -7,7 +7,7 @@
   "required": ["format", "version", "parts"],
   "properties": {
     "format": { "const": "one" },
-    "version": { "type": "string", "pattern": "^\\d+\\.\\d+$", "examples": ["0.1"] },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+$", "examples": ["0.1", "0.2"], "description": "0.2: a ZIP64 container (over 4 GB); 0.1 otherwise." },
     "generator": { "type": "string" },
     "created": { "type": "string", "format": "date-time" },
     "title": { "type": "string" },

@@ -3706,10 +3706,11 @@ export const Viewer = {
         Viewer.import3IFManifest?.(loadedManifest.manifest);
         // A manifest naming a .one4d: the scene inside the file (its
         // timeline, annotations, certainty...) again, over this manifest,
-        // which says less (one/one-viewer.js; its files are in memory).
+        // which says less (one/one-viewer.js; its files are in memory) -
+        // but this manifest's own variants and comparison stay.
         if (core.oneContainer && ["one4d", "one"].includes(Viewer._ext)) {
           const { applyOneScene } = await import("./one/one-viewer.js");
-          await applyOneScene(core.oneContainer, Viewer);
+          await applyOneScene(core.oneContainer, Viewer, { over: loadedManifest.manifest?.AIM3DViewer });
         }
       }
     }
