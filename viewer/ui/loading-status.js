@@ -2,6 +2,7 @@ import { core } from "../core.js";
 import { syncNoticeAboveToolbar } from "../editor-toolbar.js";
 import { t } from "../i18n-utils.js";
 import { recordEvent } from "./event-log-store.js";
+import { createArmillaryLoader } from "./armillary-loader.js";
 
 export function attachLoadingStatus(viewer) {
   Object.assign(viewer, {
@@ -97,6 +98,9 @@ export function attachLoadingStatus(viewer) {
       // (data-loading, --toolbar-load-progress; editor-toolbar.css) and this
       // card is kept for screen readers only (data-on-toolbar, main.css).
       let currentProgress = 0;
+      // The figure in the middle of the viewer (armillary-loader.js), for
+      // the loads that ask for it: show({ figure: true }).
+      let figure = null;
       const syncToolbar = (state) => {
         const toolbar = core.editorToolbar;
         const onToolbar = Boolean(toolbar?.isConnected && toolbar.style.display !== "none");
@@ -124,14 +128,19 @@ export function attachLoadingStatus(viewer) {
         const normalized = Number.isFinite(value) ? Math.min(Math.max(value / safeMax, 0), 1) : 0;
         applyProgress(Math.round(normalized * 100));
         updatePhase(loadingModelKeyIndex);
+        figure?.setProgress(normalized);
       };
 
       set(0, 100);
 
       return {
         getElement: () => shell,
-        show: () => {
+        show: (options = {}) => {
           clearHideTimer();
+          if (options.figure && core.container) {
+            figure ??= createArmillaryLoader(core.container);
+            figure.start();
+          }
           shell.hidden = false;
           delete shell.dataset.complete;
           updatePhase(loadingModelKeyIndex);
@@ -142,6 +151,7 @@ export function attachLoadingStatus(viewer) {
           shell.hidden = true;
           delete shell.dataset.complete;
           syncToolbar("hidden");
+          figure?.cancel();
         },
         setStage: (stageKey, progressValue = null) => {
           const index = stageKeyToIndex.get(stageKey);
@@ -150,10 +160,14 @@ export function attachLoadingStatus(viewer) {
           }
           if (Number.isFinite(progressValue)) {
             applyProgress(Math.max(0, Math.min(Math.round(progressValue), 100)));
+            figure?.setProgress(currentProgress / 100);
           }
         },
-        complete: (delayMs = 4400) => {
+        // { failed: true }: the load broke off; the figure fades without
+        // taking the "done" colour.
+        complete: (delayMs = 4400, { failed = false } = {}) => {
           clearHideTimer();
+          figure?.complete({ failed });
           updatePhase(stageKeyToIndex.get("loadingLog.modelLoaded") ?? messages.length - 1);
           applyProgress(100);
           shell.dataset.complete = "true";

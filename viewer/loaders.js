@@ -62,6 +62,7 @@ import {
   replaceModelSettingsResetObject,
 } from "./metadata.js";
 import { applyUpAxis, getUpAxis } from "./up-axis.js";
+import { modelKindFromExtension } from "./model-kind.js";
 import { loadIfcProperties, ifcPropertiesUrlForModel, setIfcModel } from "./ifc-properties.js";
 import { reportViewerError, showToast, toastHelper } from "./viewer-utils.js";
 import { t } from "./i18n-utils.js";
@@ -670,7 +671,7 @@ function reportLoadError(error, context = "") {
     context,
     consoleLabel: "Viewer load error:",
   });
-  core.circle?.complete?.(1200);
+  core.circle?.complete?.(1200, { failed: true });
   if (typeof core.EXIT_CODE !== "undefined") core.EXIT_CODE = 1;
   return message;
 }
@@ -702,6 +703,15 @@ function finishPointCloudLoading(root, done) {
     });
 }
 
+// The armillary sphere in the middle of the viewer while the model loads
+// (ui/armillary-loader.js): for surface models. viewer.loadingFigure: false
+// in the settings leaves only the progress bar.
+function showsLoadingFigure() {
+  if (core.CONFIG?.viewer?.loadingFigure === false) return false;
+  const kind = modelKindFromExtension(core.fileObject?.extension);
+  return kind === "mesh" || kind === "bim";
+}
+
 export async function loadModel() {
   // The scene this model is for: when it has been reset meanwhile (another
   // manifest or model opened), the model is dropped on arrival.
@@ -710,7 +720,7 @@ export async function loadModel() {
   // Shown from the start, not only from the first download progress: loaders
   // that report none (3D Tiles, Potree, ...) move it by their stages.
   core.circle?.reset?.();
-  core.circle?.show?.();
+  core.circle?.show?.({ figure: showsLoadingFigure() });
   // A point cloud still filling in belongs to the model being replaced.
   if (core.progressiveLoad?.pointCloud) core.progressiveLoad = null;
   let modelPath = core.fileObject.filename.startsWith('blob:') ? core.fileObject.filename : core.fileObject.path + core.fileObject.filename;
