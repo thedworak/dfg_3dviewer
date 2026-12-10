@@ -151,11 +151,25 @@ ENV GALLIUM_DRIVER=llvmpipe
 # Point clouds -> streamed 3D Tiles (worker/pointcloud.py): py3dtiles builds
 # the tileset, laspy+lazrs reads LAZ without LAStools, pye57 reads E57. Kept
 # after Blender so adding it did not invalidate the cached Blender layers.
-# Point clouds
+# py3dtiles pins mapbox_earcut==1.0.3, which has no wheel for Python 3.14
+# (only 2.x has) and would be built from source with CMake. Its one call,
+# triangulate_float32, is the same in 2.x, so py3dtiles goes in without its
+# dependencies and they are listed here, earcut unpinned (pip check would
+# report that pin; it is expected). Keep this list in step with the
+# requirements of PY3DTILES_VERSION when changing it.
+ARG PY3DTILES_VERSION=12.1.1
 RUN pip install --no-cache-dir \
-    "py3dtiles[las]" \
-    "laspy[lazrs]" \
+    mapbox_earcut \
+    lz4 \
+    "numba>=0.59,<0.64" \
+    "numpy>=1.24,<2.4" \
+    psutil \
+    pyproj \
+    pyzmq \
+    pygltflib \
+    "laspy[lazrs]>=2.5,<3" \
     pye57 \
+    && pip install --no-cache-dir --no-deps "py3dtiles==${PY3DTILES_VERSION}" \
     && py3dtiles --help > /dev/null
 
 # Point clouds -> Potree 2 (worker/pointcloud.py's default when it is here):
