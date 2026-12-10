@@ -365,11 +365,35 @@ function itemUrl(item) {
   return item.iiif ? wholeImageUrl(item.iiif, Math.min(BASE_SIZE, maxTextureSize())).url : item.url;
 }
 
-async function itemBytes(item) {
+// onProgress({ loaded, total }): the download, read as a stream when the
+// server gives its length.
+async function itemBytes(item, onProgress = null) {
   if (item.file) return item.file.arrayBuffer();
   const response = await fetch(itemUrl(item));
   if (!response.ok) throw new Error(`Could not load ${item.name} (${response.status}).`);
-  return response.arrayBuffer();
+  const total = Number(response.headers.get("content-length")) || 0;
+  if (!onProgress || !total || !response.body) return response.arrayBuffer();
+  const bytes = new Uint8Array(total);
+  const reader = response.body.getReader();
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    // A compressed response is longer than its Content-Length: read whole.
+    if (loaded + value.length > total) {
+      const chunks = [bytes.subarray(0, loaded), value];
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        chunks.push(next.value);
+      }
+      return new Blob(chunks).arrayBuffer();
+    }
+    bytes.set(value, loaded);
+    loaded += value.length;
+    onProgress({ loaded, total });
+  }
+  return bytes.buffer.slice(0, loaded);
 }
 
 function maxTextureSize() {
@@ -426,7 +450,8 @@ export async function imageThumbnail(item) {
 }
 
 // items: [{ name, file } | { name, url }], the set (one item: one image).
-export async function buildImageModel(items, { index = 0, name = "Image" } = {}) {
+// onProgress: the download of the first image shown (the loading bar).
+export async function buildImageModel(items, { index = 0, name = "Image", onProgress = null } = {}) {
   const root = new THREE.Group();
   root.name = name;
   root.userData.isImage2D = true;
@@ -446,7 +471,7 @@ export async function buildImageModel(items, { index = 0, name = "Image" } = {})
   plane.onBeforeRender = (renderer, _scene, camera) => {
     if (camera === core.camera || (camera.isArrayCamera && core.renderer?.xr?.isPresenting)) updateDeepZoom(state, renderer, camera);
   };
-  await showImage(root, index);
+  await showImage(root, index, { onProgress });
   return root;
 }
 
@@ -458,7 +483,7 @@ export function onImageChange(root, listener) {
 
 // Shows image `index` of the set: its texture, its size, its statistics;
 // the settings stay.
-export async function showImage(root, index) {
+export async function showImage(root, index, { onProgress = null } = {}) {
   const state = states.get(root);
   if (!state) return false;
   const count = state.items.length;
@@ -466,7 +491,7 @@ export async function showImage(root, index) {
   const item = state.items[next];
   const token = {};
   state.loading = token;
-  const bytes = await itemBytes(item);
+  const bytes = await itemBytes(item, onProgress);
   const metadata = readImageMetadata(bytes, item.iiif ? "jpg" : item.name.split(".").pop());
   const decoded = await decode(new Blob([bytes]));
   const { bitmap } = decoded;

@@ -99,7 +99,7 @@ export function attachLoadingStatus(viewer) {
       // card is kept for screen readers only (data-on-toolbar, main.css).
       let currentProgress = 0;
       // The figure in the middle of the viewer (armillary-loader.js), for
-      // the loads that ask for it: show({ figure: true }).
+      // the loads that ask for it: show({ figure: "mesh" | "points" | "voxels" | "audio" | "image" }).
       let figure = null;
       const syncToolbar = (state) => {
         const toolbar = core.editorToolbar;
@@ -139,7 +139,7 @@ export function attachLoadingStatus(viewer) {
           clearHideTimer();
           if (options.figure && core.container) {
             figure ??= createArmillaryLoader(core.container);
-            figure.start();
+            figure.start(options.figure);
           }
           shell.hidden = false;
           delete shell.dataset.complete;

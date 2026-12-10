@@ -704,12 +704,25 @@ function finishPointCloudLoading(root, done) {
 }
 
 // The armillary sphere in the middle of the viewer while the model loads
-// (ui/armillary-loader.js): for surface models. viewer.loadingFigure: false
-// in the settings leaves only the progress bar.
-function showsLoadingFigure() {
-  if (core.CONFIG?.viewer?.loadingFigure === false) return false;
+// (ui/armillary-loader.js): built of faces for surface models, of points
+// flying in for point clouds and Gaussian splats, of voxel layers for
+// volumes (and the images of a .zip read as a scan's slices), with a ring of
+// spectrum bars for sound, pixelated and sharpening for 2D images (and IIIF
+// image services).
+// viewer.loadingFigure: false in the settings leaves only the progress bar.
+function loadingFigureStyle(modelPath) {
+  if (core.CONFIG?.viewer?.loadingFigure === false) return null;
+  if (isImageInfoUrl(core.fileObject?.filename || "")) return "image";
   const kind = modelKindFromExtension(core.fileObject?.extension);
-  return kind === "mesh" || kind === "bim";
+  if (kind === "mesh" || kind === "bim") return "mesh";
+  if (kind === "pointcloud" || kind === "splats") return "points";
+  if (kind === "volume") return "voxels";
+  if (kind === "audio") return "audio";
+  const file = core.localFiles?.get(modelPath);
+  if (kind === "image") {
+    return file && core.archiveFiles?.includes(file) && core.archiveImageMode === "slices" ? "voxels" : "image";
+  }
+  return null;
 }
 
 export async function loadModel() {
@@ -717,16 +730,16 @@ export async function loadModel() {
   // manifest or model opened), the model is dropped on arrival.
   const generation = core.modelLoadGeneration;
   core.loadingLog?.start?.();
-  // Shown from the start, not only from the first download progress: loaders
-  // that report none (3D Tiles, Potree, ...) move it by their stages.
-  core.circle?.reset?.();
-  core.circle?.show?.({ figure: showsLoadingFigure() });
   // A point cloud still filling in belongs to the model being replaced.
   if (core.progressiveLoad?.pointCloud) core.progressiveLoad = null;
   let modelPath = core.fileObject.filename.startsWith('blob:') ? core.fileObject.filename : core.fileObject.path + core.fileObject.filename;
   if (core.CONFIG.entity.proxyPath !== undefined && !core.fileObject.filename.startsWith('blob:')) {
     modelPath = core.getProxyPath(modelPath, core.CONFIG, core.fileObject);
   }
+  // Shown from the start, not only from the first download progress: loaders
+  // that report none (3D Tiles, Potree, ...) move it by their stages.
+  core.circle?.reset?.();
+  core.circle?.show?.({ figure: loadingFigureStyle(modelPath) });
 
   function loadAsync(loader, url, progressHandler = onProgress) {
     return new Promise((resolve, reject) => {
@@ -1269,10 +1282,12 @@ export async function loadModel() {
             : [file
               ? { name: file.name, file }
               : { name: core.fileObject.filename.split("/").pop(), url: new URL(modelPath, window.location.href).href }];
-          updateLoadingStage("loadingLog.preparingGeometry", 99);
+          // The download of the image shown first moves the progress.
+          updateLoadingStage("loadingLog.preparingGeometry");
           const object = await buildImageModel(items, {
             index: set ? Math.max(0, set.indexOf(file)) : 0,
             name: core.fileObject.basename || "Image",
+            onProgress,
           });
           await afterLoad({ object });
           break;
@@ -1333,16 +1348,22 @@ export async function loadModel() {
         // Sound (audio.js): played, and drawn as its spectrogram - from the
         // File when dropped, else downloaded whole (its tags and cue points
         // may be at its end).
+        // The progress: the download up to 70 %, the spectrum analysis (in
+        // a worker, often longer than the download) the rest.
         const file = core.localFiles.get(modelPath);
+        const downloadProgress = (xhr) =>
+          onProgress(xhr.total ? { loaded: xhr.loaded * 0.7, total: xhr.total } : xhr);
         const buffer = file
           ? await file.arrayBuffer()
-          : await loadAsync(new THREE.FileLoader().setResponseType("arraybuffer"), modelPath, onProgress);
-        updateLoadingStage("loadingLog.preparingGeometry", 99);
+          : await loadAsync(new THREE.FileLoader().setResponseType("arraybuffer"), modelPath, downloadProgress);
+        updateLoadingStage("loadingLog.preparingGeometry", 70);
         const { buildAudioModel } = await loadAudio();
         const object = await buildAudioModel(buffer, {
           name: core.fileObject.basename || "Audio",
           fileName: file?.name || core.fileObject.filename,
           extension: core.fileObject.extension,
+          onProgress: ({ loaded, total }) =>
+            updateLoadingStage("loadingLog.preparingGeometry", 70 + 29 * Math.min(1, loaded / (total || 1))),
         });
         await afterLoad({ object });
         break;

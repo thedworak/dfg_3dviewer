@@ -1091,7 +1091,7 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   letter-spacing: 0.04em;
 }
 
-/* The armillary sphere in the middle of the viewer while a mesh model loads
+/* The armillary sphere in the middle of the viewer while a model loads
    (ui/armillary-loader.js draws it on this canvas). Its colours are read
    once per load: --viewer-loader-figure while loading, -done at the end.
    Stronger than ".mainContainer canvas" (the scene canvas's size and
