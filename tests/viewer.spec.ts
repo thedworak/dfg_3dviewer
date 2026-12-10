@@ -11027,7 +11027,7 @@ test('classic toolbar: the tools for the model\'s kind come onto the bar, and go
   await page.selectOption('#example-model-select', './examples/volumes/amphora-ct.nrrd');
   await page.waitForFunction(() => window.Viewer.getModelKind?.() === 'volume' && window.Viewer.isVolumeActive?.(), null, { timeout: 60_000 });
   await expect.poll(async () => (await formatTools(page)).onBar).toEqual(['volume', 'clippingPlanes', 'ruler']);
-  expect((await formatTools(page)).hidden.sort()).toEqual(['ground', 'liveData', 'sceneSuggest', 'seasons', 'shading', 'weather', 'wireframe']);
+  expect((await formatTools(page)).hidden.sort()).toEqual(['ground', 'liveData', 'sceneSuggest', 'seasons', 'shading', 'surroundings', 'weather', 'wireframe']);
 });
 
 test('classic toolbar: an IFC model brings its hierarchy and section tools to the top, two on a phone', async ({ browser }) => {
@@ -11618,6 +11618,19 @@ test('several GLB files opened together: one .one4d of as many parts; + adds ano
   const opened = await page.evaluate(() => ['one-left', 'one-right'].map((name) => Boolean(window.Viewer.variantModelRoot()?.getObjectByName(name))));
   expect(opened).toEqual([true, true]);
 
+  // A model from this device gets its thumbnails too: all the views,
+  // downloaded in a ZIP named as the server names them, and kept for the
+  // .one4d saved below.
+  await expect.poll(() => page.evaluate(() => window.Viewer.thumbnailAccess), { timeout: 10_000 }).toBe(true);
+  const download = page.waitForEvent('download');
+  await page.evaluate(() => window.Viewer.generateThumbnails());
+  const zip = await download;
+  expect(zip.suggestedFilename()).toBe('Hall_thumbnails.zip');
+  const { unzipSync } = await import('fflate');
+  const pngs = unzipSync(new Uint8Array(fs.readFileSync(await zip.path())));
+  expect(Object.keys(pngs).sort()).toEqual(['side0', 'side135', 'side180', 'side225', 'side270', 'side315', 'side45', 'side90', 'top'].map((view) => `Hall_${view}.png`).sort());
+  expect([...pngs['Hall_side45.png'].subarray(1, 4)].map((code) => String.fromCharCode(code)).join('')).toBe('PNG');
+
   // + : another model beside them, read from a file; it touches the model,
   // so no gizmo opens.
   const chooser = page.waitForEvent('filechooser');
@@ -11641,6 +11654,8 @@ test('several GLB files opened together: one .one4d of as many parts; + adds ano
     { id: 'hall-tower', role: undefined, label: 'Hall tower', path: 'mesh/hall-tower.glb' },
   ]);
   expect(one.manifest.variants).toBeUndefined();
+  expect(Object.keys(one.manifest.views).sort()).toEqual(['side0', 'side135', 'side180', 'side225', 'side270', 'side315', 'side45', 'side90', 'top']);
+  expect(one.manifest.preview).toBe('meta/preview.webp');
   expect(Buffer.from(await one.readFile('mesh/hall-tower.glb')).equals(fs.readFileSync('viewer/examples/box.glb'))).toBe(true);
 });
 

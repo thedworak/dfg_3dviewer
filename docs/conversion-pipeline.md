@@ -15,7 +15,7 @@ After uploading 3D model into repository there are triggered following steps:
     - blend (in progress) - method ```Converter.handle_blend_file```
     - gml - method ```Converter.handle_gml_file``` (CityGML2OBJ, then Blender)
     - glb - already converted, goes straight to rendering (`scripts/render_thumbnails.py`)
-    - step, stp, iges, igs, 3mf - not handled by `convert.py`: the standalone Docker worker converts them with `scripts/convert_mesh.py` (OpenCASCADE/trimesh) instead
+    - step, stp, iges, igs, 3mf, skp - not handled by `convert.py`: the standalone Docker worker converts them with `scripts/convert_mesh.py` (OpenCASCADE/trimesh/OpenSKP) instead
 
 This step is performed by ```scripts/convert.py``` (conversion to glTF/GLB) followed by ```scripts/render_thumbnails.py``` (Blender preview images). Both read `scripts/.env` and share their helpers in `scripts/script_env.py`.
 Defaults .env variables should be adjusted due to your needs:
@@ -48,7 +48,7 @@ The Docker worker additionally compresses every converted GLB with gltfpack (Mes
 ## Supported conversion inputs
 
 - Blender importers (`scripts/convert.py`): abc, dae, fbx, obj, ply, stl, wrl, x3d, usd, usda, usdc, usdz, ifc, blend, gml, glb
-- Without Blender (`scripts/convert_mesh.py`, used by the worker): step, stp, iges, igs (tessellated by OpenCASCADE, so `--tol-linear` trades detail for size), 3mf
+- Without Blender (`scripts/convert_mesh.py`, used by the worker): step, stp, iges, igs (tessellated by OpenCASCADE, so `--tol-linear` trades detail for size), 3mf, skp (SketchUp 4-2020 and 2021+, read by [OpenSKP](https://github.com/iamahsanmehmood/openskp) without the SketchUp SDK; components stay instanced, textures are embedded, millimetres become metres)
 - Viewer-native, kept as uploaded and without thumbnails: gltf (inside a .zip with its .bin/textures), 3ds, pcd, xyz, amf, kmz, vox, lwo, Gaussian splats (spz, splat, ksplat, sog, rad, and a .ply whose vertices are Gaussians; the worker adds a level-of-detail `<name>-lod.rad` built by Spark's `build-lod`, see `worker/splats.py`)
 - Image stacks (`worker/lif.py`, `worker/tiff_stack.py`, `worker/raw_volume.py`): Leica .lif, TIFF / OME-TIFF / ImageJ hyperstacks / Zeiss .lsm, a .zip of single-slice TIFFs or of PNG / JPEG / BMP slices (`worker/image_slices.py`), NRRD (.nrrd, .nhdr), NIfTI (.nii, .nii.gz), MetaImage (.mha, .mhd), MRC (.mrc, .rec, .ccp4), Volume Graphics .vgi and Nikon .xtekct with their .vol, and DICOM series (`worker/dicom_series.py`, a .zip of the study; anonymise it first) - every Z stack becomes an 8-bit volume the viewer ray-marches, with a maximum intensity projection as thumbnail; see "Image stacks (volumes)" in the worker README
 

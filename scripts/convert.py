@@ -19,8 +19,8 @@ usage: ./convert.py -c COMPRESS -l COMPRESSION_LEVEL -i 'INPUT' -o 'OUTPUT' -b B
 Handled extensions: abc dae fbx obj ply stl wrl x3d usd usda usdc usdz (Blender importers via
 2gltf2.py; the usd* ones need a Blender build with USD support, e.g. the official release), ifc,
 blend, gml, glb (already GLB).
-step/stp/iges/igs/3mf are NOT handled here: the standalone worker converts them with
-scripts/convert_mesh.py (cascadio/trimesh).
+step/stp/iges/igs/3mf/skp are NOT handled here: the standalone worker converts them with
+scripts/convert_mesh.py (cascadio/trimesh/openskp).
 
 TESTING:
   blender -b -P ./scripts/2gltf2/2gltf2.py -- --input "/opt/drupal/web/sites/default/files/{NAME}" \

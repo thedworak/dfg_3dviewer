@@ -3,22 +3,28 @@
 
   STEP/STP, IGES/IGS   B-rep CAD, tessellated with OpenCASCADE (cascadio)
   3MF                  3D-printing container, read with trimesh
+  SKP                  SketchUp (4-2020 and 2021+ files), read with OpenSKP - no
+                       SketchUp SDK; components stay instanced, textures embedded
 
 Usage: convert_mesh.py -i model.step -o gltf/model.glb [--tol-linear 0.01]
 
 Exit code 0 only when a non-empty GLB was written. Called by
 worker/server.py for these extensions (scripts/convert.py handles the
-Blender-importable ones); the worker image installs cascadio and trimesh (see
-worker/Dockerfile).
+Blender-importable ones); the worker image installs cascadio, trimesh and
+openskp (see worker/Dockerfile.base).
 """
 
 import argparse
+import json
+import struct
 import sys
+import tempfile
 from pathlib import Path
 
 CAD_FORMATS = {"step": "step", "stp": "step", "iges": "iges", "igs": "iges"}
 MESH_FORMATS = {"3mf"}
-SUPPORTED = set(CAD_FORMATS) | MESH_FORMATS
+SKP_FORMATS = {"skp"}
+SUPPORTED = set(CAD_FORMATS) | MESH_FORMATS | SKP_FORMATS
 
 
 def convert_cad(source: Path, kind: str, tol_linear: float) -> bytes:
@@ -41,6 +47,43 @@ def convert_mesh(source: Path) -> bytes:
     return scene.export(file_type="glb")
 
 
+def convert_skp(source: Path) -> bytes:
+    from openskp import SkpFile  # noqa: PLC0415
+    from openskp.export import instanced_glb  # noqa: PLC0415
+
+    skp = SkpFile.open(str(source))
+    skp.parse()
+    # The instanced export keeps a component placed many times as one mesh
+    # plus its placements; textures=True embeds the materials' images.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "model.glb")
+        instanced_glb.export(skp, str(out), textures=True)
+        data = out.read_bytes()
+    # OpenSKP writes millimetres (its only unit); glTF is in metres.
+    return scale_glb(data, 0.001, "SketchUp model")
+
+
+def scale_glb(data: bytes, factor: float, name: str) -> bytes:
+    """Puts the GLB's scene under one node scaled by factor (geometry untouched).
+    Returns b"" for a GLB with no meshes."""
+    magic, version, _ = struct.unpack_from("<4sII", data, 0)
+    length, kind = struct.unpack_from("<I4s", data, 12)
+    if magic != b"glTF" or version != 2 or kind != b"JSON":
+        raise ValueError("not a glTF 2.0 binary")
+    gltf = json.loads(data[20:20 + length])
+    rest = data[20 + length:]
+    if not gltf.get("meshes"):
+        return b""
+    nodes = gltf.setdefault("nodes", [])
+    scene = gltf.get("scenes", [{}])[gltf.get("scene", 0)]
+    nodes.append({"name": name, "scale": [factor] * 3, "children": scene.get("nodes", [])})
+    scene["nodes"] = [len(nodes) - 1]
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    chunk = struct.pack("<I4s", len(text), b"JSON") + text
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunk) + len(rest)) + chunk + rest
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-i", "--input", required=True, type=Path)
@@ -57,7 +100,12 @@ def main() -> int:
         print(f"Input not found: {args.input}", file=sys.stderr)
         return 2
 
-    data = convert_cad(args.input, CAD_FORMATS[ext], args.tol_linear) if ext in CAD_FORMATS else convert_mesh(args.input)
+    if ext in CAD_FORMATS:
+        data = convert_cad(args.input, CAD_FORMATS[ext], args.tol_linear)
+    elif ext in SKP_FORMATS:
+        data = convert_skp(args.input)
+    else:
+        data = convert_mesh(args.input)
     if not data:
         print(f"Conversion produced no geometry for {args.input.name} (empty or invalid file?)", file=sys.stderr)
         return 1

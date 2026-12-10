@@ -22,7 +22,7 @@ const SUPPORTED_EXTENSIONS = [
   "abc", "dae", "fbx", "obj", "ply", "stl", "wrl", "x3d", "ifc", "blend", "gml", "glb",
   "one4d", "one",
   "usd", "usda", "usdc", "usdz",
-  "step", "stp", "iges", "igs", "3mf",
+  "step", "stp", "iges", "igs", "3mf", "skp",
   "gltf", "3ds", "pcd", "xyz", "amf", "kmz", "vox", "lwo",
   "las", "laz", "e57",
   "spz", "splat", "ksplat", "sog", "rad",

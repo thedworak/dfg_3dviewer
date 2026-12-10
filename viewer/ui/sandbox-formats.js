@@ -27,7 +27,7 @@ const FORMAT_GROUPS = [
 ];
 
 // Read only by the server's conversion (worker/), never in the browser.
-const SERVER_ONLY = ["abc", "blend", "x3d", "gml", "step", "stp", "iges", "igs", "e57"];
+const SERVER_ONLY = ["abc", "blend", "x3d", "gml", "step", "stp", "iges", "igs", "skp", "e57"];
 
 // Not offered: the worker's converted volumes, nothing to drop in.
 const HIDDEN = ["dfgvol"];

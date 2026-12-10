@@ -241,10 +241,65 @@ export function bundledManifestName(url) {
   }
 }
 
-// Where the thumbnails of what is on screen go: Drupal's entity, the
-// AIM3D manifest shown (one of the viewer's own), the worker's job of the
-// model, the bundled example model shown, or nowhere (null).
+// A model opened from this device (dropped, picked, several GLB files
+// opened as one .one4d): its thumbnails stay on this device - downloaded,
+// and kept for Save as .one4d (localThumbnails).
+function isLocalModel() {
+  return String(core.fileObject?.filename || "").startsWith("blob:");
+}
+
+// The thumbnails made for the model from this device shown: { path, views:
+// Map(view → PNG blob) }, forgotten with another model.
+const localStore = { path: null, views: new Map() };
+
+// The views rendered for the model shown, if it is from this device: a
+// Map(view → PNG blob), side45 the main thumbnail (one/one-export.js puts
+// them into the .one4d instead of rendering them again).
+export function localThumbnails() {
+  return isLocalModel() && localStore.path === core.fileObject?.path ? new Map(localStore.views) : new Map();
+}
+
+function localName() {
+  return String(core.fileObject?.basename || "model").replace(/[\\/:*?"<>|]+/g, "_") || "model";
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Kept for the model, and downloaded as the server names them
+// (<model>_<view>.png): one as a PNG, several in a ZIP.
+async function saveLocalThumbnails(captures) {
+  const path = core.fileObject?.path;
+  if (localStore.path !== path) {
+    localStore.path = path;
+    localStore.views = new Map();
+  }
+  captures.forEach(({ view, blob }) => localStore.views.set(view, blob));
+  const name = localName();
+  if (captures.length === 1) {
+    downloadBlob(captures[0].blob, `${name}_${captures[0].view}.png`);
+    return;
+  }
+  const { zipSync } = await import("fflate");
+  const entries = {};
+  for (const { view, blob } of captures) entries[`${name}_${view}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+  downloadBlob(new Blob([zipSync(entries)], { type: "application/zip" }), `${name}_thumbnails.zip`);
+}
+
+// Where the thumbnails of what is on screen go: this device (a model opened
+// from it), Drupal's entity, the AIM3D manifest shown (one of the viewer's
+// own), the worker's job of the model, the bundled example model shown, or
+// nowhere (null).
 function thumbnailTarget(viewer) {
+  if (isLocalModel()) return { kind: "local" };
   if (BUILD === "drupal") return { kind: "drupal" };
   const manifest = viewer.currentManifest;
   const name = manifest?.type === "url" && isAIM3DManifest(manifest.json) ? bundledManifestName(manifest.source) : null;
@@ -280,7 +335,7 @@ export async function refreshThumbnailAccess(viewer) {
   const target = thumbnailTarget(viewer);
   let allowed = false;
   let reason = null;
-  if (target?.kind === "drupal") allowed = true;
+  if (target?.kind === "drupal" || target?.kind === "local") allowed = true;
   else if (target?.kind === "manifest" || target?.kind === "example") {
     allowed = viewer.isAdminUser?.() === true;
     reason = "thumbnailsReasonAdmin";
@@ -338,13 +393,15 @@ export async function captureAndUploadThumbnail(viewer) {
 
   let capture;
   try {
-    capture = withCaptureCanvas(() => renderToBlob(viewer, logo));
+    capture = withCaptureCanvas(() => renderToBlob(viewer, target.kind === "local" ? null : logo));
   } catch (error) {
     capture = Promise.reject(error);
   }
   capture
     .then(async (blob) => {
-      if (target.kind === "manifest") {
+      if (target.kind === "local") {
+        await saveLocalThumbnails([{ view: "side45", blob }]);
+      } else if (target.kind === "manifest") {
         await saveManifestThumbnails(viewer, target.name, [{ view: "side45", blob }]);
       } else if (target.kind === "example") {
         await saveExampleThumbnails(viewer, target.set, [{ view: "side45", blob }]);
@@ -352,7 +409,7 @@ export async function captureAndUploadThumbnail(viewer) {
         await uploadThumbnail(blob, "side45");
         if (target.kind === "job") refreshWorkerThumbnails(viewer, target.jobId);
       }
-      toastHelper("previewSaved", "success");
+      toastHelper(target.kind === "local" ? "thumbnailsLocalSaved" : "previewSaved", "success");
     })
     .catch((error) => {
       console.error("Thumbnail upload failed:", error);
@@ -532,8 +589,11 @@ async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
 
   toastHelper("thumbnailsGenerating", "info");
   try {
-    const views = await captureViews(viewer, wanted, box, logo);
-    if (target.kind === "manifest") {
+    // From this device: without the logo, as a .one4d keeps its views.
+    const views = await captureViews(viewer, wanted, box, target.kind === "local" ? null : logo);
+    if (target.kind === "local") {
+      await saveLocalThumbnails(views);
+    } else if (target.kind === "manifest") {
       await saveManifestThumbnails(viewer, target.name, views);
     } else if (target.kind === "example") {
       await saveExampleThumbnails(viewer, target.set, views);
@@ -543,7 +603,7 @@ async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
       }
       refreshWorkerThumbnails(viewer, target.jobId);
     }
-    toastHelper("thumbnailsGenerated", "success");
+    toastHelper(target.kind === "local" ? "thumbnailsLocalSaved" : "thumbnailsGenerated", "success");
   } catch (error) {
     console.error("Generating thumbnails failed:", error);
     toastHelper("previewSaveError", "error");

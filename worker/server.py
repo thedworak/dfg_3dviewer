@@ -66,7 +66,8 @@ could talk to either backend interchangeably:
 
 Accepted uploads (see the *_FORMATS sets below): Blender importers via
 scripts/convert.py (abc dae fbx obj ply stl wrl x3d usd usda usdc usdz ifc blend
-gml glb), STEP/IGES/3MF via scripts/convert_mesh.py (step stp iges igs 3mf), and
+gml glb), STEP/IGES/3MF/SketchUp via scripts/convert_mesh.py (step stp iges igs 3mf
+skp), and
 formats the viewer reads itself, stored as uploaded without thumbnails (gltf 3ds
 pcd xyz amf kmz vox lwo, and Gaussian splats: spz splat ksplat sog rad, and a
 .ply of splats - turned into a level-of-detail .rad by splats.py when build-lod
@@ -210,9 +211,9 @@ CONVERT_MESH_SCRIPT = SCRIPTS_DIR / "convert_mesh.py"
 DIRECT_FORMATS = {"abc", "dae", "fbx", "obj", "ply", "stl", "wrl", "x3d", "usd", "usda", "usdc", "usdz"}
 SPECIAL_FORMATS = {"ifc", "blend", "gml"}
 PASSTHROUGH_FORMATS = {"glb"}
-# Converted to GLB by scripts/convert_mesh.py (OpenCASCADE / trimesh), not
-# Blender.
-MESH_CONVERT_FORMATS = {"step", "stp", "iges", "igs", "3mf"}
+# Converted to GLB by scripts/convert_mesh.py (OpenCASCADE / trimesh /
+# OpenSKP for SketchUp), not Blender.
+MESH_CONVERT_FORMATS = {"step", "stp", "iges", "igs", "3mf", "skp"}
 # Formats the viewer loads directly (three.js loaders): kept as uploaded and
 # served as-is. No GLB is produced and, since thumbnails are rendered from a
 # GLB by Blender, no thumbnails either. ("gltf" is only useful inside a .zip

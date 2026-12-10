@@ -190,7 +190,11 @@ what they share: `Wolpa_left.glb`, `Wolpa_right.glb` give the parts
   (see *Tools*);
 - in the viewer, several GLB/glTF files dropped or opened together are
   one model of as many parts, written as a `.one4d` in memory; *Save as
-  .one4d* (or to the repository) keeps them, with a light first level each;
+  .one4d* (or to the repository) keeps them, with a light first level each.
+  *Generate thumbnails* works on it as on any model from the device: the
+  views are rendered, downloaded (`<name>_<view>.png`, several in a ZIP)
+  and kept - the .one4d saved next takes them as its `views` and its
+  `side45` as its preview instead of rendering them again;
 - *File → Add a part from a file…* (the cube with a **+**,
   `viewer/editor/variant-add.js`) adds more beside the model shown, several
   files at once: shown always, replacing nothing, saved as `mesh/<id>.glb`

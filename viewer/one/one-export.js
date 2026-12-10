@@ -26,7 +26,7 @@
 import { core } from "../core.js";
 import { isSplatPly } from "../loaders.js";
 import { ifcPropertiesUrlForModel } from "../ifc-properties.js";
-import { captureViewPng, captureViewsPng } from "../editor/thumbnail-capture.js";
+import { captureViewPng, captureViewsPng, localThumbnails } from "../editor/thumbnail-capture.js";
 import { modelBasename } from "../model-extension.js";
 import { embedGlbFiles } from "./one-glb.js";
 import { oneMetadataFromModel } from "./one-model-metadata.js";
@@ -338,9 +338,13 @@ export async function prepareOneExport(Viewer) {
     }
   }
 
+  // Thumbnails rendered for a model from this device ("Generate
+  // thumbnails"): its main one the preview, and the views it has; the rest
+  // rendered now.
+  const kept = localThumbnails();
   let preview = null;
   try {
-    files[PREVIEW_PATH] = await previewImage(await captureViewPng(Viewer));
+    files[PREVIEW_PATH] = await previewImage(kept.get("side45") || await captureViewPng(Viewer));
     preview = PREVIEW_PATH;
   } catch (error) {
     problems.push(`no preview image (${error.message})`);
@@ -348,7 +352,10 @@ export async function prepareOneExport(Viewer) {
 
   let views = null;
   try {
-    const captures = await captureViewsPng(Viewer, ONE_VIEWS);
+    const missing = ONE_VIEWS.filter((view) => !kept.has(view));
+    const rendered = missing.length ? await captureViewsPng(Viewer, missing) : [];
+    const byView = new Map([...kept, ...rendered.map(({ view, blob }) => [view, blob])]);
+    const captures = ONE_VIEWS.map((view) => ({ view, blob: byView.get(view) }));
     views = {};
     for (const { view, blob } of captures) {
       const data = await previewImage(blob, VIEW_WIDTH);
