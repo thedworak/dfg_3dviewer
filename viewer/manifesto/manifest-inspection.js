@@ -124,6 +124,7 @@ export const MANIFEST_FEATURES = [
   { id: "compare", label: "Comparison view", count: (m) => has(block(m).compare) },
   { id: "photos", label: "Historical photos", count: (m) => length(block(m).photos) },
   { id: "image", label: "Image tools", count: (m) => has(block(m).image) },
+  { id: "volume", label: "Volume rendering", count: (m) => has(block(m).volume) },
   { id: "audio", label: "Audio view and playback", count: (m) => has(block(m).audio) },
   {
     id: "sounds",
@@ -514,6 +515,23 @@ const AIM3D_BLOCK = obj({
     falseColor: leaf(oneOf(["none", "inferno", "viridis", "turbo"])),
     compare: BOOL,
     split: leaf(number({ min: 0, max: 1 })),
+  })),
+  volume: tag("volume", obj({
+    seriesIndex: leaf(number({ min: 0, integer: true })),
+    mode: leaf(oneOf(["mip", "dvr", "iso"])),
+    isoChannel: leaf(number({ min: 0, max: 3, integer: true })),
+    iso: leaf(number({ min: 0, max: 1 })),
+    density: leaf(number({ above: 0 })),
+    brightness: leaf(number({ above: 0 })),
+    sampling: leaf(number({ above: 0, max: 8 })),
+    channels: arr(obj({
+      on: BOOL,
+      color: COLOR,
+      auto: BOOL,
+      low: leaf(number({ min: 0, max: 1 })),
+      high: leaf(number({ min: 0, max: 1 })),
+      window: STRING,
+    })),
   })),
   audio: tag("audio", obj({
     frequencyScale: leaf(oneOf(["log", "linear"])),

@@ -4794,6 +4794,132 @@ function shownVolume(page) {
   });
 }
 
+// A large volume's detail (volume-zarr.js): the root's volumeDetail and the
+// shader's detail box.
+function volumeDetail(page) {
+  return page.evaluate(() => {
+    // The shown root (a copy of its userData may sit elsewhere in the scene).
+    const root = window.Viewer.mainObject?.[0];
+    let mesh = null;
+    root?.traverse?.((object) => {
+      if (!mesh && object.material?.uniforms?.uHasDetail) mesh = object;
+    });
+    const u = mesh?.material.uniforms;
+    return root && {
+      ...root.userData.volumeDetail,
+      shader: u && { on: u.uHasDetail.value, min: u.uDetailMin.value.toArray(), max: u.uDetailMax.value.toArray(), dims: u.uDetailDims.value.toArray() },
+    };
+  });
+}
+
+// The camera to a point and the orbit target onto another (world).
+async function lookAt(page, position, target) {
+  await page.evaluate(([position, target]) => {
+    window.Viewer.controls.target.fromArray(target);
+    window.Viewer.camera.position.fromArray(position);
+    window.Viewer.camera.lookAt(window.Viewer.controls.target);
+    window.Viewer.camera.updateMatrixWorld();
+    window.Viewer.controls.update?.();
+  }, [position, target]);
+}
+
+// Ray marching in software (the tests' browser) takes the page's time:
+// a small canvas, a step every other voxel.
+async function cheapVolume(page) {
+  await page.evaluate(() => window.Viewer.updateVolumeSettings?.((settings) => { settings.sampling = 0.5; }));
+}
+
+test('OME-Zarr: a converted stack shows its overview, and reads the part in view at full resolution as the camera comes close', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 400, height: 300 });
+  const chunks = [];
+  page.on('request', (request) => {
+    if (request.url().includes('core.ome.zarr/')) chunks.push(new URL(request.url()).pathname.split('core.ome.zarr/')[1]);
+  });
+  await openViewer(page, '/examples/volumes/volume/drill-core.dfgvol');
+  await waitForModel(page, 60_000);
+  // Until then the opening view still moves the camera.
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 120_000 });
+  await expect.poll(() => page.evaluate(() => Boolean(window.Viewer.volumeState?.api))).toBe(true);
+  await cheapVolume(page);
+  // The overview: a quarter as fine across as the scan.
+  expect(await shownVolume(page)).toMatchObject({ dims: [256, 256, 256], voxelSize: [40, 40, 10], unit: 'µm' });
+  await expect.poll(() => volumeDetail(page).then((d) => d?.levels)).toBe(5);
+  // Seen whole: no detail - nothing finer fits the view.
+  await page.waitForTimeout(1500);
+  let detail = await volumeDetail(page);
+  expect(detail.level).toBeNull();
+  expect(detail.shader.on).toBe(0);
+  expect(chunks.filter((path) => !path.includes('.z'))).toEqual([]);
+
+  // Close to the side of the core (its box: 10240 × 2560 × 10240 µm round
+  // (0, 1280, 0)): every voxel of the part in view.
+  await lookAt(page, [5128, 1280, -4777], [3372, 1280, -3141]);
+  await expect.poll(async () => {
+    const d = await volumeDetail(page);
+    return d.level === 0 && !d.loading;
+  }, { timeout: 240_000 }).toBe(true);
+  detail = await volumeDetail(page);
+  expect(detail.voxelSize).toEqual([10, 10, 10]);
+  expect(detail.failed).toBeNull();
+  expect(detail.shader.on).toBe(1);
+  expect(detail.shader.dims).toEqual(detail.dims);
+  // Whole chunks of level 0, only those of the part in view.
+  for (const axis of [0, 1, 2]) {
+    expect(detail.dims[axis] % 64).toBe(0);
+    expect(detail.dims[axis]).toBeLessThanOrEqual(448);
+    expect(detail.region.max[axis]).toBeGreaterThan(detail.region.min[axis]);
+  }
+  expect(detail.region.min[0]).toBeGreaterThan(0.4);
+  const read = chunks.filter((path) => path.startsWith('0/') && !path.includes('.z'));
+  expect(read.length).toBe(detail.chunks);
+  expect(read.length).toBeLessThan(4 * 16 * 16);
+
+  // Far again: the overview alone.
+  await lookAt(page, [-8095, 5327, 16190], [0, 1280, 0]);
+  await expect.poll(() => volumeDetail(page).then((d) => d.shader.on), { timeout: 60_000 }).toBe(0);
+});
+
+test('OME-Zarr by its address: the coarsest level within 512 voxels drawn whole, the file\'s scale and channels', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 400, height: 300 });
+  // The folder's address, with its "/".
+  await openViewer(page, '/examples/volumes/volume/drill-core/core.ome.zarr/');
+  await waitForModel(page, 60_000);
+  expect(await shownVolume(page)).toMatchObject({ name: 'Core', dims: [512, 512, 128], voxelSize: [20, 20, 20], unit: 'µm' });
+  const detail = await volumeDetail(page);
+  expect(detail.levels).toBe(5);
+  const channel = await page.evaluate(() => {
+    let found = null;
+    window.viewer.scene.traverse((object) => { if (!found && object.userData?.volume?.channels) found = object.userData.volume.channels[0]; });
+    return found;
+  });
+  // The file's own label; its threshold (explora4d) as the isosurface's start.
+  expect(channel).toMatchObject({ name: 'X-ray density', on: true });
+});
+
+test('AIM3D manifest of a volume: its rendering (AIM3DViewer.volume), the section and the tour, written back out', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 400, height: 300 });
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await page.evaluate(async () => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.setupManifesto('./manifests/volumes-aim3d-drill-core.json', 'url');
+  });
+  await waitForModel(page, 60_000);
+  await expect.poll(() => page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((object) => { if (!mesh && object.material?.uniforms?.uHasDetail) mesh = object; });
+    const u = mesh?.material.uniforms;
+    return u && { mode: u.uMode.value, iso: Math.round(u.uIso.value * 100) / 100, sampling: u.uSampling.value, clip: u.uClipCount.value };
+  }), { timeout: 30_000 }).toEqual({ mode: 2, iso: 0.3, sampling: 1.5, clip: 1 });
+  expect(await page.evaluate(() => window.Viewer.getTourSteps().length)).toBe(4);
+  const written = await page.evaluate(() => window.Viewer.build3IFManifest().AIM3DViewer.volume);
+  expect(written).toMatchObject({ mode: 'iso', iso: 0.3, sampling: 1.5, brightness: 1.1, seriesIndex: 0 });
+  expect(written.channels[0]).toMatchObject({ on: true });
+});
+
 test('volumes in a .zip by URL: opened in the browser when the repository has no conversion of it', async ({ page }) => {
   test.setTimeout(120_000);
   const cases = [
@@ -6938,7 +7064,7 @@ test('example manifests: one folded group per model, its manifests named by what
   });
   const panel = page.locator('#examplesPanel');
   const groups = panel.locator('details.examples-panel-group');
-  await expect(groups.locator('summary > span:first-child')).toHaveText(['Pagoda (own model)', 'Tempietto', 'Wolpa Synagogue', 'ExPlora4D showcase', 'Angel (Gaussian splats)', 'Sounds', 'Images (2D)']);
+  await expect(groups.locator('summary > span:first-child')).toHaveText(['Pagoda (own model)', 'Tempietto', 'Wolpa Synagogue', 'ExPlora4D showcase', 'Angel (Gaussian splats)', 'Sounds', 'Images (2D)', 'Volumes (CT, microscopy)']);
   await expect(panel.locator('details[data-group="aim3d:showcase"] .examples-panel-count')).toHaveText('15');
   // Folded at first; open, only the variants under the model's name.
   const wolpa = panel.locator('details[data-group="aim3d:wolpa"]');
@@ -8255,13 +8381,18 @@ test('page header: the scenes button comes first, pulses until opened, opens and
   await expect(button.locator('.browse-manifests-label')).toHaveText('4D scenes');
   expect(await page.evaluate(() => document.querySelector('#example-model-picker > button')?.id)).toBe('browseManifestsButton');
   await expect(button).toHaveClass(/scenes-pulse/);
+  // An arrow says it opens a list, turned while the list is open.
+  await expect(button.locator('.browse-manifests-chevron')).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
   await button.click();
   await expect(button).not.toHaveClass(/scenes-pulse/);
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
   expect(await page.evaluate(() => localStorage.getItem('dfg3dviewer-scenes-seen'))).toBe('1');
   await expect(page.locator('#examplesPanel')).toBeVisible();
   await expect(page.locator('#examplesPanel .feature-icons').first()).toBeAttached({ timeout: 20_000 });
   await button.click();
   await expect(page.locator('#examplesPanel')).toBeHidden();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('page header: the model list names the model or scene on screen instead of "Other model"', async ({ page }) => {

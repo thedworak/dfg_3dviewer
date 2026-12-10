@@ -4,6 +4,21 @@ import { getViewerSideStack } from "../ui/side-stack.js";
 import { attachToolPanelChrome, isToolPanelMinimized, PANEL_ICONS, isPhoneLayout, setToolPanelMinimized } from "../ui/tool-panel-chrome.js";
 import { toastHelper } from "../viewer-utils.js";
 
+const VOLUME_KEYS = ["mode", "isoChannel", "iso", "density", "brightness", "sampling"];
+const VOLUME_MODES = ["mip", "dvr", "iso"];
+
+// Of `value`, the keys `like` has, with values of the same kind.
+function sameKind(value, like) {
+  const result = {};
+  if (!value || typeof value !== "object") return result;
+  Object.keys(like).forEach((key) => {
+    const given = value[key];
+    if (typeof given !== typeof like[key] || given === null) return;
+    if (typeof given === "number" ? Number.isFinite(given) : typeof given === "boolean" || (typeof given === "string" && given.length <= 200)) result[key] = given;
+  });
+  return result;
+}
+
 // Volume display controls, shown when the loaded model is a volume (image
 // stacks converted by the worker, drawn by volume.js):
 //
@@ -74,6 +89,9 @@ export function attachVolumePanel(Viewer) {
         state.api = api;
         Viewer.createVolumePanel();
         Viewer.updateEditorToolbarState?.();
+        // A manifest's settings that came first.
+        if (state.pending) Viewer.apply3IFManifestVolume(state.pending);
+        state.pending = null;
       });
       return true;
     },
@@ -123,6 +141,52 @@ export function attachVolumePanel(Viewer) {
       state.api.applyVolumeSettings(state.root);
       if (rebuild) Viewer.buildVolumePanelBody();
       else Viewer.syncVolumePanel();
+    },
+
+    // ---- manifests (AIM3DViewer.volume) and shared sessions ----
+
+    // The stack shown and its rendering: the mode, the isosurface, density,
+    // brightness, sampling and each channel's on, colour and window.
+    getVolumeForExport() {
+      const settings = Viewer.volumeState?.api ? Viewer.volumeState.mesh.userData.volume : null;
+      if (!settings) return undefined;
+      const round = (value) => (typeof value === "number" ? Math.round(value * 1e5) / 1e5 : value);
+      return {
+        seriesIndex: settings.seriesIndex,
+        ...Object.fromEntries(VOLUME_KEYS.map((key) => [key, round(settings[key])])),
+        channels: (settings.channels || []).map(({ name: _name, ...channel }) => (
+          Object.fromEntries(Object.entries(channel).map(([key, value]) => [key, round(value)]))
+        )),
+      };
+    },
+
+    // Over the volume's settings: those given, each of the kind it has
+    // (from a manifest or another viewer); another stack first when named.
+    apply3IFManifestVolume(value) {
+      const state = Viewer.volumeState;
+      if (!state || !value || typeof value !== "object") return false;
+      if (!state.api) {
+        state.pending = value;
+        return true;
+      }
+      const merge = (settings) => {
+        const { mode, ...numbers } = sameKind(value, Object.fromEntries(VOLUME_KEYS.map((key) => [key, settings[key]])));
+        Object.assign(settings, numbers, VOLUME_MODES.includes(mode) ? { mode } : {});
+        (Array.isArray(value.channels) ? value.channels : []).forEach((channel, index) => {
+          const own = settings.channels?.[index];
+          if (!own) return;
+          const { name: _name, ...like } = own;
+          const given = sameKind(channel, like);
+          if (given.color !== undefined && !/^#[0-9a-f]{6}$/i.test(given.color)) delete given.color;
+          Object.assign(own, given);
+        });
+      };
+      const apply = () => Viewer.volumeState === state && Viewer.updateVolumeSettings(merge, { rebuild: true });
+      const index = value.seriesIndex;
+      if (Number.isInteger(index) && index >= 0 && index !== state.mesh.userData.volume.seriesIndex) {
+        Promise.resolve(Viewer.showVolumeSeries(index)).then(apply);
+      } else apply();
+      return true;
     },
 
     async showVolumeSeries(index) {

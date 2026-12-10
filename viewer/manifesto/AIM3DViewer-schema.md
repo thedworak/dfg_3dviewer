@@ -7,7 +7,7 @@ The machine-readable schema lives in [AIM3DViewer-schema.json](./AIM3DViewer-sch
 ```json
 {
   "AIM3DViewer": {
-    "version": "1.3",
+    "version": "1.4",
     "generatedAt": "2026-08-11T12:00:00.000Z",
     "camera": {},
     "viewer": {},
@@ -26,7 +26,7 @@ The runtime currently reads and writes the following fields.
 
 ## `AIM3DViewer.version`
 
-The version of the manifest format, `"MAJOR.MINOR"` (now `"1.3"`:
+The version of the manifest format, `"MAJOR.MINOR"` (now `"1.4"`:
 `AIM3D_MANIFEST_VERSION` in [manifest-version.js](./manifest-version.js)).
 A manifest is written with the version of the viewer that writes it (the
 viewer's export, the Blender add-on, `scripts/build-showcase-examples.mjs`).
@@ -52,6 +52,7 @@ reloading the page, or, in an app build, the app's store page.
 | 1.1 | `camera.aspect`, `camera.orientation`, `measurements` |
 | 1.2 | `sounds` (with `sounds.acoustics`), `image`, `audio`; an annotation's `AIM3DViewer.audio` (narration); a scene showing a `Sound` or an `Image` |
 | 1.3 | `data` (live data: a table that drives the model) |
+| 1.4 | `volume` (a volume's rendering) |
 
 ## `AIM3DViewer.camera`
 
@@ -836,6 +837,36 @@ only the settings that are not the defaults:
   `channelMode`, `filter` (`{ type, frequency, q }`), `compressor`,
   `reverb` (`room`, `hall`, `church`) and `reverbMix`. The sound starts
   with a click (browsers allow sound only after one).
+
+## `AIM3DViewer.volume`
+
+How a volume (a CT, MRI or microscope stack; `.dfgvol`, an OME-Zarr or a
+stack read in the browser) is drawn - the settings of the Volume window:
+
+```json
+{
+  "volume": {
+    "mode": "iso",
+    "iso": 0.3,
+    "brightness": 1.1,
+    "sampling": 1.5,
+    "channels": [{ "on": true, "color": "#1f5fff", "low": 0.1, "high": 1 }]
+  }
+}
+```
+
+- `seriesIndex`: the stack shown, of a file with several (from 0)
+- `mode`: `mip` (maximum intensity), `dvr` (translucent), `iso` (surface)
+- `isoChannel` (from 0) and `iso` (0..1): the surface's channel and threshold
+- `density`, `brightness` (both above 0), `sampling` (steps per voxel)
+- `channels`: per channel, in the file's order - `on`, `color` (`#rrggbb`),
+  `auto` (white on a dark background, blue on a light one), `low` and `high`
+  (its window, 0..1), `window` (one of the file's own windows, e.g.
+  `file-0`)
+
+Any key may be left out; the others keep what the file gives. The section
+planes are `viewer.clipping`; a large stack's detail (its OME-Zarr pyramid)
+is read as the camera comes close, with nothing to set.
 
 ## `AIM3DViewer.thumbnails`
 

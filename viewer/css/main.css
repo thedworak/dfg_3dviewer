@@ -2841,7 +2841,8 @@ body.viewer-app #viewer-account-bar:not(:has(button:not([hidden]))) {
     padding: 0;
   }
 
-  #browseManifestsButton .browse-manifests-label {
+  #browseManifestsButton .browse-manifests-label,
+  #browseManifestsButton .browse-manifests-chevron {
     display: none;
   }
 }

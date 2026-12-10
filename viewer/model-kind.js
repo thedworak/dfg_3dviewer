@@ -33,6 +33,8 @@ const EXTENSION_KINDS = {
   sog: "splats",
   rad: "splats",
   dfgvol: "volume",
+  zarr: "volume",
+  zattrs: "volume",
   lif: "volume",
   tif: "volume",
   tiff: "volume",

@@ -484,6 +484,15 @@ The viewer's suggested scene (Look > Suggested scene, `docs/ai.md`) puts the sun
 
 Microscope, CT and MRI image stacks become volumes the viewer draws by ray marching. `worker/volumes.py` holds what the converters share (reduction, 8-bit mapping, the manifest and thumbnail below); `worker/lif.py`, `worker/tiff_stack.py`, `worker/raw_volume.py` and `worker/dicom_series.py` read the formats. Small synthetic samples of every format are in `viewer/examples/volumes/` (`scripts/generate-volume-samples.py`).
 
+#### Full resolution: OME-Zarr
+
+A stack with an axis longer than `WORKER_VOLUME_MAX_SIZE` loses detail in the 8-bit overview the viewer opens. Every converter above also writes it whole, as an OME-Zarr pyramid next to the overview (`worker/ome_zarr.py`), and the viewer reads from it the part in view at the detail the zoom needs (`viewer/volume-zarr.js`):
+
+- `volume/<name>/<stack>.ome.zarr/` - OME-NGFF 0.4 (Zarr version 2): axes c, z, y, x with a scale per level in µm (or none for voxels), `omero` (channel names, colours), `explora4d` (each channel's value range and threshold); level 0 every voxel of the source, each next level the 2×2×2 means of the one before, down to one chunk; chunks of 64³ voxels of one channel, uint8 with the overview's mapping, zlib-compressed. Written in one pass over the source, 64 planes at a time.
+- The stack's entry in the `.dfgvol` names it: `"multiscale": {"path", "dims", "levels", "chunk"}`.
+- `WORKER_VOLUME_ZARR=0` writes none; `WORKER_VOLUME_ZARR_MAX_SIZE` (default 8192) caps level 0's longest axis (longer stacks are reduced by an integer factor first).
+- Another viewer (napari, vizarr, Neuroglancer...) opens the folder as an ordinary OME-Zarr.
+
 #### Leica LIF
 
 `worker/lif.py` reads Leica `.lif` files (LAS X / LAS AF projects) with numpy alone - no Bio-Formats or Java. A `.lif` holds a tree of series; every Z stack among them (X, Y, Z, one or more channels) becomes a volume the viewer draws by ray marching (`viewer/volume.js`, settings in its volume panel: maximum intensity, translucent or surface rendering, per-channel colour and window):

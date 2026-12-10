@@ -3129,6 +3129,8 @@ export const Viewer = {
     if (core.autoPath !== '') {
       core.autoPath = Viewer.normalizeFileUrl(core.autoPath);
       core.autoPath = Viewer.normalizeArchiveModelPath(core.autoPath);
+      // An OME-Zarr's folder (…/scan.ome.zarr/): named by the folder.
+      core.autoPath = core.autoPath.replace(/(\.zarr)\/+(?=$|[?#])/i, "$1");
       // The model's address follows the model opened (another example, a
       // repository model, a remembered one): the scene manifest, the .one4d
       // export, the units and the validation are of it. Not where the page's
@@ -4680,7 +4682,9 @@ export const Viewer = {
         // pulsing until the scenes have been opened once (scenes-hint.js).
         if (browseManifestsButton) {
           const browseManifestsLabel = t("menu.openExampleManifests", "4D scenes");
-          browseManifestsButton.innerHTML = '<span class="browse-manifests-icon" aria-hidden="true"></span><span class="browse-manifests-label"></span>';
+          browseManifestsButton.innerHTML = '<span class="browse-manifests-icon" aria-hidden="true"></span><span class="browse-manifests-label"></span><span class="browse-manifests-chevron" aria-hidden="true"></span>';
+          browseManifestsButton.setAttribute("aria-haspopup", "dialog");
+          browseManifestsButton.setAttribute("aria-expanded", "false");
           browseManifestsButton.querySelector(".browse-manifests-label").textContent = browseManifestsLabel;
           browseManifestsButton.setAttribute("aria-label", browseManifestsLabel);
           browseManifestsButton.setAttribute("title", browseManifestsLabel);

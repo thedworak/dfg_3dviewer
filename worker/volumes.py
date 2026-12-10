@@ -19,6 +19,9 @@ Output, next to the upload:
                                    channel, each z y x (x fastest)
   views/<name>_side45.png          thumbnail: maximum intensity projection
                                    of the first stack (write_preview())
+  volume/<name>/<series>.ome.zarr/ a stack the overview reduced, at full
+                                   resolution: an OME-Zarr pyramid
+                                   (ome_zarr.py), the series' "multiscale"
 
 Manifest:
   {"format": "dfg-volume", "version": 1, "source": "<upload name>",
@@ -28,7 +31,10 @@ Manifest:
                "frames": n, "data": "<name>/<series>.u8.gz",
                "channels": [{"name", "color": "#rrggbb", "range": [lo, hi],
                              "bits", "threshold"}],
-               "acquisition": {...}}],
+               "acquisition": {...},
+               "multiscale": {"path": "<name>/<series>.ome.zarr",
+                              "dims": [nx, ny, nz] of level 0,
+                              "levels": n, "chunk": 64}}],
    "skipped": [{"name", "path", "reason"}]}
 
 "threshold" is a channel's Otsu threshold on its 8-bit values (0..1), the
@@ -140,8 +146,13 @@ def to_bytes(values, high_percentile=HIGH_PERCENTILE):
     low, high = (float(v) for v in np.nanpercentile(sample, [LOW_PERCENTILE, high_percentile]))
     if high <= low:
         high = low + 1.0
-    scaled = np.clip(np.nan_to_num((values - low) * (255.0 / (high - low)), nan=0.0), 0, 255)
-    return np.round(scaled).astype(np.uint8), [round(low, 3), round(high, 3)]
+    return map_to_uint8(values, low, high), [round(low, 3), round(high, 3)]
+
+
+def map_to_uint8(values, low, high):
+    """values between low and high as 0..255, NaN as 0."""
+    scaled = np.clip(np.nan_to_num((np.asarray(values, dtype=np.float32) - low) * (255.0 / (high - low)), nan=0.0), 0, 255)
+    return np.round(scaled).astype(np.uint8)
 
 
 def otsu(voxels):
@@ -234,6 +245,7 @@ class ManifestWriter:
                 file.write(np.ascontiguousarray(voxels).tobytes())
         partial.replace(data_file)
         oz, oy, ox = planes[0].shape
+        multiscale = self._pyramid(name, series_id, views, channels, voxel_size, unit)
         self.result["series"].append({
             "id": series_id,
             "name": name,
@@ -247,12 +259,40 @@ class ManifestWriter:
             "data": f"{self.data_dir.name}/{data_file.name}",
             "channels": channels,
             "acquisition": acquisition or {},
+            **({"multiscale": multiscale} if multiscale else {}),
         })
         print(
             f"{self.log_prefix} {self.label} {path}: {[nx, ny, nz]} -> {[ox, oy, oz]}, "
             f"{len(channels)} channel(s), {data_file.stat().st_size} bytes",
             file=sys.stderr,
         )
+
+    def _pyramid(self, name, series_id, views, channels, voxel_size, unit):
+        """The full-resolution OME-Zarr of a stack the overview reduced
+        (ome_zarr.py), or None. Its "path" is relative to the manifest."""
+        import ome_zarr
+
+        shape = tuple(views[0].shape)
+        if not ome_zarr.wanted(shape, self.max_size):
+            return None
+        ranges = [channel["range"] for channel in channels]
+
+        def to_uint8(channel, values):
+            low, high = ranges[channel]
+            return map_to_uint8(values, low, high)
+
+        target = self.data_dir / f"{series_id}{ome_zarr.SUFFIX}"
+        try:
+            written = ome_zarr.write_pyramid(
+                target, name, views, channels, voxel_size, unit, reduction(shape, ome_zarr.MAX_SIZE), to_uint8,
+            )
+        except OSError as exc:
+            # The overview is shown all the same.
+            print(f"{self.log_prefix} {self.label} {name}: no OME-Zarr ({exc})", file=sys.stderr)
+            return None
+        written["path"] = f"{self.data_dir.name}/{written['path']}"
+        print(f"{self.log_prefix} {self.label} {name}: OME-Zarr {written['dims']}, {written['levels']} levels", file=sys.stderr)
+        return written
 
     def finish(self):
         """Writes the manifest; raises VolumeError when no stack was added."""

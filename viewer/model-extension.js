@@ -2,10 +2,14 @@
 // "nii" for a gzipped NIfTI volume (.nii.gz), which is not an archive. DICOM
 // files often have no extension at all: isDicomFile() tells them by content.
 
-const DOUBLE_EXTENSIONS = [[".nii.gz", "nii"]];
+// An OME-Zarr is a folder: …/scan.ome.zarr, "zarr" (its .zattrs: "zattrs").
+const DOUBLE_EXTENSIONS = [[".nii.gz", "nii"], [".ome.zarr", "zarr"]];
+
+// A folder's address may end in "/" (…/scan.ome.zarr/).
+const withoutFolderSlash = (name) => String(name || "").replace(/\.zarr\/+(?=$|[?#])/i, ".zarr");
 
 export function modelExtension(name) {
-  const clean = String(name || "").split(/[?#]/)[0].split("/").pop().toLowerCase();
+  const clean = withoutFolderSlash(name).split(/[?#]/)[0].split("/").pop().toLowerCase();
   const double = DOUBLE_EXTENSIONS.find(([suffix]) => clean.endsWith(suffix));
   if (double) return double[1];
   const at = clean.lastIndexOf(".");
@@ -14,7 +18,7 @@ export function modelExtension(name) {
 
 // The name without its extension (brain.nii.gz -> brain).
 export function modelBasename(name) {
-  const clean = String(name || "").split("/").pop();
+  const clean = withoutFolderSlash(name).split("/").pop();
   const double = DOUBLE_EXTENSIONS.find(([suffix]) => clean.toLowerCase().endsWith(suffix));
   if (double) return clean.slice(0, -double[0].length);
   const at = clean.lastIndexOf(".");

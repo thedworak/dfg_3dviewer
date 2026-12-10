@@ -1791,6 +1791,8 @@ export function attachAnnotations(Viewer) {
           // and playback (editor/audio-panel.js).
           image: this.getImageForExport?.(),
           audio: this.getAudioForExport?.(),
+          // A volume's rendering (editor/volume-panel.js).
+          volume: this.getVolumeForExport?.(),
 
           // Sound sources in the scene (editor/scene-sounds.js).
           sounds: this.getSoundsForExport?.(),
@@ -2504,6 +2506,7 @@ export function attachAnnotations(Viewer) {
         const appliedSounds = want("sounds") && this.apply3IFManifestSounds?.(aim3dConfig.sounds) === true;
         const appliedLiveData = want("data") && this.apply3IFManifestLiveData?.(aim3dConfig.data) === true;
         const appliedImage = want("image") && this.apply3IFManifestImage?.(aim3dConfig.image) === true;
+        const appliedVolume = want("volume") && this.apply3IFManifestVolume?.(aim3dConfig.volume) === true;
         const appliedAudio = want("audio") && this.apply3IFManifestAudio?.(aim3dConfig.audio) === true;
         const appliedSceneSuggest = want("sceneSuggest") && this.apply3IFManifestSceneSuggest?.(aim3dConfig.sceneSuggest) === true;
         const appliedMaterials = want("materials") && this.apply3IFManifestMaterials?.(aim3dConfig.materials) === true;
@@ -2530,6 +2533,7 @@ export function attachAnnotations(Viewer) {
           appliedSounds,
           appliedLiveData,
           appliedImage,
+          appliedVolume,
           appliedAudio,
           appliedSceneSuggest,
           appliedMaterials,

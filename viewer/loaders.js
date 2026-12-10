@@ -1309,7 +1309,10 @@ export async function loadModel() {
       case "xtekct":
       case "lsm":
       case "dcm":
-      case "dicom": {
+      case "dicom":
+      case "zarr":
+      case "zattrs": {
+        // An OME-Zarr by its address (volume-zarr.js) the same way.
         // Image stacks opened without the worker: read in the browser, a
         // stack at a time (lif-reader.js, tiff-reader.js,
         // raw-volume-reader.js) - from the File when dropped, else by HTTP

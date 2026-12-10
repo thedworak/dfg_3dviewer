@@ -1,0 +1,56 @@
+{
+ "format": "dfg-volume",
+ "version": 1,
+ "source": "drill-core.ome.tif",
+ "series": [
+  {
+   "id": "core",
+   "name": "Core",
+   "path": "/",
+   "dims": [
+    256,
+    256,
+    256
+   ],
+   "sourceDims": [
+    1024,
+    1024,
+    256
+   ],
+   "voxelSize": [
+    40.0,
+    40.0,
+    10.0
+   ],
+   "unit": "µm",
+   "frames": 1,
+   "data": "drill-core/core.u8.gz",
+   "channels": [
+    {
+     "name": "X-ray density",
+     "color": "#ffffff",
+     "bits": 8,
+     "range": [
+      0.0,
+      170.0
+     ],
+     "threshold": 0.4235
+    }
+   ],
+   "acquisition": {
+    "note": "synthetic micro-CT (scripts/build-volume-zarr-sample.py)"
+   },
+   "multiscale": {
+    "path": "drill-core/core.ome.zarr",
+    "dims": [
+     1024,
+     1024,
+     256
+    ],
+    "levels": 5,
+    "chunk": 64
+   }
+  }
+ ],
+ "skipped": []
+}

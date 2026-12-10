@@ -10,11 +10,8 @@ const round = (value, step = 1e3) => Math.round(value * step) / step;
 const number = (value) => typeof value === "number" && Number.isFinite(value);
 const triple = (value) => (Array.isArray(value) && value.length === 3 && value.every(number) ? value : null);
 const text = (value, length = 200) => (typeof value === "string" ? value.slice(0, length) : "");
-const COLOR = /^#[0-9a-f]{6}$/i;
 
 const AUDIO_PLAYBACK = { volume: 1, rate: 1, preservePitch: true, loop: false, region: null, channelMode: "stereo", filter: { type: "off" }, compressor: false, reverb: "off" };
-const VOLUME_KEYS = ["mode", "isoChannel", "iso", "density", "brightness", "sampling"];
-const VOLUME_MODES = ["mip", "dvr", "iso"];
 const POINT_SHAPES = ["square", "round", "sphere"];
 
 // Of `value`, the keys `like` has, with values of the same kind.
@@ -172,37 +169,13 @@ export function liveSessionParts(Viewer) {
     },
 
     // A volume's rendering (editor/volume-panel.js): the stack, the mode,
-    // the channels.
+    // the channels - as a manifest's AIM3DViewer.volume.
     volume: {
       read() {
-        const settings = Viewer.volumeState?.api ? Viewer.volumeState.mesh.userData.volume : null;
-        if (!settings) return undefined;
-        return {
-          seriesIndex: settings.seriesIndex,
-          ...Object.fromEntries(VOLUME_KEYS.map((key) => [key, number(settings[key]) ? round(settings[key], 1e5) : settings[key]])),
-          channels: (settings.channels || []).map(({ name: _name, ...channel }) => channel),
-        };
+        return Viewer.getVolumeForExport?.();
       },
       show(value) {
-        const state = Viewer.volumeState;
-        if (!state?.api || !value || typeof value !== "object") return;
-        const merge = (settings) => {
-          const { mode, ...numbers } = sameKind(value, Object.fromEntries(VOLUME_KEYS.map((key) => [key, settings[key]])));
-          Object.assign(settings, numbers, VOLUME_MODES.includes(mode) ? { mode } : {});
-          (Array.isArray(value.channels) ? value.channels : []).forEach((channel, index) => {
-            const own = settings.channels?.[index];
-            if (!own) return;
-            const { name: _name, ...like } = own;
-            const given = sameKind(channel, like);
-            if (given.color !== undefined && !COLOR.test(given.color)) delete given.color;
-            Object.assign(own, given);
-          });
-        };
-        const apply = () => Viewer.volumeState === state && Viewer.updateVolumeSettings(merge, { rebuild: true });
-        const index = value.seriesIndex;
-        if (Number.isInteger(index) && index >= 0 && index !== state.mesh.userData.volume.seriesIndex) {
-          Promise.resolve(Viewer.showVolumeSeries(index)).then(apply);
-        } else apply();
+        Viewer.apply3IFManifestVolume?.(value);
       },
     },
   };

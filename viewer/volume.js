@@ -1,4 +1,5 @@
 import THREE from "./init.js";
+import { core } from "./core.js";
 import { isLightBackground } from "./background-luminance.js";
 
 // Volumes: microscope image stacks (Leica .lif, converted by the worker -
@@ -38,7 +39,7 @@ import { isLightBackground } from "./background-luminance.js";
 
 export const MAX_CHANNELS = 4;
 export const VOLUME_MODES = ["mip", "dvr", "iso"];
-const MAX_STEPS = 1536;
+const MAX_STEPS = 2048;
 // One per world axis (editor/clipping.js).
 const MAX_CLIP_PLANES = 3;
 const DEFAULT_DENSITY = 0.01;
@@ -48,6 +49,8 @@ const textures = new WeakMap();
 // A file opened directly (lif-reader.js, tiff-reader.js), by mesh: reads its
 // stacks itself.
 const directReaders = new WeakMap();
+// The detail read from a stack's OME-Zarr pyramid (volume-zarr.js), by mesh.
+const details = new WeakMap();
 
 async function gunzip(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -82,6 +85,16 @@ const fragmentShader = /* glsl */ `
   uniform sampler3D uVolume1;
   uniform sampler3D uVolume2;
   uniform sampler3D uVolume3;
+  // The detail of the part in view (volume-zarr.js): a finer texture per
+  // channel over the box uDetailMin..uDetailMax (texture coordinates).
+  uniform sampler3D uDetail0;
+  uniform sampler3D uDetail1;
+  uniform sampler3D uDetail2;
+  uniform sampler3D uDetail3;
+  uniform int uHasDetail;
+  uniform vec3 uDetailMin;
+  uniform vec3 uDetailMax;
+  uniform vec3 uDetailDims;
   uniform int uChannelCount;
   uniform vec3 uColor[${MAX_CHANNELS}];
   uniform vec2 uWindow[${MAX_CHANNELS}];
@@ -135,7 +148,18 @@ const fragmentShader = /* glsl */ `
     return clamp((value - w.x) / max(w.y - w.x, 1e-4), 0.0, 1.0) * uOn[channel];
   }
 
+  bool inDetail(vec3 p) {
+    return uHasDetail == 1 && all(greaterThanEqual(p, uDetailMin)) && all(lessThanEqual(p, uDetailMax));
+  }
+
   float raw(int channel, vec3 p) {
+    if (inDetail(p)) {
+      vec3 q = (p - uDetailMin) / (uDetailMax - uDetailMin);
+      if (channel == 0) return texture(uDetail0, q).r;
+      if (channel == 1) return texture(uDetail1, q).r;
+      if (channel == 2) return texture(uDetail2, q).r;
+      return texture(uDetail3, q).r;
+    }
     if (channel == 0) return texture(uVolume0, p).r;
     if (channel == 1) return texture(uVolume1, p).r;
     if (channel == 2) return texture(uVolume2, p).r;
@@ -144,11 +168,24 @@ const fragmentShader = /* glsl */ `
 
   vec4 sampleAll(vec3 p) {
     vec4 v = vec4(0.0);
+    if (inDetail(p)) {
+      vec3 q = (p - uDetailMin) / (uDetailMax - uDetailMin);
+      v.x = windowed(texture(uDetail0, q).r, 0);
+      if (uChannelCount > 1) v.y = windowed(texture(uDetail1, q).r, 1);
+      if (uChannelCount > 2) v.z = windowed(texture(uDetail2, q).r, 2);
+      if (uChannelCount > 3) v.w = windowed(texture(uDetail3, q).r, 3);
+      return v;
+    }
     v.x = windowed(texture(uVolume0, p).r, 0);
     if (uChannelCount > 1) v.y = windowed(texture(uVolume1, p).r, 1);
     if (uChannelCount > 2) v.z = windowed(texture(uVolume2, p).r, 2);
     if (uChannelCount > 3) v.w = windowed(texture(uVolume3, p).r, 3);
     return v;
+  }
+
+  // Voxels across the whole box at the resolution of point p.
+  vec3 dimsAt(vec3 p) {
+    return inDetail(p) ? uDetailDims / max(uDetailMax - uDetailMin, vec3(1e-6)) : uDims;
   }
 
   vec3 colorOf(vec4 v) {
@@ -166,16 +203,22 @@ const fragmentShader = /* glsl */ `
     bounds.x = max(bounds.x, 0.0);
     bounds = clipRay(vOrigin, direction, bounds);
     if (bounds.x > bounds.y) discard;
-    float stepSize = 1.0 / (length(direction * uDims) * uSampling);
+    // A step per voxel of the base (times the sampling), finer inside the
+    // detail; the opacity of a step is that of its length in base voxels.
+    float baseStep = 1.0 / (length(direction * uDims) * uSampling);
+    float baseVoxel = 1.0 / length(direction * uDims);
+    float detailStep = uHasDetail == 1 ? 1.0 / (length(direction * dimsAt(uDetailMin + 0.5 * (uDetailMax - uDetailMin))) * uSampling) : baseStep;
     float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    float t = bounds.x + stepSize * jitter;
+    float t = bounds.x + baseStep * jitter;
+    float stepSize = baseStep;
 
     if (uMode == 0) {
       vec4 peak = vec4(0.0);
       for (int i = 0; i < ${MAX_STEPS}; i++) {
         if (t > bounds.y) break;
-        peak = max(peak, sampleAll(vOrigin + direction * t + 0.5));
-        t += stepSize;
+        vec3 p = vOrigin + direction * t + 0.5;
+        peak = max(peak, sampleAll(p));
+        t += inDetail(p) ? detailStep : baseStep;
       }
       vec3 color = colorOf(peak) * uBrightness;
       float alpha = clamp(max(max(color.r, color.g), color.b), 0.0, 1.0);
@@ -188,11 +231,13 @@ const fragmentShader = /* glsl */ `
       vec4 sum = vec4(0.0);
       for (int i = 0; i < ${MAX_STEPS}; i++) {
         if (t > bounds.y || sum.a > 0.98) break;
-        vec4 v = sampleAll(vOrigin + direction * t + 0.5);
+        vec3 p = vOrigin + direction * t + 0.5;
+        vec4 v = sampleAll(p);
+        stepSize = inDetail(p) ? detailStep : baseStep;
         float strongest = max(max(v.x, v.y), max(v.z, v.w));
         if (strongest > 0.0) {
-          // Opacity per voxel, corrected for the step length.
-          float alpha = 1.0 - pow(1.0 - clamp(strongest * uDensity, 0.0, 0.999), 1.0 / uSampling);
+          // Opacity per base voxel, corrected for the step length.
+          float alpha = 1.0 - pow(1.0 - clamp(strongest * uDensity, 0.0, 0.999), stepSize / baseVoxel);
           vec3 color = colorOf(v) / strongest * uBrightness;
           sum.rgb += (1.0 - sum.a) * alpha * color;
           sum.a += (1.0 - sum.a) * alpha;
@@ -206,6 +251,7 @@ const fragmentShader = /* glsl */ `
 
     for (int i = 0; i < ${MAX_STEPS}; i++) {
       if (t > bounds.y) break;
+      stepSize = inDetail(vOrigin + direction * t + 0.5) ? detailStep : baseStep;
       float value = isoValue(vOrigin + direction * t + 0.5);
       if (value >= uIso && i > 0) {
         // The crossing, between the last step and this one.
@@ -216,7 +262,7 @@ const fragmentShader = /* glsl */ `
           if (isoValue(vOrigin + direction * m + 0.5) >= uIso) b = m; else a = m;
         }
         vec3 p = vOrigin + direction * b + 0.5;
-        vec3 d = 1.0 / uDims;
+        vec3 d = 1.0 / dimsAt(p);
         vec3 gradient = vec3(
           isoValue(p + vec3(d.x, 0.0, 0.0)) - isoValue(p - vec3(d.x, 0.0, 0.0)),
           isoValue(p + vec3(0.0, d.y, 0.0)) - isoValue(p - vec3(0.0, d.y, 0.0)),
@@ -249,6 +295,14 @@ function createMaterial() {
       uVolume1: { value: empty },
       uVolume2: { value: empty },
       uVolume3: { value: empty },
+      uDetail0: { value: empty },
+      uDetail1: { value: empty },
+      uDetail2: { value: empty },
+      uDetail3: { value: empty },
+      uHasDetail: { value: 0 },
+      uDetailMin: { value: new THREE.Vector3() },
+      uDetailMax: { value: new THREE.Vector3(1, 1, 1) },
+      uDetailDims: { value: new THREE.Vector3(1, 1, 1) },
       uChannelCount: { value: 1 },
       uColor: { value: Array.from({ length: MAX_CHANNELS }, () => new THREE.Color(0xffffff)) },
       uWindow: { value: Array.from({ length: MAX_CHANNELS }, () => new THREE.Vector2(0, 1)) },
@@ -459,7 +513,47 @@ export async function loadVolumeSeries(root, index, { onProgress } = {}) {
   root.userData.volumeSeries = { name: series.name, dims: series.dims, voxelSize: series.voxelSize, unit: series.unit || "µm" };
   applyVolumeSettings(root);
   watchBackground(root, mesh);
+  await attachDetail(root, mesh, series, direct);
   return series;
+}
+
+// A stack with a full-resolution pyramid (the worker's OME-Zarr, or an
+// OME-Zarr opened by its address): its detail follows the view. Published
+// as root.userData.volumeDetail { levels, level, region, dims, voxelSize,
+// chunks, loading, failed, updates }.
+async function attachDetail(root, mesh, series, direct) {
+  details.get(mesh)?.dispose();
+  details.delete(mesh);
+  const uniforms = mesh.material.uniforms;
+  uniforms.uHasDetail.value = 0;
+  delete root.userData.volumeDetail;
+  const multiscale = series.multiscale;
+  if (!multiscale) return;
+  const { OmeZarrSource, VolumeDetail } = await import("./volume-zarr.js");
+  let source = multiscale.source;
+  try {
+    if (!source) source = await OmeZarrSource.open(new URL(multiscale.path, mesh.userData.volume.url).href);
+  } catch (error) {
+    // The overview is shown all the same.
+    console.warn("Volume detail: the OME-Zarr pyramid could not be read", error);
+    root.userData.volumeDetail = { levels: 0, failed: error.message || String(error) };
+    return;
+  }
+  const [nx, ny, nz] = series.dims;
+  const [vx, vy, vz] = series.voxelSize;
+  const detail = new VolumeDetail(mesh, source, {
+    extent: [nx * vx, ny * vy, nz * vz],
+    baseVoxel: series.voxelSize,
+    channels: Math.min(series.channels.length, MAX_CHANNELS),
+    mappers: direct?.mappers || [],
+    isMainCamera: (camera) => camera === core.camera || Boolean(camera?.isArrayCamera),
+    focus: () => core.controls?.target || null,
+    onChange: () => globalThis.window?.Viewer?.syncVolumePanel?.(),
+  });
+  details.set(mesh, detail);
+  // The detail's own state, changed in place: the loader may copy the
+  // root's userData onto the object it shows.
+  root.userData.volumeDetail = detail.state;
 }
 
 function createVolumeRoot(manifest, url, name) {
@@ -468,7 +562,10 @@ function createVolumeRoot(manifest, url, name) {
   // Image planes flat, the stack's Z up.
   mesh.rotation.x = -Math.PI / 2;
   mesh.raycast = () => {};
-  mesh.onBeforeRender = () => clipVolumeRays(mesh);
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    clipVolumeRays(mesh);
+    details.get(mesh)?.onRender(camera);
+  };
   mesh.userData.isVolume = true;
   mesh.userData.volume = {
     url,
@@ -509,10 +606,16 @@ const DIRECT_READERS = {
   raw: async (source, fileName, siblings) => (await import("./raw-volume-reader.js")).openRawVolume(source, fileName, siblings),
   dicom: async (source, fileName, siblings) => (await import("./dicom-reader.js")).openDicom(source, fileName, siblings),
   slices: async (source, fileName, siblings) => (await import("./image-slices-reader.js")).openImageSlices(source, fileName, siblings),
+  // By its address only: a folder of files.
+  zarr: async (source, fileName) => {
+    if (!source.url) throw new Error("An OME-Zarr is opened by its address (…/name.ome.zarr), not as a file");
+    return (await import("./volume-zarr.js")).openOmeZarr(source.url, fileName);
+  },
 };
 const DIRECT_FORMATS = {
   lif: "lif", tif: "tiff", tiff: "tiff", nrrd: "raw", nhdr: "raw", nii: "raw", mha: "raw", mhd: "raw", mrc: "raw", rec: "raw", ccp4: "raw", vgi: "raw", xtekct: "raw", lsm: "tiff", dcm: "dicom", dicom: "dicom",
   png: "slices", jpg: "slices", jpeg: "slices", bmp: "slices",
+  zarr: "zarr", zattrs: "zarr",
 };
 export const DIRECT_VOLUME_EXTENSIONS = Object.keys(DIRECT_FORMATS);
 
@@ -530,6 +633,8 @@ export async function buildDirectVolumeModel(extension, source, { name = "Volume
 export function disposeVolume(mesh) {
   clearInterval(backgroundWatchers.get(mesh));
   backgroundWatchers.delete(mesh);
+  details.get(mesh)?.dispose();
+  details.delete(mesh);
   (textures.get(mesh) || []).forEach((texture) => texture.dispose());
   textures.delete(mesh);
   directReaders.delete(mesh);

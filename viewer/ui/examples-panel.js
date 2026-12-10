@@ -124,6 +124,12 @@ export function attachExamplesPanel(Viewer) {
 
       core.container.appendChild(panel);
       this.examplesPanel = panel;
+      // The header's scenes button says whether its list is open (its arrow
+      // turns, main.css), however the list was opened or closed.
+      const syncExpanded = () =>
+        document.getElementById("browseManifestsButton")?.setAttribute("aria-expanded", String(!panel.hidden));
+      new MutationObserver(syncExpanded).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+      syncExpanded();
       this.examplesList = panel.querySelector(".examples-panel-list");
 
       const search = panel.querySelector(".examples-panel-search");
