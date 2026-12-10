@@ -52,6 +52,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 \
         python3-pip \
         python3-venv \
+        python3-dev \
+        build-essential \
         libxi6 \
         libxrender1 \
         libxrandr2 \
@@ -98,8 +100,13 @@ RUN pip install --no-cache-dir \
     ifcopenshell \
     "openskp[textures]"
 
-ARG BLENDER_SERIES=4.4
-ARG BLENDER_VERSION=4.4.3
+RUN apt-get purge -y build-essential python3-dev \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+# Blender dependencies
+ARG BLENDER_SERIES=5.3
+ARG BLENDER_VERSION=5.3.1
 RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_SERIES}/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz \
     && mkdir -p /opt/blender \
     && tar -xJf /tmp/blender.tar.xz -C /opt/blender --strip-components=1 \
