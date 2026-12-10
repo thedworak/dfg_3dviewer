@@ -133,7 +133,8 @@ export function attachVariantPlace(Viewer) {
     placeVariant(id, mode = "translate") {
       const record = part(id);
       if (!record || !core.camera || !core.renderer) return false;
-      if (Viewer.getActiveVariant?.()?.id !== id) Viewer.setActiveVariant?.(id);
+      // A variant is shown first; a part added beside the model always is.
+      if (!record.part && Viewer.getActiveVariant?.()?.id !== id) Viewer.setActiveVariant?.(id);
       if (!Viewer.variantGizmo) {
         const gizmo = new TransformControls(core.camera, core.renderer.domElement);
         gizmo.space = "local";
@@ -261,6 +262,8 @@ export function attachVariantPlace(Viewer) {
         const { scale } = record.object;
         ui.scaleInput.value = String(Number(Math.max(scale.x, scale.y, scale.z).toPrecision(4)));
       }
+      // A part replaces nothing: there is nothing to fit it to.
+      ui.fit.hidden = Boolean(record.part);
       ui.fit.disabled = !Viewer.canFitVariant(record.id);
       ui.fit.title = ui.fit.disabled ? t("variantPlace.fitNone", "It replaces nothing: an addition stays where it is") : "";
     },

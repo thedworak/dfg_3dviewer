@@ -11,6 +11,13 @@
 //       One.json written from the options: the --mesh files are the levels
 //       of detail of one mesh part, coarsest first; a .oneref refines the
 //       level before it (scripts/one-refine.mjs).
+//   node scripts/one-pack.mjs pack --part left.glb --part right.glb \
+//       [--part tower=Tower_v2.glb] [--title "..."] [--units cm] -o model.one4d
+//       One mesh part per --part file, all shown, the first one primary:
+//       the halves of a building saved apart, its storeys. Ids and labels
+//       from the files' names without what they share (Wolpa_left.glb,
+//       Wolpa_right.glb: "left", "right", the title "Wolpa"); <id>=<file>
+//       names one. --units: the files' unit (m by default).
 //   A model that names files beside it (textures, buffers) gets them: a GLB
 //   inside it, a .gltf as files next to it in the container. Only images
 //   and .bin files, from the model's folder or the one above it (from the
@@ -38,10 +45,11 @@ import {
   writeOneContainerChunks,
 } from "../viewer/one/one-container.js";
 import { embedGlbFiles, glbExternalFiles } from "../viewer/one/one-glb.js";
+import { PART_MODEL_PATTERN, partsFromModels } from "../viewer/one/one-parts.js";
 
 function usage(message) {
   if (message) console.error(`one-pack: ${message}\n`);
-  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 23).join("\n");
+  const text = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1).filter((line, index, lines) => lines.slice(0, index + 1).every((text) => text.startsWith("//"))).join("\n");
   console.error(text.replace(/^\/\/ ?/gm, ""));
   process.exit(message ? 2 : 0);
 }
@@ -63,7 +71,7 @@ function parseArgs(argv) {
     if (value === undefined || value.startsWith("--")) usage(`${arg} needs a value`);
     i += 1;
     const name = { o: "output", d: "dir" }[key] || key;
-    if (["mesh", "points", "splats", "view"].includes(name)) (options[name] ??= []).push(value);
+    if (["mesh", "part", "points", "splats", "view"].includes(name)) (options[name] ??= []).push(value);
     else options[name] = value;
   }
   return options;
@@ -200,17 +208,39 @@ async function packFromOptions(options) {
     files[name] = readBytes(path);
     return name;
   };
+  // A model with what it names beside it: a GLB whole, a .gltf's files next to it.
+  const addModel = async (name, path) => {
+    files[name] = readBytes(path);
+    const folder = dirname(resolve(path));
+    if (/\.glb$/i.test(name)) files[name] = (await wholeGlb(files[name], name, folder, dirname(folder))).bytes;
+    else if (/\.gltf$/i.test(name)) addGltfFiles(files, name, folder);
+  };
   const parts = [];
+  if (options.mesh?.length && options.part?.length) usage("give --mesh (the levels of one model) or --part (one part per file), not both");
   if (options.mesh?.length) {
     const lods = [];
     for (const path of options.mesh) {
-      const name = add("mesh", path);
-      const folder = dirname(resolve(path));
-      if (/\.glb$/i.test(name)) files[name] = (await wholeGlb(files[name], name, folder, dirname(folder))).bytes;
-      else if (/\.gltf$/i.test(name)) addGltfFiles(files, name, folder);
+      const name = `mesh/${basename(path)}`;
+      if (files[name]) usage(`two files are named ${name}`);
+      await addModel(name, path);
       lods.push(/\.oneref$/i.test(name) ? { path: name, refines: lods.length - 1 } : { path: name });
     }
     parts.push({ id: "model", kind: "mesh", role: "primary", lods });
+  }
+  let partsTitle = "";
+  if (options.part?.length) {
+    const models = options.part.map((entry) => {
+      const at = entry.indexOf("=");
+      // <id>=<file>, unless the "=" is the file's own (no file there by the id).
+      return at > 0 && !/[\\/]/.test(entry.slice(0, at)) ? { id: entry.slice(0, at), file: entry.slice(at + 1) } : { file: entry };
+    });
+    models.forEach(({ file }) => {
+      if (!PART_MODEL_PATTERN.test(file)) usage(`--part ${file}: a GLB or a glTF`);
+    });
+    const made = partsFromModels(models.map(({ id, file }) => ({ id, name: basename(file) })));
+    for (const [index, part] of made.parts.entries()) await addModel(part.path, models[index].file);
+    parts.push(...made.parts);
+    partsTitle = made.title;
   }
   (options.points || []).forEach((path, index) => {
     parts.push({ id: index ? `points-${index + 1}` : "points", kind: "points", path: add("points", path) });
@@ -218,7 +248,7 @@ async function packFromOptions(options) {
   (options.splats || []).forEach((path, index) => {
     parts.push({ id: index ? `splats-${index + 1}` : "splats", kind: "splats", path: add("splats", path) });
   });
-  if (!parts.length) usage("nothing to pack: give a folder, or --mesh / --points / --splats");
+  if (!parts.length) usage("nothing to pack: give a folder, or --mesh / --part / --points / --splats");
   if (!parts.some((part) => part.role === "primary")) parts[0].role = "primary";
 
   const manifest = {
@@ -226,7 +256,7 @@ async function packFromOptions(options) {
     version: ONE_VERSION,
     generator: "one-pack.mjs",
     created: new Date().toISOString(),
-    ...(options.title ? { title: options.title } : {}),
+    ...(options.title || partsTitle ? { title: options.title || partsTitle } : {}),
     units: options.units || "m",
     upAxis: options.upAxis || "Y",
     parts,

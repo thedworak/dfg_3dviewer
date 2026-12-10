@@ -178,6 +178,25 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | `properties` | A building's element properties: the `<name>_ifc.json` the IFC conversion writes (the viewer's BIM tools: click an element, see its property sets). |
 | `lighting` | Splats only: their lighting volume (`<name>.light`, what the server builds next to an uploaded splat capture). |
 
+**A model saved in pieces** - the halves of a building saved apart, its
+storeys, a building and its furnishings - is a part per file, all shown,
+the first one primary. Files in the same coordinates need no `transform`.
+Made from the files alone, without writing `one.json`
+(`viewer/one/one-parts.js`; ids and labels from the files' names without
+what they share: `Wolpa_left.glb`, `Wolpa_right.glb` give the parts
+`left` and `right` and the title `Wolpa`):
+
+- `one-pack.mjs pack --part Wolpa_left.glb --part Wolpa_right.glb -o wolpa.one4d`
+  (see *Tools*);
+- in the viewer, several GLB/glTF files dropped or opened together are
+  one model of as many parts, written as a `.one4d` in memory; *Save as
+  .one4d* (or to the repository) keeps them, with a light first level each;
+- *File → Add a part from a file…* (the cube with a **+**,
+  `viewer/editor/variant-add.js`) adds more beside the model shown, several
+  files at once: shown always, replacing nothing, saved as `mesh/<id>.glb`
+  in no variant. One that does not touch the model (another origin, other
+  units) gets the placing gizmo of the variants at once.
+
 ### Levels of detail
 
 Each part has its own levels, a whole file each (a full model). A reader
@@ -609,6 +628,10 @@ node scripts/one-pack.mjs pack --mesh model.preview.glb --mesh model.glb \
 
 # With the views a repository shows (any of side0 … side315, top)
 node scripts/one-pack.mjs pack --mesh model.glb --view side0=side0.webp --view top=top.webp -o model.one4d
+
+# A model saved in pieces: a part per file, shown together (ids and the title from the names)
+node scripts/one-pack.mjs pack --part Wolpa_left.glb --part Wolpa_right.glb --units cm -o wolpa.one4d
+node scripts/one-pack.mjs pack --part west=left.glb --part east=right.glb --title "Synagogue" -o s.one4d
 
 # From a folder: one.json (without "files") and the files it names
 node scripts/one-pack.mjs pack folder/ -o pagoda.one4d

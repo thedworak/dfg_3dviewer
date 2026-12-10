@@ -102,6 +102,7 @@ export function getEditorToolbarIcon(icon) {
     IIIFexport: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 3v3h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 18V9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M8.8 12.2L12 9l3.2 3.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 21h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
     oneExport: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 7.5 12 12l8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
     oneUpload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v4M4 7.5v9L12 21l2-1.1M4 7.5 12 12l8-4.5M12 12v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18 22v-7m-3 3 3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    partAdd: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8 10 4l7 4v4.5M3 8v8l7 4 1.5-.9M3 8l7 4 7-4M10 12v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18.5 14v7M15 17.5h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     variantAdd: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h12M5 20V11l5-4 5 4v9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18 3v6M15 6h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     IIIFimport: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 3v3h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M8.8 14.8 12 18l3.2-3.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 21h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
     hierarchy: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5zM9 6h6M9 17h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -1552,6 +1553,8 @@ export function createEditorToolbar(viewer) {
       // Shown where models can be uploaded (updateEditorToolbarState).
       { key: "oneUpload", group: "file", icon: "oneUpload", onClick: () => viewer.uploadOneContainer(), primary: false },
       // Another reconstruction of a part, from a file (editor/variant-add.js).
+      // Another model beside the one shown, a part of it (editor/variant-add.js).
+      { key: "partAdd", group: "file", icon: "partAdd", onClick: () => { viewer.openToolbarMenu?.(null); viewer.addPartFromFile(); }, primary: false },
       { key: "variantAdd", group: "file", icon: "variantAdd", onClick: () => { viewer.openToolbarMenu?.(null); viewer.addVariantFromFile(); }, primary: false },
       // The manifest as it would be exported now (ui/manifest-preview.js).
       { key: "manifestPreview", group: "file", icon: "manifestPreview", onClick: () => viewer.toggleManifestPreview(), pressed: true, primary: false },
@@ -1720,6 +1723,7 @@ export function createEditorToolbar(viewer) {
         { key: "IIIFexport", icon: "IIIFexport", label: t("gui.IIIFexport", "Export to IIIF"), onClick: () => viewer.export3IFManifest() },
         { key: "oneExport", icon: "oneExport", label: t("gui.oneExport", "Save as .one4d"), onClick: () => viewer.exportOneContainer() },
         { key: "oneUpload", icon: "oneUpload", label: t("gui.oneUpload", "Save .one4d to the repository"), onClick: () => viewer.uploadOneContainer() },
+        { key: "partAdd", icon: "partAdd", label: t("gui.partAdd", "Add a part from a file…"), onClick: () => viewer.addPartFromFile() },
         { key: "variantAdd", icon: "variantAdd", label: t("gui.variantAdd", "Add variant from a file…"), onClick: () => viewer.addVariantFromFile() },
         { key: "manifestPreview", icon: "manifestPreview", label: t("gui.manifestPreview", "Preview manifest"), onClick: () => viewer.toggleManifestPreview() },
       ];
@@ -2111,7 +2115,7 @@ export function createEditorToolbar(viewer) {
     else if (tool.primary) toolbar.appendChild(button);
     else secondaryTray.appendChild(button);
     viewer.editorToolbarButtons[tool.key] = button;
-    if (["annotateTour", "annotatePhotos", "annotateImport", "annotateExport", "IIIFimport", "IIIFexport", "oneExport", "oneUpload", "variantAdd"].includes(tool.key)) {
+    if (["annotateTour", "annotatePhotos", "annotateImport", "annotateExport", "IIIFimport", "IIIFexport", "oneExport", "oneUpload", "partAdd", "variantAdd"].includes(tool.key)) {
       viewer.annotateSubmenuButtons[tool.key] = button;
     }
     if (!tool.primary) viewer.editorSecondaryKeys.push(button);
@@ -2563,6 +2567,7 @@ export function updateEditorToolbarLabels(viewer) {
       IIIFexport: t("gui.IIIFexport", "Export to IIIF"),
       oneExport: t("gui.oneExport", "Save as .one4d"),
       oneUpload: t("gui.oneUpload", "Save .one4d to the repository"),
+      partAdd: t("gui.partAdd", "Add a part from a file…"),
       variantAdd: t("gui.variantAdd", "Add variant from a file…"),
       manifestPreview: t("gui.manifestPreview", "Preview manifest"),
     };
@@ -2832,8 +2837,9 @@ export function updateEditorToolbarState(viewer) {
   if (oneUploadButton) oneUploadButton.hidden = viewer.canUploadToRepository?.() !== true;
   const oneUploadSubmenuButton = viewer.annotateSubmenuButtons?.oneUpload;
   if (oneUploadSubmenuButton) oneUploadSubmenuButton.hidden = viewer.canUploadToRepository?.() !== true;
-  // A variant is added to a model shown, outside a presentation (editor/variant-add.js).
-  [viewer.editorToolbarButtons.variantAdd, viewer.annotateSubmenuButtons?.variantAdd].forEach((button) => {
+  // A variant or a part is added to a model shown, outside a presentation (editor/variant-add.js).
+  [viewer.editorToolbarButtons.variantAdd, viewer.annotateSubmenuButtons?.variantAdd,
+    viewer.editorToolbarButtons.partAdd, viewer.annotateSubmenuButtons?.partAdd].forEach((button) => {
     if (button) button.disabled = viewer.canAddVariant?.() !== true;
   });
   // The thumbnails only for who may change them, none until that is known

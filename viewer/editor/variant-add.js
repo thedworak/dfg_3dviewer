@@ -5,6 +5,7 @@ import { loadGLTFObject } from "../loaders.js";
 import { refreshModelHierarchyAndStats } from "../metadata.js";
 import { certaintyText } from "../manifesto/certainty-scale.js";
 import { toastHelper } from "../viewer-utils.js";
+import { partSlug } from "../one/one-parts.js";
 import { attachVariantPlace } from "./variant-place.js";
 
 // A reconstruction variant added from a file: another model (GLB, or a
@@ -22,6 +23,12 @@ import { attachVariantPlace } from "./variant-place.js";
 // The first variant added also makes the model's own variant: the objects
 // of the model it replaces (none: the new one is an addition), shown
 // whenever it is.
+//
+// A part added from a file (addPartFromFile, the + of the File menu) is
+// another model beside the one shown, shown always and replacing nothing:
+// the other half of a building saved apart, a storey, the furnishings.
+// It is kept with the variants' models (`part: true`), placed the same way,
+// and saved as a part of no variant (`mesh/<id>.glb`).
 
 const ACCEPT = ".glb,.gltf";
 // Named objects offered as what a variant replaces.
@@ -34,18 +41,19 @@ function slug(text) {
   return value || "variant";
 }
 
-function pickFile() {
+function pickFile({ multiple = false } = {}) {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ACCEPT;
+    input.multiple = multiple;
     input.style.display = "none";
     input.addEventListener("change", () => {
-      resolve(input.files?.[0] || null);
+      resolve(multiple ? [...(input.files || [])] : input.files?.[0] || null);
       input.remove();
     }, { once: true });
     input.addEventListener("cancel", () => {
-      resolve(null);
+      resolve(multiple ? [] : null);
       input.remove();
     }, { once: true });
     document.body.appendChild(input);
@@ -236,6 +244,77 @@ export function attachVariantAdd(Viewer) {
       });
     },
 
+    // File picker (several files at once), then a part per file. A part that
+    // does not touch the model (another origin, other units) gets the
+    // placing gizmo at once.
+    async addPartFromFile() {
+      if (!Viewer.canAddVariant()) {
+        toastHelper("partAddNoModel", "warning");
+        return [];
+      }
+      const files = await pickFile({ multiple: true });
+      const ids = [];
+      for (const file of files) {
+        try {
+          ids.push(await Viewer.addPart({ data: new Uint8Array(await file.arrayBuffer()), fileName: file.name, adjust: "apart" }));
+        } catch (_error) {
+          // Reported by addPart.
+        }
+      }
+      return ids;
+    },
+
+    // `data`: the GLB/glTF bytes; `label` (default: the file's name);
+    // `adjust`: true opens the placing gizmo on it, "apart" only when it
+    // does not touch the model. Resolves to the new part's id.
+    async addPart({ data, fileName = "part.glb", label = "", adjust = false }) {
+      const root = Viewer.variantModelRoot();
+      if (!root) throw new Error("No model to add a part to");
+      let object;
+      try {
+        object = await loadGLTFObject(data);
+      } catch (error) {
+        toastHelper("partAddError", "error", { reason: error.message });
+        throw error;
+      }
+      const name = label.trim() || fileName.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim();
+      const taken = new Set([
+        ...(Viewer.variantsState?.items || []).map((item) => item.id),
+        ...(core.oneContainer?.manifest?.parts || []).map((part) => part?.id),
+        ...Viewer.addedVariantParts.map((part) => part.id),
+        "model",
+        "original",
+      ]);
+      const base = partSlug(name);
+      let id = base;
+      for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+
+      // The model as it is, before the part joins it.
+      root.updateMatrixWorld(true);
+      const modelBox = new THREE.Box3().setFromObject(root, true);
+      const holder = new THREE.Group();
+      holder.name = `one-${id}`;
+      holder.userData.addedPart = id;
+      holder.add(object);
+      root.add(holder);
+      root.updateMatrixWorld(true);
+      Viewer.addedVariantParts.push({ id, label: name, fileName, data, object: holder, replaces: [], part: true });
+      refreshModelHierarchyAndStats(root);
+      if (Viewer.certaintyView) Viewer.applyCertaintyView?.();
+      Viewer.updateEditorToolbarState?.();
+      Viewer.render?.();
+      toastHelper("partAdded", "success", { name });
+      const partBox = new THREE.Box3().setFromObject(holder, true);
+      const grown = modelBox.clone().expandByScalar(0.05 * modelBox.getSize(new THREE.Vector3()).length());
+      const apart = !modelBox.isEmpty() && !partBox.isEmpty() && !grown.intersectsBox(partBox);
+      if (adjust === true || (adjust === "apart" && apart)) Viewer.placeVariant(id);
+      return id;
+    },
+
+    isAddedPart(id) {
+      return Viewer.addedVariantParts.some((item) => item.id === id && item.part);
+    },
+
     // A new model: the variants added to the last one go.
     disposeAddedVariants() {
       if (Viewer.variantPlacing) Viewer.stopPlacingVariant();
@@ -247,9 +326,9 @@ export function attachVariantAdd(Viewer) {
     },
 
     getAddedVariantParts() {
-      return Viewer.addedVariantParts.map(({ id, label, fileName, data }) => {
+      return Viewer.addedVariantParts.map(({ id, label, fileName, data, part }) => {
         const transform = Viewer.getAddedVariantTransform(id);
-        return { id, label, fileName, data, ...(transform ? { transform } : {}) };
+        return { id, label, fileName, data, ...(part ? { part: true } : {}), ...(transform ? { transform } : {}) };
       });
     },
 

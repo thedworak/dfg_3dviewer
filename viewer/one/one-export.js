@@ -272,8 +272,12 @@ export async function prepareOneExport(Viewer) {
 
   // Variants added from files (editor/variant-add.js): a part each, as the
   // file was read, placed by its `transform` (editor/variant-place.js).
+  // Parts added beside the model (`part`): `mesh/<id>.glb`, in no variant.
   for (const added of Viewer.getAddedVariantParts?.() || []) {
-    const path = `mesh/variant-${safeName(added.id)}.${/\.gltf$/i.test(added.fileName) ? "gltf" : "glb"}`;
+    const stem = `mesh/${added.part ? "" : "variant-"}${safeName(added.id)}`;
+    const ext = /\.gltf$/i.test(added.fileName) ? "gltf" : "glb";
+    let path = `${stem}.${ext}`;
+    for (let n = 2; files[path]; n += 1) path = `${stem}-${n}.${ext}`;
     files[path] = added.data;
     parts.push({ id: added.id, kind: "mesh", label: added.label, path, ...(added.transform ? { transform: added.transform } : {}) });
   }

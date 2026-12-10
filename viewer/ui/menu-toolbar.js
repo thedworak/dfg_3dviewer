@@ -64,7 +64,7 @@ const CATEGORIES = [
     more: true,
     label: () => t("menus.file", "File"),
     icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
-    tools: ["publishCheck", "validationReport", "download", "save", "preview", "liveLink", "generateThumbnails", "IIIFimport", "IIIFexport", "oneExport", "oneUpload", "variantAdd", "manifestPreview"],
+    tools: ["publishCheck", "validationReport", "download", "save", "preview", "liveLink", "generateThumbnails", "IIIFimport", "IIIFexport", "oneExport", "oneUpload", "partAdd", "variantAdd", "manifestPreview"],
     breaks: ["download", "preview", "IIIFimport"],
   },
   // With what the classic toolbar's main menu (the cog) held: language
@@ -670,6 +670,7 @@ export function updateMenuToolbarLabels(viewer) {
     IIIFexport: t("gui.IIIFexport", "Export to IIIF"),
     oneExport: t("gui.oneExport", "Save as .one4d"),
     oneUpload: t("gui.oneUpload", "Save .one4d to the repository"),
+    partAdd: t("gui.partAdd", "Add a part from a file…"),
     variantAdd: t("gui.variantAdd", "Add variant from a file…"),
     manifestPreview: t("gui.manifestPreview", "Preview manifest"),
   };

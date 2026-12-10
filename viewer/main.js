@@ -2882,14 +2882,47 @@ export const Viewer = {
 
   // Files dropped on the viewer or picked in the sandbox notice
   // (ui/sandbox-formats.js): several images at once are a set to browse
-  // (image2d.js), anything else opens its first file.
+  // (image2d.js), several GLB/glTF files one model of as many parts
+  // (openModelsAsParts), anything else opens its first file.
   async openDroppedFiles(files) {
     if (!files?.length) return false;
     const images = imageSet([...files]);
     if (files.length > 1 && images.length === files.length) {
       return Viewer.openImageSet(images);
     }
+    if (files.length > 1 && [...files].every((file) => /\.(glb|gltf)$/i.test(file.name))) {
+      return Viewer.openModelsAsParts([...files]);
+    }
     return Viewer.openLocalFile(files[0]);
+  },
+
+  // Several models opened together - the halves of a building saved apart,
+  // its storeys - as the parts of one .one4d (one/one-parts.js), written in
+  // memory and opened like any: each part keeps its own coordinates, and
+  // Save as .one4d (or to the repository) keeps them as parts, with a light
+  // first level each.
+  async openModelsAsParts(files) {
+    const [{ partsFromModels }, { ONE_FORMAT, ONE_VERSION, writeOneContainer }] = await Promise.all([
+      import("./one/one-parts.js"),
+      import("./one/one-container.js"),
+    ]);
+    const { parts, title, paths } = partsFromModels(files.map((file) => ({ name: file.name })));
+    const entries = {};
+    for (const [index, file] of files.entries()) entries[paths[index]] = new Uint8Array(await file.arrayBuffer());
+    const manifest = {
+      format: ONE_FORMAT,
+      version: ONE_VERSION,
+      generator: "ExPlora4D viewer",
+      created: new Date().toISOString(),
+      ...(title ? { title } : {}),
+      upAxis: "Y",
+      parts,
+    };
+    // Stored, not deflated: opened at once; saving it writes it anew.
+    const { bytes } = await writeOneContainer(manifest, entries);
+    const name = `${(title || parts[0].id).replace(/[\\/:*?"<>|]+/g, "_")}.one4d`;
+    toastHelper("modelPartsOpened", "info", { count: files.length });
+    return Viewer.openLocalFile(new File([bytes], name, { type: "model/vnd.one4d+zip" }));
   },
 
   // Images from the device as one set, in natural name order (dropped

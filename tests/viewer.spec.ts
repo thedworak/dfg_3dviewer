@@ -11603,6 +11603,47 @@ test('variants of two parts of the model: a group each, one shown in each, saved
   await expect(page.locator('.viewer-variants .viewer-variants_group')).toHaveText(['Finial', 'Top roof']);
 });
 
+test('several GLB files opened together: one .one4d of as many parts; + adds another beside them, saved as a part of no variant', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  const box = fs.readFileSync('viewer/examples/box.glb').toString('base64');
+  await page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.openDroppedFiles([new File([bytes], 'Hall_left.glb'), new File([bytes], 'Hall_right.glb')]);
+  }, box);
+  await waitForModel(page, 60_000);
+  // Both under the model's root, as its parts.
+  const opened = await page.evaluate(() => ['one-left', 'one-right'].map((name) => Boolean(window.Viewer.variantModelRoot()?.getObjectByName(name))));
+  expect(opened).toEqual([true, true]);
+
+  // + : another model beside them, read from a file; it touches the model,
+  // so no gizmo opens.
+  const chooser = page.waitForEvent('filechooser');
+  await page.evaluate(() => { window.Viewer.addPartFromFile(); });
+  await (await chooser).setFiles({ name: 'Hall_tower.glb', mimeType: 'model/gltf-binary', buffer: fs.readFileSync('viewer/examples/box.glb') });
+  await expect.poll(() => page.evaluate(() => window.Viewer.isAddedPart?.('hall-tower') === true), { timeout: 30_000 }).toBe(true);
+  expect(await page.evaluate(() => window.Viewer.variantPlacing ?? null)).toBeNull();
+  expect(await page.evaluate(() => window.Viewer.hasVariants?.() === true)).toBe(false);
+
+  const exported = await page.evaluate(async () => {
+    const result = await window.Viewer.exportOneContainer({ save: false, coarse: false });
+    let binary = '';
+    for (let i = 0; i < result.bytes.length; i += 0x8000) binary += String.fromCharCode(...result.bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  });
+  const one = await openOneContainer(bufferSource(new Uint8Array(Buffer.from(exported, 'base64'))));
+  expect(one.manifest.title).toBe('Hall');
+  expect(one.manifest.parts.map(({ id, role, label, path }) => ({ id, role, label, path }))).toEqual([
+    { id: 'left', role: 'primary', label: 'Left', path: 'mesh/Hall_left.glb' },
+    { id: 'right', role: undefined, label: 'Right', path: 'mesh/Hall_right.glb' },
+    { id: 'hall-tower', role: undefined, label: 'Hall tower', path: 'mesh/hall-tower.glb' },
+  ]);
+  expect(one.manifest.variants).toBeUndefined();
+  expect(Buffer.from(await one.readFile('mesh/hall-tower.glb')).equals(fs.readFileSync('viewer/examples/box.glb'))).toBe(true);
+});
+
 test('a variant from a file placed on the model: fitted to what it replaces, moved by hand, saved as the part\'s transform', async ({ page }) => {
   test.setTimeout(180_000);
   await openViewer(page, '/examples/pagoda/Pagoda-progressive.glb');
@@ -13044,6 +13085,35 @@ test('an uploaded GLB with the worker\'s .one4d beside it: the .one4d opened ins
       expect(fromOne[name].triangles, name).toBe(entry.triangles);
       expect(Math.abs(fromOne[name].sum - entry.sum), name).toBeLessThanOrEqual(Math.abs(entry.sum) * 1e-4 + 1e-3);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one-pack --part: a mesh part per file, ids and title from what the names share', async () => {
+  const { execFileSync, spawnSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-pack-part-'));
+  try {
+    for (const side of ['left', 'right']) fs.cpSync('viewer/examples/box.glb', path.join(dir, `Wolpa_${side}.glb`));
+    const packed = path.join(dir, 'wolpa.one4d');
+    execFileSync(process.execPath, ['scripts/one-pack.mjs', 'pack', '--part', path.join(dir, 'Wolpa_left.glb'), '--part', path.join(dir, 'Wolpa_right.glb'), '--units', 'cm', '-o', packed]);
+    const one = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync(packed))));
+    expect(one.manifest).toMatchObject({ title: 'Wolpa', units: 'cm' });
+    expect(one.manifest.parts).toEqual([
+      { id: 'left', kind: 'mesh', role: 'primary', label: 'Left', path: 'mesh/Wolpa_left.glb' },
+      { id: 'right', kind: 'mesh', label: 'Right', path: 'mesh/Wolpa_right.glb' },
+    ]);
+    // <id>=<file> names a part; a title given wins.
+    execFileSync(process.execPath, ['scripts/one-pack.mjs', 'pack', '--part', `west=${path.join(dir, 'Wolpa_left.glb')}`, '--part', path.join(dir, 'Wolpa_right.glb'), '--title', 'Synagogue', '-o', packed]);
+    const named = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync(packed))));
+    expect(named.manifest.title).toBe('Synagogue');
+    expect(named.manifest.parts.map((part) => part.id)).toEqual(['west', 'right']);
+    // The levels of one model and parts of many are not mixed.
+    const both = spawnSync(process.execPath, ['scripts/one-pack.mjs', 'pack', '--mesh', path.join(dir, 'Wolpa_left.glb'), '--part', path.join(dir, 'Wolpa_right.glb'), '-o', packed], { encoding: 'utf8' });
+    expect(both.status).toBe(2);
+    expect(both.stderr).toContain('not both');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
