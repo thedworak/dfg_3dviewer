@@ -11734,6 +11734,73 @@ test('variants of two parts of the model: a group each, one shown in each, saved
   await expect(page.locator('.viewer-variants .viewer-variants_group')).toHaveText(['Finial', 'Top roof']);
 });
 
+test('a GLB naming textures beside it, opened from the device: with them dropped, in a ZIP, or chosen for upload; without them, named in a warning', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  const { zipSync } = await import('fflate');
+  const glb = fs.readFileSync('viewer/examples/tempietto/Tempietto.glb');
+  const textures = ['base_ao.webp', 'normal.webp', 'glass.png'];
+  const tex = Object.fromEntries(textures.map((name) => [name, fs.readFileSync(`viewer/examples/tempietto/tex/${name}`)]));
+  const b64 = (data) => Buffer.from(data).toString('base64');
+  const payload = { glb: b64(glb), tex: Object.fromEntries(Object.entries(tex).map(([name, data]) => [name, b64(data)])) };
+  const textured = () => page.evaluate(() => {
+    let maps = 0;
+    window.Viewer.variantModelRoot()?.traverse((node) => {
+      if (!node.isMesh) return;
+      for (const material of [].concat(node.material)) for (const key of ['map', 'normalMap', 'aoMap']) if (material[key]?.image) maps += 1;
+    });
+    return maps;
+  });
+  const open = (setup) => page.evaluate(async ({ data, setup }) => {
+    const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    window.__warnings = [];
+    const warn = console.warn;
+    console.warn = (...args) => { window.__warnings.push(args.join(' ')); warn(...args); };
+    window.viewer.fullModelLoaded = false;
+    const files = setup === 'alone'
+      ? [new File([bytes(data.glb)], 'Tempietto.glb')]
+      : [new File([bytes(data.glb)], 'Tempietto.glb'), ...Object.entries(data.tex).map(([name, text]) => new File([bytes(text)], name))];
+    await window.Viewer.openDroppedFiles(files);
+  }, { data: payload, setup });
+
+  // Picked side by side: the textures go into it.
+  await open('with');
+  await waitForModel(page, 60_000);
+  await expect.poll(textured, { timeout: 30_000 }).toBeGreaterThan(0);
+
+  // Alone: it opens, the files it names named.
+  await open('alone');
+  await waitForModel(page, 60_000);
+  expect(await page.evaluate(() => window.__warnings.some((line) => /Tempietto\.glb names files not given with it: tex\/base_ao\.webp/.test(line)))).toBe(true);
+  expect(await textured()).toBe(0);
+
+  // A ZIP of its folder: found by their paths.
+  const zip = zipSync({ 'tempietto/Tempietto.glb': new Uint8Array(glb), ...Object.fromEntries(textures.map((name) => [`tempietto/tex/${name}`, new Uint8Array(tex[name])])) });
+  await page.evaluate(async (text) => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.openDroppedFiles([new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], 'tempietto.zip')]);
+  }, b64(zip));
+  await waitForModel(page, 60_000);
+  await expect.poll(textured, { timeout: 30_000 }).toBeGreaterThan(0);
+
+  // Chosen for upload: sent whole, or not at all without them.
+  const sent = await page.evaluate(async (data) => {
+    const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    const model = new File([bytes(data.glb)], 'Tempietto.glb');
+    const whole = await window.Viewer.uploadFileFromChosen([model, ...Object.entries(data.tex).map(([name, text]) => new File([bytes(text)], name))]);
+    const alone = await window.Viewer.uploadFileFromChosen([model]);
+    const buffer = new Uint8Array(await whole.file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+    return { name: whole.file.name, glb: btoa(binary), error: alone.error || null };
+  }, payload);
+  const { glbExternalFiles } = await import('../viewer/one/one-glb.js');
+  expect(sent.name).toBe('Tempietto.glb');
+  expect(glbExternalFiles(new Uint8Array(Buffer.from(sent.glb, 'base64')))).toEqual([]);
+  expect(sent.error).toMatch(/Tempietto\.glb names files not chosen \(3\): base_ao\.webp, normal\.webp, glass\.png/);
+});
+
 test('several GLB files opened together: one .one4d of as many parts; + adds another beside them, saved as a part of no variant', async ({ page }) => {
   test.setTimeout(180_000);
   await openViewer(page, '/examples/box.glb');
@@ -13234,6 +13301,23 @@ test('an uploaded GLB with the worker\'s .one4d beside it: the .one4d opened ins
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('local resources: a model\'s texture found by its path in a folder, the end of the path, or its name alone', async () => {
+  const { findResource } = await import('../viewer/local-resources.js');
+  const file = (name) => new File(['x'], name);
+  const folder = [file('house/house.glb'), file('house/tex/wall.png'), file('other/tex/wall.png'), file('__MACOSX/house/tex/._roof.png')];
+  expect(findResource(folder, 'tex/wall.png', 'house/house.glb')?.name).toBe('house/tex/wall.png');
+  expect(findResource(folder, './tex/wall.png', 'house/house.glb')?.name).toBe('house/tex/wall.png');
+  expect(findResource([file('house/tex/old wall.png')], 'tex/old%20wall.png', 'house/house.glb')?.name).toBe('house/tex/old wall.png');
+  // Picked side by side: no folders, found by the name.
+  const flat = [file('house.glb'), file('wall.png'), file('Roof.PNG')];
+  expect(findResource(flat, 'tex/wall.png', 'house.glb')?.name).toBe('wall.png');
+  expect(findResource(flat, '../textures/roof.png', 'house.glb')?.name).toBe('Roof.PNG');
+  // What an archiver adds is never the file; an address is not a file given.
+  expect(findResource(folder, 'tex/roof.png', 'house/house.glb')).toBeNull();
+  expect(findResource(flat, 'https://example.org/wall.png', 'house.glb')).toBeNull();
+  expect(findResource(flat, 'tex/door.png', 'house.glb')).toBeNull();
 });
 
 test('one-pack --part: a mesh part per file, ids and title from what the names share', async () => {

@@ -6,8 +6,36 @@ import { naturalKey, skyscanPixelSize } from "./slice-stack.js";
 import { isImageSlice } from "./image-slices-reader.js";
 import { isImageFileName } from "./image-metadata.js";
 import { ONE_EXTENSIONS } from "./one/one-container.js";
+import { isGltfModel, withLocalResources } from "./local-resources.js";
 
 let archiveFileMap = {};
+
+// The models with the files they name beside them from `files` inside
+// them (local-resources.js): dropped or picked together, from a folder or
+// an archive. What none of `files` is, reported by name - the model still
+// opens, without it.
+export async function withDroppedResources(models, files) {
+  const whole = [];
+  for (const model of models) {
+    let result;
+    try {
+      result = await withLocalResources(model, files);
+    } catch (error) {
+      console.warn(`${model.name}: the files it names could not be put into it`, error);
+      result = { file: model, missing: [] };
+    }
+    whole.push(result.file);
+    if (result.missing.length) {
+      console.warn(`${model.name} names files not given with it: ${result.missing.join(", ")}`);
+      toastHelper("localResourcesMissing", "warning", {
+        model: model.name.split("/").pop(),
+        count: result.missing.length,
+        names: result.missing.slice(0, 3).map((uri) => uri.split("/").pop()).join(", ") + (result.missing.length > 3 ? ", …" : ""),
+      });
+    }
+  }
+  return whole;
+}
 
 async function extractZip (archiveFile) {
   const buffer = await archiveFile.arrayBuffer();
@@ -112,6 +140,13 @@ export async function loadDroppedArchive (archiveFile) {
     buildArchiveFileMap(extractedFiles);
     core.archiveFiles = extractedFiles;
 
+    // A GLB/glTF with its textures and buffers beside it in the archive:
+    // put into it, as when they are dropped with it.
+    if (isGltfModel(modelFile.name)) {
+      const [whole] = await withDroppedResources([modelFile], extractedFiles);
+      modelFile = whole;
+    }
+
     await loadDroppedModel(modelFile, modelFormat);
     return true;
 
@@ -177,7 +212,7 @@ async function isSliceStack (first, files) {
   }
 }
 
-function findMainModelFile (files) {
+export function findMainModelFile (files) {
   // Images are the textures of a model, or a set (above), not the model.
   // A .one4d first: the whole model, before a GLB it was made from beside it.
   const supported = core.SUPPORTED_EXTENSIONS.filter((extension) => !isImageFileName(`x.${extension}`));

@@ -9,8 +9,12 @@ import { hidePreviewBadge, showPreviewBadge } from "../loaders.js";
 import { clearExampleModelSelection } from "../example-models.js";
 import { nameFromFileName } from "./model-metadata.js";
 import { modelExtension } from "../model-extension.js";
+import { isGltfModel, withLocalResources } from "../local-resources.js";
 import { ONE_EXTENSIONS, blobSource, findOneInZip, openOneContainer } from "../one/one-container.js";
 import { modelMetadataFromOne } from "../one/one-model-metadata.js";
+
+// Chosen with a GLB/glTF: the files it names beside it (put into it).
+const RESOURCE_EXTENSIONS = ["bin", "png", "jpg", "jpeg", "webp", "ktx2", "avif"];
 
 // Mirrors worker/server.py's SUPPORTED_FORMATS: Blender importers, STEP/IGES/3MF
 // converted without Blender, and formats the viewer reads directly (kept as
@@ -515,7 +519,7 @@ export function attachUploadPanel(Viewer) {
         <form id="uploadPanelForm" class="upload-panel-body">
           <div id="uploadPanelAuth" class="upload-panel-auth" hidden></div>
           <label class="upload-panel-field">${panelText.fileLabel}
-            <input id="uploadPanelFileInput" type="file" accept="${SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`).join(",")}" />
+            <input id="uploadPanelFileInput" type="file" multiple accept="${[...new Set([...SUPPORTED_EXTENSIONS, ...RESOURCE_EXTENSIONS])].map((ext) => `.${ext}`).join(",")}" />
           </label>
           <label class="upload-panel-field">${panelText.urlLabel}
             <input id="uploadPanelUrlInput" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="${panelText.urlPlaceholder}" />
@@ -616,8 +620,17 @@ export function attachUploadPanel(Viewer) {
 
     async handleUploadSubmit(event) {
       event.preventDefault();
-      const file = this.uploadInputs?.file?.files?.[0];
+      const chosen = [...(this.uploadInputs?.file?.files || [])];
       const link = this.uploadInputs?.url?.value.trim();
+      let file = chosen[0];
+      if (chosen.length && !link) {
+        const result = await this.uploadFileFromChosen(chosen);
+        if (result.error) {
+          this.setUploadStatusText(result.error, "error");
+          return;
+        }
+        file = result.file;
+      }
       if (!file && !link) {
         this.setUploadStatusText(t("uploadPanel.chooseFileOrUrl", "Choose a file or paste a link to one."), "error");
         return;
@@ -666,6 +679,38 @@ export function attachUploadPanel(Viewer) {
       if (!metadata) return;
       const isPrivate = this.isUploadPrivate();
       await this.sendUploadRequest((onProgress) => sendFileInPieces(file, onProgress, { isPrivate }), "/api/model/create", metadata);
+    },
+
+    // What is sent for the files chosen: a GLB/glTF with the textures and
+    // buffers it names (chosen with it) put into it (local-resources.js),
+    // several of them one .one4d of as many parts (one/one-parts.js), else
+    // the one file. { file } or { error }: a model naming files not chosen
+    // is not sent - it would be stored without them.
+    async uploadFileFromChosen(chosen) {
+      const models = chosen.filter((item) => isGltfModel(item.name));
+      if (!models.length) {
+        return chosen.length > 1
+          ? { error: t("uploadPanel.severalFiles", "Choose one model, or GLB/glTF files with the textures they name.") }
+          : { file: chosen[0] };
+      }
+      const whole = [];
+      for (const model of models) {
+        const { file, missing } = await withLocalResources(model, chosen);
+        if (missing.length) {
+          return {
+            error: t(
+              "uploadPanel.resourcesMissing",
+              { model: model.name, count: missing.length, names: missing.slice(0, 3).map((uri) => uri.split("/").pop()).join(", ") + (missing.length > 3 ? ", …" : "") },
+              "{model} names files not chosen ({count}): {names}. Choose them together with the model, or upload a ZIP of both."
+            ),
+          };
+        }
+        whole.push(file);
+      }
+      if (whole.length === 1) return { file: whole[0] };
+      const { partsContainer } = await import("../one/one-parts.js");
+      const { bytes, name } = await partsContainer(whole);
+      return { file: new File([bytes], name, { type: "model/vnd.one4d+zip" }) };
     },
 
     // The metadata form (ui/model-metadata.js) once the file or link is

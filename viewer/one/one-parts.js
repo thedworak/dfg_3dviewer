@@ -6,7 +6,9 @@
 // "right", the title "Wolpa"). Used by `one-pack.mjs pack --part` and by
 // the viewer when several GLB/glTF files are opened together.
 //
-// Browser and Node, no dependencies.
+// Browser and Node, no dependencies but the container's writer.
+
+import { ONE_FORMAT, ONE_VERSION, writeOneContainer } from "./one-container.js";
 
 export const PART_MODEL_PATTERN = /\.(glb|gltf)$/i;
 
@@ -68,4 +70,28 @@ export function partsFromModels(models, { taken = [] } = {}) {
   });
   const title = own ? readable(prefix.replace(/[\s_.-]+$/, "")) : "";
   return { parts, title, paths: parts.map((part) => part.path) };
+}
+
+// The models (Files, or { name, bytes }) as one .one4d, a part each, stored
+// (not deflated: opened or sent at once; saving it from the viewer writes
+// it anew). Resolves to { bytes, name (<title>.one4d), manifest }.
+export async function partsContainer(models, { generator = "ExPlora4D viewer" } = {}) {
+  const { parts, title, paths } = partsFromModels(models.map((model) => ({ name: model.name })));
+  const files = {};
+  for (const [index, model] of models.entries()) {
+    // A Blob has a bytes() method of its own: only given bytes are taken as they are.
+    files[paths[index]] = model.bytes instanceof Uint8Array ? model.bytes : new Uint8Array(await model.arrayBuffer());
+  }
+  const manifest = {
+    format: ONE_FORMAT,
+    version: ONE_VERSION,
+    generator,
+    created: new Date().toISOString(),
+    ...(title ? { title } : {}),
+    upAxis: "Y",
+    parts,
+  };
+  const { bytes, manifest: written } = await writeOneContainer(manifest, files);
+  const name = `${(title || parts[0].id).replace(/[\\/:*?"<>|]+/g, "_")}.one4d`;
+  return { bytes, name, manifest: written };
 }

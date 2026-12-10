@@ -227,7 +227,8 @@ import {
 import { t, setLanguageSource } from "./i18n-utils.js";
 import { foldPageHeader } from "./ui/page-header-fold.js";
 import { showScenesHint } from "./ui/scenes-hint.js";
-import { imageSet, loadDroppedArchive } from "./extract-helper.js";
+import { findMainModelFile, imageSet, loadDroppedArchive, withDroppedResources } from "./extract-helper.js";
+import { filesFromDataTransfer, isGltfModel } from "./local-resources.js";
 import { loadDroppedModel, createCreditsElement } from "./sandbox.js";
 import { initErrorTracking } from "./error-tracking.js";
 import { isToolPanelChromeEnabled } from "./ui/tool-panel-chrome.js";
@@ -2871,7 +2872,9 @@ export const Viewer = {
   async onDrop(e) {
     e.preventDefault();
 
-    const files = e.dataTransfer.files;
+    // Dropped folders too: their files named by their paths, so a model
+    // finds the textures it names beside it (local-resources.js).
+    const files = await filesFromDataTransfer(e.dataTransfer);
 
     if (!files || files.length === 0) {
       return;
@@ -2882,18 +2885,27 @@ export const Viewer = {
 
   // Files dropped on the viewer or picked in the sandbox notice
   // (ui/sandbox-formats.js): several images at once are a set to browse
-  // (image2d.js), several GLB/glTF files one model of as many parts
-  // (openModelsAsParts), anything else opens its first file.
+  // (image2d.js); GLB/glTF files take the textures and buffers they name
+  // from the files given with them (withDroppedResources), several of them
+  // one model of as many parts (openModelsAsParts); anything else opens the
+  // model among them (the first file when none is).
   async openDroppedFiles(files) {
     if (!files?.length) return false;
-    const images = imageSet([...files]);
-    if (files.length > 1 && images.length === files.length) {
+    const all = [...files];
+    const images = imageSet(all);
+    if (all.length > 1 && images.length === all.length) {
       return Viewer.openImageSet(images);
     }
-    if (files.length > 1 && [...files].every((file) => /\.(glb|gltf)$/i.test(file.name))) {
-      return Viewer.openModelsAsParts([...files]);
+    const models = all.filter((file) => isGltfModel(file.name) && !/(^|\/)(__MACOSX\/|\.)/.test(file.name));
+    if (models.length) {
+      const whole = await Viewer.withDroppedResources(models, all);
+      return whole.length > 1 ? Viewer.openModelsAsParts(whole) : Viewer.openLocalFile(whole[0]);
     }
-    return Viewer.openLocalFile(files[0]);
+    return Viewer.openLocalFile(all.length > 1 ? findMainModelFile(all) || all[0] : all[0]);
+  },
+
+  withDroppedResources(models, files) {
+    return withDroppedResources(models, files);
   },
 
   // Several models opened together - the halves of a building saved apart,
@@ -2902,25 +2914,8 @@ export const Viewer = {
   // Save as .one4d (or to the repository) keeps them as parts, with a light
   // first level each.
   async openModelsAsParts(files) {
-    const [{ partsFromModels }, { ONE_FORMAT, ONE_VERSION, writeOneContainer }] = await Promise.all([
-      import("./one/one-parts.js"),
-      import("./one/one-container.js"),
-    ]);
-    const { parts, title, paths } = partsFromModels(files.map((file) => ({ name: file.name })));
-    const entries = {};
-    for (const [index, file] of files.entries()) entries[paths[index]] = new Uint8Array(await file.arrayBuffer());
-    const manifest = {
-      format: ONE_FORMAT,
-      version: ONE_VERSION,
-      generator: "ExPlora4D viewer",
-      created: new Date().toISOString(),
-      ...(title ? { title } : {}),
-      upAxis: "Y",
-      parts,
-    };
-    // Stored, not deflated: opened at once; saving it writes it anew.
-    const { bytes } = await writeOneContainer(manifest, entries);
-    const name = `${(title || parts[0].id).replace(/[\\/:*?"<>|]+/g, "_")}.one4d`;
+    const { partsContainer } = await import("./one/one-parts.js");
+    const { bytes, name } = await partsContainer(files);
     toastHelper("modelPartsOpened", "info", { count: files.length });
     return Viewer.openLocalFile(new File([bytes], name, { type: "model/vnd.one4d+zip" }));
   },

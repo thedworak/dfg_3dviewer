@@ -113,7 +113,7 @@ The topics below used to live in this file; they now have their own page in [`do
 > - ³ via a three.js loader
 > - ⁴ needs a USD-enabled Blender build
 > - ⁵ via `trimesh` (standalone worker)
-> - ⁶ native target format
+> - ⁶ native target format. A GLB/glTF naming textures or buffers beside it (`"uri": "tex/wall.png"`) takes them from the files opened with it - dropped or picked together, its folder dropped, the same ZIP, or chosen together in the upload window - and gets them inside it (`viewer/local-resources.js`); what is not given is named in a warning, and the upload window does not send such a model
 > - ⁷ untested, no sample file
 > - ⁸ in progress
 > - ⁹ via OpenCASCADE (`cascadio`, standalone worker)
