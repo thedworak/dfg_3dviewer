@@ -226,6 +226,9 @@ services:
       DRUPAL_ADMIN_USER: "${DRUPAL_ADMIN_USER:-admin}"
       DRUPAL_ADMIN_PASSWORD: "${DRUPAL_ADMIN_PASSWORD:-admin}"
       WORKER_URL: "${DRUPAL_WORKER_URL:-http://worker:8080}"
+      # The worker as the browser reaches it (the port published above), for
+      # the viewer's tools that call it: live link, AI, upload...
+      WORKER_BROWSER_URL: "${DRUPAL_WORKER_BROWSER_URL:-http://localhost:8080}"
     depends_on:
       - worker
 

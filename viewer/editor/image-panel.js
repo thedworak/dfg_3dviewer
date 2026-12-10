@@ -559,7 +559,13 @@ export function attachImagePanel(Viewer) {
       const tags = info.tags || {};
       fact(() => t("image.file", "File"), info.name);
       fact(() => t("image.format", "Format"), info.format);
-      fact(() => t("image.pixels", "Pixels"), info.width ? `${info.width} × ${info.height}${info.shown && info.shown[0] !== info.width ? ` (${t("image.shownAt", { value: `${info.shown[0]} × ${info.shown[1]}` }, "shown at {value}")})` : ""}` : "");
+      const shownAt = info.deepZoom
+        ? t("image.deepZoom", "tiles to full resolution as you zoom in")
+        : info.shown && info.shown[0] !== info.width ? t("image.shownAt", { value: `${info.shown[0]} × ${info.shown[1]}` }, "shown at {value}") : "";
+      fact(() => t("image.pixels", "Pixels"), info.width ? `${info.width} × ${info.height}${shownAt ? ` (${shownAt})` : ""}` : "");
+      if (info.service) {
+        fact(() => t("image.service", "IIIF image service"), `${info.service.id} (Image API ${info.service.version}, level ${info.service.level})`);
+      }
       fact(() => t("image.bitDepth", "Bit depth"), info.bitDepth ? `${info.bitDepth} bit` : "");
       fact(() => t("image.resolution", "Resolution"), info.dpi ? `${info.dpi} dpi` : t("image.noResolution", "not given: measured in pixels"));
       fact(() => t("image.physicalSize", "Size"), physicalSize(info));

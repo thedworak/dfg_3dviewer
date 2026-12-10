@@ -1539,6 +1539,34 @@
         "pl": "Wyblakły rękopis, wyrównany histogram",
         "de": "Verblasste Handschrift, ausgeglichen"
       }
+    },
+    {
+      "url": "./manifests/images-aim3d-survey-map-iiif.json",
+      "name": {
+        "en": "Survey map - IIIF image service, deep zoom (localhost)",
+        "pl": "Mapa pomiarowa - serwis obrazów IIIF, głębokie powiększenie (localhost)",
+        "de": "Vermessungskarte - IIIF-Bilddienst, Deep Zoom (localhost)"
+      },
+      "group": "images",
+      "variant": {
+        "en": "Survey map, deep zoom, sharpened against the original",
+        "pl": "Mapa pomiarowa, głębokie powiększenie, wyostrzona obok oryginału",
+        "de": "Vermessungskarte, Deep Zoom, geschärft neben dem Original"
+      }
+    },
+    {
+      "url": "./manifests/images-aim3d-survey-map-tour.json",
+      "name": {
+        "en": "Survey map - a tour of its details, deep zoom (localhost)",
+        "pl": "Mapa pomiarowa - wycieczka po szczegółach, głębokie powiększenie (localhost)",
+        "de": "Vermessungskarte - ein Rundgang durch ihre Details, Deep Zoom (localhost)"
+      },
+      "group": "images",
+      "variant": {
+        "en": "Survey map, a tour: six details zoomed in",
+        "pl": "Mapa pomiarowa, wycieczka: sześć powiększonych szczegółów",
+        "de": "Vermessungskarte, Rundgang: sechs vergrößerte Details"
+      }
     }
   ]
 }

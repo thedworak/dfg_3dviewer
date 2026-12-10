@@ -1,0 +1,645 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/images/iiif/survey-map/manifest-tour.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Survey map: a tour of its details"
+    ],
+    "pl": [
+      "Mapa pomiarowa: wycieczka po szczegółach"
+    ],
+    "de": [
+      "Vermessungskarte: ein Rundgang durch ihre Details"
+    ]
+  },
+  "rights": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/images/iiif/survey-map/scene",
+      "type": "Scene",
+      "label": {
+        "en": [
+          "survey-map"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/images/iiif/survey-map/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/images/iiif/survey-map/full/1024,768/0/default.jpg",
+                "type": "Image",
+                "format": "image/jpeg",
+                "width": 4096,
+                "height": 3072,
+                "service": [
+                  {
+                    "id": "./examples/images/iiif/survey-map",
+                    "type": "ImageService3",
+                    "profile": "level0"
+                  }
+                ]
+              },
+              "target": {
+                "id": "./examples/images/iiif/survey-map/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/images/iiif/survey-map/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-01-sheet",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The whole sheet"
+                ],
+                "pl": [
+                  "Cały arkusz"
+                ],
+                "de": [
+                  "Das ganze Blatt"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "An estate survey of 1832, invented for this example: 4096 by 3072 pixels, shown first as a 1024-pixel overview. Zoom in anywhere and the viewer fetches only the tiles of the part in view, at the resolution the screen needs.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Pomiar majątku z 1832 roku, wymyślony na potrzeby tego przykładu: 4096 na 3072 piksele, najpierw pokazane jako podgląd szeroki na 1024 piksele. Po powiększeniu przeglądarka pobiera tylko kafle widocznej części, w rozdzielczości, jakiej potrzebuje ekran.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Eine Gutsvermessung von 1832, für dieses Beispiel erfunden: 4096 mal 3072 Pixel, zuerst als 1024 Pixel breite Übersicht. Beim Vergrößern lädt der Viewer nur die Kacheln des sichtbaren Teils, in der Auflösung, die der Bildschirm braucht.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 0,
+                    "y": 0,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  0,
+                  0,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    0,
+                    0,
+                    4300
+                  ],
+                  "target": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-02-cartouche",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The cartouche"
+                ],
+                "pl": [
+                  "Kartusz"
+                ],
+                "de": [
+                  "Die Kartusche"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "The title, the year and the scale of chains. In the overview they are a pale box; zoomed in, they read.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Tytuł, rok i podziałka w łańcuchach. W podglądzie to blady prostokąt; w powiększeniu da się je przeczytać.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Titel, Jahr und Kettenmaßstab. In der Übersicht ein blasses Feld; vergrößert sind sie lesbar.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 1042,
+                    "y": -1224,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  1042,
+                  -1224,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    1742,
+                    -1316,
+                    1100
+                  ],
+                  "target": [
+                    1742,
+                    -1316,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-03-field-96",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "Field 96"
+                ],
+                "pl": [
+                  "Działka 96"
+                ],
+                "de": [
+                  "Flurstück 96"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "Each field has its number and its area in acres and roods: 25 a. 2 r. here. At the overview's size the figures are a few pixels high; the full-resolution tiles make them legible.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Każda działka ma swój numer i powierzchnię w akrach i rodach: tu 25 a. 2 r. W rozmiarze podglądu cyfry mają kilka pikseli wysokości; kafle w pełnej rozdzielczości czynią je czytelnymi.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Jedes Flurstück trägt seine Nummer und Fläche in Acres und Roods: hier 25 a. 2 r. In der Übersicht sind die Ziffern wenige Pixel hoch; die Kacheln in voller Auflösung machen sie lesbar.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": -754,
+                    "y": 364,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  -754,
+                  364,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    -754,
+                    301,
+                    480
+                  ],
+                  "target": [
+                    -754,
+                    301,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-04-woods",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "Woods"
+                ],
+                "pl": [
+                  "Lasy"
+                ],
+                "de": [
+                  "Wälder"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "Fields 142 and 143 are hatched: woodland. The hatching's lines are a pixel wide - sharpening or the edges filter work on the tiles as on the whole image.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Działki 142 i 143 są kreskowane: las. Kreski mają piksel szerokości - wyostrzanie i filtr krawędzi działają na kaflach tak jak na całym obrazie.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Die Flurstücke 142 und 143 sind schraffiert: Wald. Die Schraffur ist ein Pixel breit - Schärfen und Kantenfilter wirken auf den Kacheln wie auf dem ganzen Bild.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": -446,
+                    "y": -376,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  -446,
+                  -376,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    -446,
+                    -489,
+                    640
+                  ],
+                  "target": [
+                    -446,
+                    -489,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-05-river",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The river"
+                ],
+                "pl": [
+                  "Rzeka"
+                ],
+                "de": [
+                  "Der Fluss"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "The river's two banks and the strokes of its current: the fields stop where it meanders through the estate.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Dwa brzegi rzeki i kreski jej nurtu: działki kończą się tam, gdzie meandruje przez majątek.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Die beiden Ufer des Flusses und die Striche seiner Strömung: die Flurstücke enden, wo er durch das Gut mäandert.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 452,
+                    "y": -27,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  452,
+                  -27,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    452,
+                    -27,
+                    900
+                  ],
+                  "target": [
+                    452,
+                    -27,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/tour-06-grid",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The grid"
+                ],
+                "pl": [
+                  "Siatka"
+                ],
+                "de": [
+                  "Das Gitter"
+                ]
+              },
+              "created": "2026-11-11T00:00:00.000Z",
+              "modified": "2026-11-11T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "The grid's columns are numbered along the top, its rows lettered down the side, one square every 256 pixels: a place on the map is named like A 00.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Kolumny siatki są ponumerowane u góry, wiersze oznaczone literami z boku, kwadrat co 256 pikseli: miejsce na mapie nazywa się np. A 00.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Die Spalten des Gitters sind oben nummeriert, die Zeilen seitlich mit Buchstaben, ein Quadrat alle 256 Pixel: ein Ort auf der Karte heißt etwa A 00.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/images/iiif/survey-map/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": -1898,
+                    "y": 1386,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  -1898,
+                  1386,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    -1918,
+                    1416,
+                    380
+                  ],
+                  "target": [
+                    -1918,
+                    1416,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.3",
+    "generatedAt": "2026-11-11T00:00:00.000Z",
+    "camera": {
+      "position": [
+        0,
+        0,
+        4300
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 45,
+      "zoom": 1,
+      "distance": 4300,
+      "perspectiveMode": "perspective"
+    },
+    "viewer": {
+      "tour": {
+        "autostart": true,
+        "autoplay": true,
+        "stepDuration": 8,
+        "transitionDuration": 2.5,
+        "loop": true
+      }
+    },
+    "image": {
+      "sharpen": 0.3
+    }
+  },
+  "summary": {
+    "en": [
+      "A large map from its IIIF image service: six stops, each zoomed in on a detail only the full-resolution tiles show."
+    ],
+    "pl": [
+      "Duża mapa z serwisu obrazów IIIF: sześć przystanków, każdy z powiększeniem szczegółu, który pokazują dopiero kafle w pełnej rozdzielczości."
+    ],
+    "de": [
+      "Eine große Karte aus ihrem IIIF-Bilddienst: sechs Stationen, jede vergrößert auf ein Detail, das erst die Kacheln in voller Auflösung zeigen."
+    ]
+  }
+}

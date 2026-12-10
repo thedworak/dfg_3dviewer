@@ -1,6 +1,7 @@
 import THREE from "./init.js";
 import { core } from "./core.js";
 import { readImageMetadata } from "./image-metadata.js";
+import { BASE_SIZE, tilesOver, wholeImageUrl } from "./IIIF/image-service.js";
 
 // 2D images (JPEG, PNG, WebP, AVIF, GIF, BMP): one image, or a set of them
 // (a .zip of photos, several files dropped at once), shown as a plane facing
@@ -32,6 +33,14 @@ import { readImageMetadata } from "./image-metadata.js";
 // covariance) come once per image from a copy at most STATS_SIZE pixels
 // across. Settings (root.userData.image) are JSON and shared by the images
 // of a set.
+//
+// Deep zoom: an image from an IIIF Image API service (an item with `iiif`,
+// IIIF/image-service.js) is the whole image at most BASE_SIZE pixels across,
+// with the statistics of it, and over it the tiles of the level the zoom
+// needs, each a plane of its own with the same shader and settings (its
+// `region`: where it is in the image). Tiles of a coarser level stay until
+// the finer ones are in. A filter that reads neighbours (sharpen, relief,
+// edges) sees a tile's edge as the image's.
 
 export const IMAGE_FILTER_DEFAULTS = Object.freeze({
   brightness: 0,
@@ -94,6 +103,7 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 levelHigh;
   uniform vec3 dMean;
   uniform mat3 dMatrix;
+  uniform vec4 region;
   varying vec2 vUv;
 
   vec4 tex(vec2 uv) { return texture2D(map, vec2(uv.x, 1.0 - uv.y)); }
@@ -135,6 +145,8 @@ const FRAGMENT = /* glsl */ `
   }
 
   void main() {
+    // Where in the whole image (a tile is a part of it).
+    vec2 g = region.xy + vUv * region.zw;
     vec4 source = tex(vUv);
     vec3 c = source.rgb;
     if (sharpen > 0.0) {
@@ -179,11 +191,11 @@ const FRAGMENT = /* glsl */ `
     else if (falseColor == 2) c = viridis(luma(c));
     else if (falseColor == 3) c = turbo(luma(c));
     c = clamp(c, 0.0, 1.0);
-    if (split >= 0.0 && vUv.x < split) c = source.rgb;
+    if (split >= 0.0 && g.x < split) c = source.rgb;
     // Transparency over a checkerboard.
     float check = mod(floor(gl_FragCoord.x / 8.0) + floor(gl_FragCoord.y / 8.0), 2.0);
     c = mix(vec3(0.78 + 0.12 * check), c, source.a);
-    if (split >= 0.0 && abs(vUv.x - split) < texel.x * 1.5) c = vec3(1.0, 0.72, 0.3);
+    if (split >= 0.0 && abs(g.x - split) < max(fwidth(g.x), texel.x * region.z) * 1.5) c = vec3(1.0, 0.72, 0.3);
     gl_FragColor = vec4(encodeLinear ? toLinear(c) : c, 1.0);
     #include <colorspace_fragment>
   }
@@ -221,6 +233,24 @@ function createMaterial() {
       levelHigh: { value: new THREE.Vector3(1, 1, 1) },
       dMean: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
       dMatrix: { value: new THREE.Matrix3() },
+      region: { value: new THREE.Vector4(0, 0, 1, 1) },
+    },
+  });
+}
+
+// A tile's material: the image's own uniforms (the settings, the
+// statistics), its own texture, texel size and place in the image.
+function createTileMaterial(base, texture, tile, info) {
+  return new THREE.ShaderMaterial({
+    name: "Image tile",
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    toneMapped: false,
+    uniforms: {
+      ...base.uniforms,
+      map: { value: texture },
+      texel: { value: new THREE.Vector2(1 / tile.width, 1 / tile.height) },
+      region: { value: new THREE.Vector4(tile.x / info.width, tile.y / info.height, tile.w / info.width, tile.h / info.height) },
     },
   });
 }
@@ -330,9 +360,14 @@ export function imageStatistics(pixels) {
 
 // ---- loading ----
 
+// An item of a service: its whole image at most BASE_SIZE across.
+function itemUrl(item) {
+  return item.iiif ? wholeImageUrl(item.iiif, Math.min(BASE_SIZE, maxTextureSize())).url : item.url;
+}
+
 async function itemBytes(item) {
   if (item.file) return item.file.arrayBuffer();
-  const response = await fetch(item.url);
+  const response = await fetch(itemUrl(item));
   if (!response.ok) throw new Error(`Could not load ${item.name} (${response.status}).`);
   return response.arrayBuffer();
 }
@@ -377,7 +412,8 @@ function statisticsOf(bitmap) {
 // A small JPEG of the image for the filmstrip (a data: URL).
 export async function imageThumbnail(item) {
   if (item.thumbnail) return item.thumbnail;
-  const blob = item.file || await (await fetch(item.url)).blob();
+  const url = item.iiif ? wholeImageUrl(item.iiif, THUMBNAIL_SIZE * 2).url : item.url;
+  const blob = item.file || await (await fetch(url)).blob();
   const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
   const factor = Math.min(1, THUMBNAIL_SIZE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
@@ -402,8 +438,14 @@ export async function buildImageModel(items, { index = 0, name = "Image" } = {})
   plane.name = "Image";
   plane.userData.isImagePlane = true;
   root.add(plane);
-  const state = { root, plane, material, items, index: -1, texture: null, stats: null, loading: null, listeners: new Set() };
+  const state = { root, plane, material, items, index: -1, texture: null, stats: null, loading: null, listeners: new Set(), deep: null };
   states.set(root, state);
+  // Deep zoom: the tiles the view needs, chosen as the plane is drawn.
+  // Only for the viewer's own camera: other passes (a thumbnail, a helper's
+  // view) draw the scene with theirs.
+  plane.onBeforeRender = (renderer, _scene, camera) => {
+    if (camera === core.camera || (camera.isArrayCamera && core.renderer?.xr?.isPresenting)) updateDeepZoom(state, renderer, camera);
+  };
   await showImage(root, index);
   return root;
 }
@@ -425,8 +467,12 @@ export async function showImage(root, index) {
   const token = {};
   state.loading = token;
   const bytes = await itemBytes(item);
-  const metadata = readImageMetadata(bytes, item.name.split(".").pop());
-  const { bitmap, width, height } = await decode(new Blob([bytes]));
+  const metadata = readImageMetadata(bytes, item.iiif ? "jpg" : item.name.split(".").pop());
+  const decoded = await decode(new Blob([bytes]));
+  const { bitmap } = decoded;
+  // A service's image: its full size, not the size of the whole image read.
+  const width = item.iiif ? item.iiif.width : decoded.width;
+  const height = item.iiif ? item.iiif.height : decoded.height;
   if (state.loading !== token || !states.has(root)) {
     bitmap.close();
     return false;
@@ -441,6 +487,7 @@ export async function showImage(root, index) {
   texture.anisotropy = core.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
   texture.needsUpdate = true;
   const previous = state.texture;
+  disposeDeepZoom(state);
   state.texture = texture;
   state.stats = stats;
   state.index = next;
@@ -464,8 +511,14 @@ export async function showImage(root, index) {
     height,
     shown: [bitmap.width, bitmap.height],
     metersPerPixel,
+    ...(item.iiif ? {
+      service: { id: item.iiif.id, version: item.iiif.version, level: item.iiif.level },
+      deepZoom: true,
+    } : {}),
     ...metadata,
     tags: metadata.tags,
+    // The service's image: its full size (the file read is its overview).
+    ...(item.iiif ? { width, height, size: undefined, format: `IIIF Image API ${item.iiif.version}` } : {}),
   };
   const uniforms = state.material.uniforms;
   uniforms.map.value = texture;
@@ -477,9 +530,219 @@ export async function showImage(root, index) {
   uniforms.dMean.value.fromArray(stats.dstretch.mean);
   const m = stats.dstretch.matrix;
   uniforms.dMatrix.value.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
+  if (item.iiif?.tiles.length) state.deep = createDeepZoom(state, item.iiif, bitmap.width);
   applyImageSettings(root);
   state.listeners.forEach((listener) => listener("image"));
   return true;
+}
+
+// ---- deep zoom ----
+
+const MAX_TILES_SHOWN = 96;
+const MAX_TILES_KEPT = 320;
+const TILE_REQUESTS = 6;
+const tileGeometry = new THREE.PlaneGeometry(1, 1);
+
+function createDeepZoom(state, info, shownWidth) {
+  const group = new THREE.Group();
+  group.name = "Image tiles";
+  state.plane.add(group);
+  // The levels finer than the whole image shown, finest first.
+  const baseScale = info.width / shownWidth;
+  const levels = info.tiles[0].scaleFactors.filter((scale) => scale < baseScale * 0.99);
+  return {
+    info, group, levels, baseScale,
+    tiles: new Map(), active: 0, frame: 0, level: null, failed: 0,
+    publish() {
+      state.root.userData.imageDeepZoom = {
+        levels: levels.slice(),
+        level: this.level,
+        tiles: [...this.tiles.values()].filter((tile) => tile.texture).length,
+        shown: this.group.children.filter((mesh) => mesh.visible).length,
+        failed: this.failed,
+      };
+    },
+  };
+}
+
+function disposeDeepZoom(state) {
+  const deep = state.deep;
+  if (!deep) return;
+  state.deep = null;
+  deep.closed = true;
+  deep.tiles.forEach((tile) => disposeTile(tile));
+  deep.group.removeFromParent();
+  delete state.root.userData.imageDeepZoom;
+}
+
+function disposeTile(tile) {
+  tile.abort?.abort();
+  tile.mesh?.removeFromParent();
+  tile.mesh?.material.dispose();
+  tile.texture?.image?.close?.();
+  tile.texture?.dispose();
+}
+
+const ndc = new THREE.Vector3();
+const local = new THREE.Vector3();
+const inverse = new THREE.Matrix4();
+const ray = new THREE.Ray();
+const facing = new THREE.Plane();
+const hit = new THREE.Vector3();
+
+// Screen pixels per image pixel, and the image's pixels in view, or null.
+function viewOfImage(state, renderer, camera, info) {
+  const plane = state.plane;
+  plane.updateWorldMatrix(true, false);
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  if (!size.x || !size.y) return null;
+  inverse.copy(plane.matrixWorld).invert();
+  facing.setFromNormalAndCoplanarPoint(
+    new THREE.Vector3(0, 0, 1).transformDirection(plane.matrixWorld),
+    new THREE.Vector3().setFromMatrixPosition(plane.matrixWorld),
+  );
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  let hits = 0;
+  for (const [nx, ny] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) {
+    ray.origin.setFromMatrixPosition(camera.matrixWorld);
+    if (camera.isOrthographicCamera) {
+      ray.origin.set(nx, ny, -1).unproject(camera);
+      ray.direction.set(0, 0, -1).transformDirection(camera.matrixWorld);
+    } else {
+      ray.direction.set(nx, ny, 0.5).unproject(camera).sub(ray.origin).normalize();
+    }
+    if (!ray.intersectPlane(facing, hit)) continue;
+    local.copy(hit).applyMatrix4(inverse);
+    const px = (local.x + 0.5) * info.width;
+    const py = (0.5 - local.y) * info.height;
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px);
+    y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    hits += 1;
+  }
+  if (hits < 4) return null;
+  // One image pixel at the view's centre, on the screen.
+  const centre = new THREE.Vector3((x0 + x1) / 2 / info.width - 0.5, 0.5 - (y0 + y1) / 2 / info.height, 0);
+  const a = ndc.copy(centre).applyMatrix4(plane.matrixWorld).project(camera).clone();
+  const b = ndc.copy(centre).setX(centre.x + 1 / info.width).applyMatrix4(plane.matrixWorld).project(camera);
+  const screenPerImage = Math.hypot((b.x - a.x) * size.x / 2, (b.y - a.y) * size.y / 2);
+  return {
+    screenPerImage,
+    x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(info.width, x1), y1: Math.min(info.height, y1),
+  };
+}
+
+function updateDeepZoom(state, renderer, camera) {
+  const deep = state.deep;
+  if (!deep || !camera) return;
+  deep.frame += 1;
+  const { info } = deep;
+  const view = viewOfImage(state, renderer, camera, info);
+  let wanted = [];
+  let level = null;
+  if (view && view.x1 > view.x0 && view.y1 > view.y0 && view.screenPerImage > 0) {
+    // Image pixels per screen pixel: the coarsest level still as sharp.
+    const need = 1 / view.screenPerImage;
+    const sharp = deep.levels.filter((scale) => scale <= need * 1.01);
+    level = sharp.length ? sharp[sharp.length - 1] : deep.levels[0] ?? null;
+    if (need >= deep.baseScale * 0.99) level = null;
+    // Too many tiles in view (a wide view of a huge image): a coarser level.
+    while (level !== null) {
+      wanted = tilesOver(info, level, view);
+      if (wanted.length <= MAX_TILES_SHOWN) break;
+      const coarser = deep.levels.find((scale) => scale > level);
+      level = coarser ?? null;
+      wanted = [];
+    }
+  }
+  deep.level = level;
+  const wantedKeys = new Set(wanted.map((tile) => tile.key));
+  for (const spec of wanted) {
+    let tile = deep.tiles.get(spec.key);
+    if (!tile) {
+      tile = { ...spec, texture: null, mesh: null, used: 0, loading: false, failed: false };
+      deep.tiles.set(spec.key, tile);
+    }
+    tile.used = deep.frame;
+  }
+  // Load: the wanted tiles not in yet, a few at a time.
+  for (const spec of wanted) {
+    if (deep.active >= TILE_REQUESTS) break;
+    const tile = deep.tiles.get(spec.key);
+    if (!tile.texture && !tile.loading && !tile.failed) loadTile(state, deep, tile);
+  }
+  // Shown: the wanted tiles that are in, and the coarser ones in view under
+  // them until the finer are in.
+  const inView = (tile) => view && tile.x < view.x1 && tile.x + tile.w > view.x0 && tile.y < view.y1 && tile.y + tile.h > view.y0;
+  const allIn = wanted.every((spec) => deep.tiles.get(spec.key).texture);
+  deep.tiles.forEach((tile) => {
+    if (!tile.mesh) return;
+    const shown = level !== null && (wantedKeys.has(tile.key)
+      || (!allIn && tile.scale > level && tile.scale < deep.baseScale && inView(tile)));
+    tile.mesh.visible = shown;
+    if (shown) tile.used = deep.frame;
+  });
+  // Kept: the tiles used last, up to MAX_TILES_KEPT.
+  if (deep.tiles.size > MAX_TILES_KEPT) {
+    const old = [...deep.tiles.values()].filter((tile) => !tile.loading && tile.used < deep.frame)
+      .sort((a, b) => a.used - b.used)
+      .slice(0, deep.tiles.size - MAX_TILES_KEPT);
+    old.forEach((tile) => {
+      disposeTile(tile);
+      deep.tiles.delete(tile.key);
+    });
+  }
+  deep.publish();
+}
+
+async function loadTile(state, deep, tile) {
+  tile.loading = true;
+  tile.abort = new AbortController();
+  deep.active += 1;
+  try {
+    const response = await fetch(tile.url, { signal: tile.abort.signal });
+    if (!response.ok) throw new Error(`${response.status}`);
+    const bitmap = await createImageBitmap(await response.blob(), {
+      imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none",
+    });
+    if (deep.closed || !deep.tiles.has(tile.key)) {
+      bitmap.close();
+      return;
+    }
+    const texture = new THREE.Texture(bitmap);
+    texture.flipY = false;
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = tile.scale > 1 ? THREE.LinearFilter : THREE.NearestFilter;
+    texture.needsUpdate = true;
+    tile.texture = texture;
+    const { info } = deep;
+    const mesh = new THREE.Mesh(tileGeometry, createTileMaterial(state.material, texture, tile, info));
+    mesh.name = `Image tile ${tile.key}`;
+    mesh.userData.isImageTile = true;
+    // Measured and picked on the image plane under it.
+    mesh.raycast = () => {};
+    // Finer levels in front of coarser ones, all just in front of the image.
+    const rank = deep.levels.length - deep.levels.indexOf(tile.scale);
+    const lift = Math.max(state.plane.scale.x, state.plane.scale.y) * 1e-5 * rank;
+    mesh.position.set((tile.x + tile.w / 2) / info.width - 0.5, 0.5 - (tile.y + tile.h / 2) / info.height, lift);
+    mesh.scale.set(tile.w / info.width, tile.h / info.height, 1);
+    mesh.renderOrder = rank;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    tile.mesh = mesh;
+    deep.group.add(mesh);
+  } catch (error) {
+    if (error?.name !== "AbortError") {
+      tile.failed = true;
+      deep.failed += 1;
+      if (deep.failed <= 3) console.warn("Could not load an image tile", tile.url, error);
+    }
+  } finally {
+    tile.loading = false;
+    tile.abort = null;
+    deep.active -= 1;
+  }
 }
 
 // The settings (root.userData.image) into the shader.
@@ -549,6 +812,7 @@ export async function renderEnhancedImage(root) {
 export function disposeImage(root) {
   const state = states.get(root);
   if (!state) return;
+  disposeDeepZoom(state);
   states.delete(root);
   state.loading = null;
   state.listeners.clear();

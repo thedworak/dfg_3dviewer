@@ -11,6 +11,7 @@
  * Environment (docker-compose.yml, service drupal):
  *   DRUPAL_PUBLIC_URL  the site as the browser reaches it (Main URL)
  *   WORKER_URL         the worker as this container reaches it
+ *   WORKER_BROWSER_URL the worker as the browser reaches it (the viewer's tools)
  */
 
 use Drupal\Core\Form\FormState;
@@ -114,6 +115,7 @@ foreach (['anonymous', 'authenticated'] as $role_id) {
 // The module's settings, through its form: what an administrator would type.
 $public_url = rtrim(getenv('DRUPAL_PUBLIC_URL') ?: 'http://localhost:8088', '/');
 $worker_url = rtrim(getenv('WORKER_URL') ?: 'http://worker:8080', '/');
+$worker_browser_url = rtrim(getenv('WORKER_BROWSER_URL') ?: 'http://localhost:8080', '/');
 $values = [
   'dfg_3dviewer_main_url' => $public_url,
   'dfg_3dviewer_basenamespace' => '',
@@ -146,9 +148,10 @@ $values = [
   'dfg_3dviewer_attribute_id' => 'data-node-id',
   'dfg_3dviewer_conversion_backend' => 'docker',
   'dfg_3dviewer_worker_url' => $worker_url,
+  'dfg_3dviewer_worker_browser_url' => $worker_browser_url,
   'dfg_3dviewer_ui' => 'menus',
   'dfg_3dviewer_editor' => 1,
-  'dfg_3dviewer_tools' => 'all -liveLink',
+  'dfg_3dviewer_tools' => 'all',
   // localhost would otherwise show the local preview's example models.
   'dfg_3dviewer_viewer_overrides' => '{"forceLocalPreview": false}',
 ];

@@ -179,7 +179,6 @@ class XmlExportController extends ControllerBase {
   protected function fetchJsonRecordFromDomain(int $id, string $domain): array {
     $json_base_url = trim((string) (
       $this->config('dfg_3dviewer.settings')->get('dfg_3dviewer_json_export_base_url')
-      ?? $this->config('dfg_3dviewer.settings')->get('json_export_base_url')
       ?? ''
     ));
     $source = trim($json_base_url !== '' ? $json_base_url : $domain);
@@ -486,9 +485,9 @@ class XmlExportController extends ControllerBase {
 
     $cfg = $this->config('dfg_3dviewer.settings');
     $field_candidates = array_values(array_filter(array_unique(array_merge([
-      trim((string) ($cfg->get('dfg_3dviewer_viewer_file_name') ?? $cfg->get('viewer_file_name') ?? '')),
-      trim((string) ($cfg->get('dfg_3dviewer_viewer_file_upload') ?? $cfg->get('viewer_file_upload') ?? '')),
-      trim((string) ($cfg->get('dfg_3dviewer_api_3d_file_field') ?? $cfg->get('api_3d_file_field') ?? '')),
+      trim((string) ($cfg->get('dfg_3dviewer_viewer_file_name') ?? '')),
+      trim((string) ($cfg->get('dfg_3dviewer_viewer_file_upload') ?? '')),
+      trim((string) ($cfg->get('dfg_3dviewer_api_3d_file_field') ?? '')),
     ], self::ADDITIONAL_MODEL_FIELD_CANDIDATES))));
 
     foreach (['wisski_individual', 'node'] as $entity_type) {
@@ -596,8 +595,8 @@ class XmlExportController extends ControllerBase {
   protected function preferredPublicBaseUrl(): string {
     $cfg = $this->config('dfg_3dviewer.settings');
     $candidates = [
-      trim((string) ($cfg->get('dfg_3dviewer_main_url') ?? $cfg->get('main_url') ?? '')),
-      trim((string) ($cfg->get('dfg_3dviewer_json_export_base_url') ?? $cfg->get('json_export_base_url') ?? '')),
+      trim((string) ($cfg->get('dfg_3dviewer_main_url') ?? '')),
+      trim((string) ($cfg->get('dfg_3dviewer_json_export_base_url') ?? '')),
     ];
 
     foreach ($candidates as $candidate) {

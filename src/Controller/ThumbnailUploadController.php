@@ -18,7 +18,6 @@ class ThumbnailUploadController extends ControllerBase {
     $config = \Drupal::config('dfg_3dviewer.settings');
     $base = (string) (
       $config->get('dfg_3dviewer_main_url')
-      ?? $config->get('main_url')
       ?? ''
     );
     $base = trim($base);

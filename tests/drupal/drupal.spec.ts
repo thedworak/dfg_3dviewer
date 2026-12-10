@@ -103,6 +103,45 @@ test('the settings form writes what the viewer reads: a tool taken away leaves t
   await setTools(page, 'all -liveLink');
 });
 
+test('the worker\'s address for the browser: in viewer-settings.json, and the viewer calls the worker there', async ({ page }) => {
+  await logIn(page);
+  await page.goto('/admin/config/dfg_3dviewer');
+  // The kit's value (docker-compose.yml, WORKER_BROWSER_URL): the worker's
+  // published port, not the address Drupal itself uses (http://worker:8080).
+  const workerUrl = await page.inputValue('#edit-dfg-3dviewer-worker-browser-url');
+  expect(workerUrl).toMatch(/^https?:\/\//);
+  await expect(page.locator('#edit-dfg-3dviewer-worker-url')).not.toHaveValue(workerUrl);
+
+  // Not an address: refused.
+  await page.fill('#edit-dfg-3dviewer-worker-browser-url', 'worker example');
+  await page.click('#edit-submit');
+  await expect(page.locator('.messages--error')).toContainText('An http(s) address');
+
+  await saveSettings(page, async () => {
+    await page.fill('#edit-dfg-3dviewer-worker-browser-url', `${workerUrl}/`);
+  });
+  const settings = await (await page.request.get('/modules/dfg_3dviewer/dist/drupal/main/viewer-settings.json')).json();
+  expect(settings.workerUrl).toBe(workerUrl);
+
+  // The viewer asks the worker (here its accounts' settings, as the sign-in
+  // panel does) at that address, not at the site's own /api/.
+  const siteApi: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin === new URL(page.url()).origin && url.pathname.startsWith('/api/auth/')) siteApi.push(url.pathname);
+  });
+  // The accounts' settings, not the first request: the status poller asks
+  // the worker about the node's conversion job first, a 404 without one.
+  const toWorker = page.waitForRequest((request) => request.url().startsWith(`${workerUrl}/api/auth/`), { timeout: 60_000 });
+  await page.goto('/node/1');
+  await waitForViewer(page);
+  await page.evaluate(() => (window as any).Viewer.refreshAuthState());
+  const request = await toWorker;
+  const response = await request.response();
+  expect(response?.ok()).toBe(true);
+  expect(siteApi).toEqual([]);
+});
+
 test('the viewer in the core themes: styled, its height held, the toolbar on the canvas', async ({ page }) => {
   await logIn(page);
   const setDefaultTheme = async (theme: string) => {

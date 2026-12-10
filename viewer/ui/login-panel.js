@@ -1,7 +1,7 @@
 import { core } from "../core.js";
 import {
   apiUrl, appRequestHeaders, deleteAccountUrl, hasRemote, isAppBuild, manageSubscriptionsUrl, privacyUrl,
-  setSessionToken, termsUrl,
+  setSessionToken, termsUrl, usesSessionToken,
 } from "../remote.js";
 import { t } from "../i18n-utils.js";
 import { onAccountChange, onAppLogin } from "../app-hooks.js";
@@ -12,8 +12,9 @@ import { createTurnstile, turnstileProtects } from "../turnstile.js";
 import { openFormDialog } from "./form-dialog.js";
 
 // Worker endpoints (see worker/auth.py). On a page the repository serves,
-// the session is a same-origin cookie; the app (another origin) sends its
-// session token instead (remote.js appRequestHeaders).
+// the session is a same-origin cookie; the app and a page whose worker is on
+// another origin (`workerUrl`, a Drupal site) send a session token instead
+// (remote.js appRequestHeaders).
 async function authRequest(path, body) {
   const headers = appRequestHeaders();
   if (body) headers["Content-Type"] = "application/json";
@@ -400,7 +401,7 @@ export function attachLoginPanel(Viewer) {
           return authRequest("change-password", {
             currentPassword: current.input.value,
             password: fresh.value(),
-            ...(isAppBuild() ? { session: "token" } : {}),
+            ...(usesSessionToken() ? { session: "token" } : {}),
           });
         },
       });
@@ -585,7 +586,7 @@ export function attachLoginPanel(Viewer) {
     // Throws the worker's message (e.g. "Unknown username.") - other panels
     // sign in through this too and show it there.
     async runAuthAction(action, credentials) {
-      if (action === "login" && isAppBuild()) {
+      if (action === "login" && usesSessionToken()) {
         const result = await authRequest("login", { ...credentials, session: "token" });
         setSessionToken(result.token);
         await onAppLogin();

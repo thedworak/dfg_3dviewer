@@ -387,7 +387,11 @@ export function attachAnnotationSpread(Viewer) {
         // step); without a marker a dot marks the point instead.
         const marker = markers.get(item.id);
         let badgeRadius = 0;
-        if (marker) {
+        if (marker?.material.sizeAttenuation === false) {
+          // A marker of a size on the screen (a 2D image's): its scale is of
+          // the view's height.
+          badgeRadius = marker.scale.x * BADGE_RADIUS * core.camera.projectionMatrix.elements[5] * canvasRect.height / 2;
+        } else if (marker) {
           badgeEdge.copy(item.anchor).addScaledVector(cameraRight, marker.scale.x * BADGE_RADIUS);
           const edge = toScreen(badgeEdge);
           if (edge) badgeRadius = Math.hypot(edge.x - x, edge.y - y);

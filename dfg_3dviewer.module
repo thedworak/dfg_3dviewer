@@ -46,64 +46,52 @@ function dfg_3dviewer_config(): array {
 
 	$main_url = trim((string) (
 		$config->get('dfg_3dviewer_main_url')
-		?? $config->get('main_url')
 	)) ?: 'https://3d-repository.hs-mainz.de';
 
 	$json_export_base_url = trim((string) (
 		$config->get('dfg_3dviewer_json_export_base_url')
-		?? $config->get('json_export_base_url')
 	)) ?: $main_url;
 
 	$entity_bundle = trim((string) (
 		$config->get('dfg_3dviewer_entitybundle')
-		?? $config->get('entitybundle')
 	)) ?: 'bd3d7baa74856d141bcff7b4193fa128';
 
 	$viewer_file_upload = trim((string) (
 		$config->get('dfg_3dviewer_viewer_file_upload')
-		?? $config->get('viewer_file_upload')
 	)) ?: 'fad29437cb2a561b91b26aca5dbb7c42';
 
 	$viewer_file_name = trim((string) (
 		$config->get('dfg_3dviewer_viewer_file_name')
-		?? $config->get('viewer_file_name')
 	)) ?: 'fb76901eb219495fee0512b5cdfdaa18';
 
 	$api_3d_file_field = trim((string) (
 		$config->get('dfg_3dviewer_api_3d_file_field')
-		?? $config->get('api_3d_file_field')
 	));
 
 	$image_generation = trim((string) (
 		$config->get('dfg_3dviewer_image_generation')
-		?? $config->get('image_generation')
 	)) ?: 'f605dc6b727a1099b9e52b3ccbdf5673';
 
 	$field_df = trim((string) (
 		$config->get('dfg_3dviewer_field_df')
-		?? $config->get('field_df')
 	)) ?: 'field_df';
 
 	$export_viewer = trim((string) (
 		$config->get('dfg_3dviewer_export_viewer')
-		?? $config->get('export_viewer')
 	)) ?: 'export_viewer';
 
 	$export_viewer_url = trim((string) (
 		$config->get('dfg_3dviewer_export_viewer_url')
-		?? $config->get('export_viewer_url')
 	)) ?: '';
 
 	$lightweight = filter_var(
 	$config->get('dfg_3dviewer_lightweight')
-		?? $config->get('lightweight')
 		?? false,
 	FILTER_VALIDATE_BOOLEAN
 	);
 
 	$gallery_image_class = trim((string) (
 		$config->get('dfg_3dviewer_gallery_image_class')
-		?? $config->get('gallery_image_class')
 	)) ?: 'field--name-fd6a974b7120d422c7b21b5f1f2315d9';
 
     $cfg = [

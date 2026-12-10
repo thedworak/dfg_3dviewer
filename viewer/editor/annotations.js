@@ -49,6 +49,7 @@ import {
   stopCameraIntro,
   suspendDefaultLights,
 } from "../IIIF/presentation4.js";
+import { imageBodyFromInfoUrl, isImageInfoUrl } from "../IIIF/image-service.js";
 
 // What a manifest says about itself, and a Scene about itself - kept when a
 // scene loaded from a manifest is exported again.
@@ -149,7 +150,8 @@ export function attachAnnotations(Viewer) {
     // depth test), like the numbers.
     addAnnotationLeaderLine(group, entry, anchor, marker) {
       const end = marker.position.clone();
-      end.y -= marker.scale.y * 0.42;
+      // A marker sized on the screen (a 2D image's) has no size in the scene.
+      if (marker.material.sizeAttenuation !== false) end.y -= marker.scale.y * 0.42;
       if (end.y <= anchor.y) return;
       const line = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([anchor, end]),
@@ -238,19 +240,26 @@ export function attachAnnotations(Viewer) {
         ? Viewer.createCertaintyBadgeTexture(certaintyLevel)
         : Viewer.createNumberTexture(index.toString());
 
+      // A 2D image is zoomed into, not walked round: its markers keep their
+      // size on the screen, or one zoomed in on a detail would cover it (a
+      // deep-zoom image is thousands of units across).
+      const onScreen = Viewer.getModelKind?.() === "image";
       const spriteMaterial = new THREE.SpriteMaterial({
         map: texture,
         transparent: true,
         depthTest: false,
         // Same look under every tone mapping / exposure preset.
         toneMapped: false,
+        sizeAttenuation: !onScreen,
       });
 
       const sprite = new THREE.Sprite(spriteMaterial);
       // Over the model and its see-through Level of Certainty overlays.
       sprite.renderOrder = 1000;
 
-      sprite.scale.set(radius, radius, 1);
+      // On screen: a fraction of the view's height.
+      const size = onScreen ? 0.06 : radius;
+      sprite.scale.set(size, size, 1);
 
       sprite.position.copy(position);
 
@@ -1407,15 +1416,20 @@ export function attachAnnotations(Viewer) {
           const url = (modelSlots.length > 1 && core.objectsConfig?.models?.[slot]?.url)
             || (slot === 0 ? core.fileObject.originalPath : "");
           if (!url) return null;
-          return buildModelAnnotation(
-            sceneId,
-            slot === 0 ? `${sceneId}/annotation/model` : `${sceneId}/annotation/model/${slot + 1}`,
-            {
+          // An image from an IIIF image service: the Image and its service.
+          const info = isImageInfoUrl(url) ? root.userData?.imageInfo : null;
+          const body = info
+            ? imageBodyFromInfoUrl(url, { version: info.service?.version, width: info.width, height: info.height })
+            : {
               id: url,
               // A Model - or the Sound or Image the scene shows.
               type: contentTypeOf(url),
               format: modelFormatOf(url) || (slot === 0 ? core.fileObject.mimeType : undefined) || undefined,
-            },
+            };
+          return buildModelAnnotation(
+            sceneId,
+            slot === 0 ? `${sceneId}/annotation/model` : `${sceneId}/annotation/model/${slot + 1}`,
+            body,
             root
           );
         })

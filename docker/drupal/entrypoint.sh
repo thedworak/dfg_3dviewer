@@ -17,6 +17,9 @@ if [ ! -f web/sites/default/settings.php ] || ! drush status --field=bootstrap 2
   drush php:script /opt/drupal-kit/setup.php
   drush cr
 fi
+# The module's updates (dfg_3dviewer.install), for a checkout that brought
+# new ones.
+drush updatedb -y
 drush cr
 drush php:script /opt/drupal-kit/resave.php || echo "drupal-kit: the settings were not saved again, see above" >&2
 chown -R www-data:www-data web/sites/default/files

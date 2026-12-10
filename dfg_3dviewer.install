@@ -1,0 +1,73 @@
+<?php
+
+/**
+ * @file
+ * Updates of the DFG 3D Viewer module's configuration.
+ */
+
+/**
+ * The settings' keys before 2026-12: the install file wrote them without the
+ * module's prefix (and some under another name), the settings form with it.
+ * Unprefixed key => the key the module reads now.
+ */
+function dfg_3dviewer_legacy_settings_keys(): array {
+  return [
+    'main_url' => 'dfg_3dviewer_main_url',
+    'metadata_url' => 'dfg_3dviewer_metadata_url',
+    'json_export_base_url' => 'dfg_3dviewer_json_export_base_url',
+    'base_namespace' => 'dfg_3dviewer_basenamespace',
+    'container' => 'dfg_3dviewer_container',
+    'entity_bundle' => 'dfg_3dviewer_entitybundle',
+    'entitybundle' => 'dfg_3dviewer_entitybundle',
+    'ENTITY_BUNDLE' => 'dfg_3dviewer_entitybundle',
+    'viewer_file_upload' => 'dfg_3dviewer_viewer_file_upload',
+    'viewer_file_name' => 'dfg_3dviewer_viewer_file_name',
+    'api_3d_file_field' => 'dfg_3dviewer_api_3d_file_field',
+    'image_generation' => 'dfg_3dviewer_image_generation',
+    'field_df' => 'dfg_3dviewer_field_df',
+    'lightweight' => 'dfg_3dviewer_lightweight',
+    'scale_container_x' => 'dfg_3dviewer_scale_container_x',
+    'scale_container_y' => 'dfg_3dviewer_scale_container_y',
+    'gallery_container' => 'dfg_3dviewer_gallery_container',
+    'gallery_image_class' => 'dfg_3dviewer_gallery_image_class',
+    'gallery_image_id' => 'dfg_3dviewer_gallery_image_id',
+    'base_path' => 'dfg_3dviewer_base_module_path',
+    'entity_id_uri' => 'dfg_3dviewer_entity_id_uri',
+    'view_entity_path' => 'dfg_3dviewer_view_entity_path',
+    'attribute_id' => 'dfg_3dviewer_attribute_id',
+    'export_viewer' => 'dfg_3dviewer_export_viewer',
+    'export_viewer_url' => 'dfg_3dviewer_export_viewer_url',
+    'conversion_backend' => 'dfg_3dviewer_conversion_backend',
+    'worker_url' => 'dfg_3dviewer_worker_url',
+  ];
+}
+
+/**
+ * The settings under one set of keys: an unprefixed value is kept where the
+ * form never saved its own, then the unprefixed keys are removed.
+ */
+function dfg_3dviewer_update_10001() {
+  $config = \Drupal::configFactory()->getEditable('dfg_3dviewer.settings');
+  $moved = [];
+  $removed = [];
+  foreach (dfg_3dviewer_legacy_settings_keys() as $old => $new) {
+    $value = $config->get($old);
+    if ($value === NULL) {
+      continue;
+    }
+    if ($config->get($new) === NULL) {
+      $config->set($new, $value);
+      $moved[] = $old;
+    }
+    $config->clear($old);
+    $removed[] = $old;
+  }
+  if ($config->get('dfg_3dviewer_worker_browser_url') === NULL) {
+    $config->set('dfg_3dviewer_worker_browser_url', '');
+  }
+  $config->save();
+  return t('DFG 3D Viewer settings under one set of keys: @moved taken over, @removed old keys removed.', [
+    '@moved' => count($moved),
+    '@removed' => count($removed),
+  ]);
+}

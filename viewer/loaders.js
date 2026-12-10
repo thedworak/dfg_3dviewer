@@ -66,6 +66,7 @@ import { loadIfcProperties, ifcPropertiesUrlForModel, setIfcModel } from "./ifc-
 import { reportViewerError, showToast, toastHelper } from "./viewer-utils.js";
 import { t } from "./i18n-utils.js";
 import { detectTiledFormat, loadTiledModel, releaseTilesCamera } from "./tiles.js";
+import { isImageInfoUrl, readImageInfo } from "./IIIF/image-service.js";
 import { detectFileUnit } from "./editor/model-units.js";
 import { modelNeedsWebGL } from "./renderer-backend.js";
 import { maybeShowFirstRunHints } from "./ui/first-run-hints.js";
@@ -1396,6 +1397,19 @@ export async function loadModel() {
       }
 
       case "json": {
+        // An IIIF Image API service: a large image shown from its tiles
+        // (image2d.js, deep zoom).
+        if (isImageInfoUrl(core.fileObject.filename)) {
+          const [{ buildImageModel }, info] = await Promise.all([
+            loadImage2D(),
+            readImageInfo(new URL(modelPath, window.location.href).href),
+          ]);
+          updateLoadingStage("loadingLog.preparingGeometry", 99);
+          const name = decodeURIComponent(info.id.split("/").pop() || "Image");
+          const object = await buildImageModel([{ name, iiif: info }], { name });
+          await afterLoad({ object });
+          break;
+        }
         const tiledFormat = detectTiledFormat(core.fileObject.filename);
         if (tiledFormat) {
           updateLoadingStage("loadingLog.loadingModel", 10);

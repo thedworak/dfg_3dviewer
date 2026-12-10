@@ -36,13 +36,11 @@ class ConvertProcessService {
 
         $backend = strtolower(trim((string) (
             $config->get('dfg_3dviewer_conversion_backend')
-            ?? $config->get('conversion_backend')
             ?? 'local'
         )));
 
         $worker_url = rtrim(trim((string) (
             $config->get('dfg_3dviewer_worker_url')
-            ?? $config->get('worker_url')
             ?? ''
         )), '/');
 

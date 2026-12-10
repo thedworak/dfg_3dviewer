@@ -36,7 +36,74 @@ centimetres. Without it, one scene unit is one pixel. Transparent pixels
 show over a checkerboard.
 
 Images larger than the GPU's texture size (at most 8192 pixels across) are
-shown scaled down. The panel says at what size.
+shown scaled down. The panel says at what size. A larger image is shown
+whole, at full resolution, from an IIIF image service (below).
+
+## Large images: IIIF image services (deep zoom)
+
+An image served by an IIIF Image API service (version 2 or 3: an image
+server such as IIPImage, Cantaloupe or a museum's, or a static set of tiles)
+is opened by its `info.json`: by URL, from the example list, or from a
+manifest whose Image has the service (`viewer/IIIF/image-service.js`).
+
+- **First** the whole image, at most 1024 pixels across: a size the service
+  lists (a static set holds only those), the server's own `!1024,1024`
+  (level 1 and above), or the coarsest tile. The statistics (histogram,
+  auto levels, equalisation, the decorrelation stretch) are this image's.
+- **Zoomed in**, the tiles of the level the screen needs, of the part in
+  view: each a plane of its own over the image, with the same shader and
+  the same settings, so every tool and the comparison line work on them.
+  A coarser level's tiles stay until the finer ones are in. At most 96
+  tiles are shown and 320 kept; 6 are requested at a time.
+- The ruler measures in the image's pixels: an IIIF service gives no
+  resolution.
+- A filter that reads neighbouring pixels (sharpen, relief, edges) sees a
+  tile's edge as the image's: a faint seam may show there.
+- **Save the image (PNG)** saves the whole image at the size it was read
+  (1024 across), not the full resolution.
+
+The panel gives the full size ("tiles to full resolution as you zoom in")
+and the service: its address, its version and its level.
+
+In a manifest the body is the Image with its `service`
+(`ImageService3`, or `ImageService2` with `@id`); its `id` is what a viewer
+without the service shows. A manifest saved from the viewer writes both:
+
+```json
+{ "id": "https://example.org/iiif/map/full/max/0/default.jpg", "type": "Image",
+  "format": "image/jpeg", "width": 4096, "height": 3072,
+  "service": [{ "id": "https://example.org/iiif/map", "type": "ImageService3", "profile": "level0" }] }
+```
+
+The example, *Survey map, deep zoom* in *Images (2D)*, is a static set:
+`viewer/examples/images/iiif/survey-map/` (4096 × 3072, tiles of 512,
+levels 1 to 8, 2.2 MB), made by `scripts/build-iiif-tiles.py`. Its field
+numbers and areas only read zoomed in. The script also cuts any image into
+such a set, served by any web server:
+
+```bash
+python3 scripts/build-iiif-tiles.py --source big.tif --out site/iiif/big \
+  --id https://example.org/iiif/big
+```
+
+Without `--id` the service's id is `.`: the viewer reads a relative id
+against `info.json`'s own address, so the folder works wherever it is
+served (other viewers want the full address). The example manifest
+*Survey map - IIIF image service, deep zoom* opens it sharpened, with auto
+levels, against the original.
+
+*Survey map - a tour of its details* (`images-aim3d-survey-map-tour.json`)
+is a tour of six stops: the whole sheet, the cartouche, a field's number
+and area, the hatched woods, the river and the grid's figures. Each stop
+is a comment with a view zoomed in on its detail, where only the
+full-resolution tiles make it legible; the tour starts on its own. Both
+manifests are written by `scripts/build-media-manifests.py` (the image's
+pixel `(px, py)` is at `x = px - 2048, y = 1536 - py` in the scene).
+
+On a 2D image, the comments' numbered markers keep their size on the
+screen (a fraction of the view's height), rather than a size in the scene:
+zoomed in on a detail of a map thousands of pixels across, a marker sized
+for the whole image would cover it.
 
 ## The tools
 

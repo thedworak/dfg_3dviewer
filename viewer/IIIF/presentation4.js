@@ -2,6 +2,7 @@ import THREE from "../init.js";
 import { core } from "../core.js";
 import { unitNameToMeters } from "../editor/model-units.js";
 import { isShownMediaBody } from "./model-formats.js";
+import { imageInfoUrlOf } from "./image-service.js";
 
 // IIIF Presentation 4 (3D) scene content beyond the models themselves, read
 // from and written to plain manifest JSON (draft spec, IIIF 3D TSG; the
@@ -1184,6 +1185,8 @@ const NON_MODEL_TYPES = new Set(["Scene", "Canvas", "Image", "Video", "Sound", "
 export function isModelBody(body) {
   const { resource } = resolveBody(body);
   const type = String(typeOf(resource) || "").toLowerCase();
+  // An Image with an IIIF image service: shown from its tiles (deep zoom).
+  if (type === "image" && imageInfoUrlOf(resource)) return true;
   // An audio file or a 2D image as the scene's content (audio.js, image2d.js).
   if (isShownMediaBody(type, resource?.id)) return true;
   return type === "model" || (!CAMERA_TYPES.has(typeOf(resource)) && !LIGHT_TYPES.has(typeOf(resource))
@@ -1195,5 +1198,10 @@ export function isModelBody(body) {
 export { modelFormatOf, contentTypeOf } from "./model-formats.js";
 
 export function modelUrlOf(body) {
-  return resolveBody(body).resource?.id || null;
+  const { resource } = resolveBody(body);
+  if (String(typeOf(resource) || "").toLowerCase() === "image") {
+    const info = imageInfoUrlOf(resource);
+    if (info) return info;
+  }
+  return resource?.id || null;
 }

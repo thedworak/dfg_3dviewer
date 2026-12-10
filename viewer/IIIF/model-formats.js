@@ -44,6 +44,8 @@ export function modelFormatOf(url) {
 // "Model", "Sound" or "Image".
 export function contentTypeOf(url) {
   const extension = extensionOf(url);
+  // An IIIF image service's info.json (image-service.js).
+  if (/(^|\/)info\.json$/i.test(String(url || "").split(/[?#]/)[0])) return "Image";
   if (SOUND_FORMATS[extension]) return "Sound";
   if (IMAGE_FORMATS[extension]) return "Image";
   return "Model";

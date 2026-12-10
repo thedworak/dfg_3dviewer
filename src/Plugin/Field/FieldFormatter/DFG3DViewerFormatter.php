@@ -167,7 +167,7 @@ class DFG3DViewerFormatter extends FileFormatterBase {
           && str_starts_with($path, '/sites/default/files/')
         ) {
           $cfg = \Drupal::config('dfg_3dviewer.settings');
-          $main_url = trim((string) ($cfg->get('dfg_3dviewer_main_url') ?? $cfg->get('main_url') ?? ''));
+          $main_url = trim((string) ($cfg->get('dfg_3dviewer_main_url') ?? ''));
           $main_parts = parse_url($main_url);
           $main_host = is_array($main_parts) ? (string) ($main_parts['host'] ?? '') : '';
           $has_safe_main = is_array($main_parts)

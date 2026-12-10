@@ -291,11 +291,11 @@ class DFG3dViewerConfigForm extends FormBase {
       'viewer_file_upload' => $default_config->get('dfg_3dviewer_viewer_file_upload'),
       'image_generation' => $default_config->get('dfg_3dviewer_image_generation'),
       'viewer_file_name' => $default_config->get('dfg_3dviewer_viewer_file_name'),
-      'api_3d_file_field' => $default_config->get('dfg_3dviewer_api_3d_file_field') ?? $default_config->get('api_3d_file_field'),
+      'api_3d_file_field' => $default_config->get('dfg_3dviewer_api_3d_file_field'),
       'field_df' => $default_config->get('dfg_3dviewer_field_df'),
-      'main_url' => $default_config->get('dfg_3dviewer_main_url') ?? $default_config->get('main_url'),
-      'metadata_url' => $default_config->get('dfg_3dviewer_metadata_url') ?? $default_config->get('metadata_url'),
-      'json_export_base_url' => $default_config->get('dfg_3dviewer_json_export_base_url') ?? $default_config->get('json_export_base_url'),
+      'main_url' => $default_config->get('dfg_3dviewer_main_url'),
+      'metadata_url' => $default_config->get('dfg_3dviewer_metadata_url'),
+      'json_export_base_url' => $default_config->get('dfg_3dviewer_json_export_base_url'),
       'basenamespace' => $default_config->get('dfg_3dviewer_basenamespace'),
       'container' => $default_config->get('dfg_3dviewer_container'),
       'height' => $default_config->get('dfg_3dviewer_height') ?? DFG_3DVIEWER_DEFAULT_HEIGHT,
@@ -311,8 +311,9 @@ class DFG3dViewerConfigForm extends FormBase {
       'attribute_id' => $default_config->get('dfg_3dviewer_attribute_id'),
 	  'export_viewer' => $default_config->get('dfg_3dviewer_export_viewer'),
 	  'export_viewer_url' => $default_config->get('dfg_3dviewer_export_viewer_url'),
-	  'conversion_backend' => $default_config->get('dfg_3dviewer_conversion_backend') ?? $default_config->get('conversion_backend') ?? 'local',
-	  'worker_url' => $default_config->get('dfg_3dviewer_worker_url') ?? $default_config->get('worker_url'),
+	  'conversion_backend' => $default_config->get('dfg_3dviewer_conversion_backend') ?? 'local',
+	  'worker_url' => $default_config->get('dfg_3dviewer_worker_url'),
+	  'worker_browser_url' => $default_config->get('dfg_3dviewer_worker_browser_url') ?? '',
 	  // Settings the form did not have before: what viewer-settings.json
 	  // holds, until the form is saved once.
 	  'ui' => $default_config->get('dfg_3dviewer_ui') ?? $this->fileSetting($file_viewer, 'ui', 'menus'),
@@ -642,12 +643,20 @@ class DFG3dViewerConfigForm extends FormBase {
 		'#type' => 'textfield',
 		'#title' => $this->t('Worker container URL'),
 		'#required' => false,
-		'#description' => $this->t('Base URL of the worker container as this Drupal server reaches it, e.g. <code>http://worker:8080</code> (same Docker network) or a remote https URL. Used only for conversions: the viewer in the browser does not get it, so its tools that ask the worker (live link, AI) work only if the site serves the worker&apos;s <code>/api/</code> under its own address.'),
+		'#description' => $this->t('Base URL of the worker container as this Drupal server reaches it, e.g. <code>http://worker:8080</code> (same Docker network) or a remote https URL. Used for conversions; the viewer in the browser gets the address below.'),
 		'#states' => [
 			'visible' => [
 				':input[name="dfg_3dviewer_conversion_backend"]' => ['value' => 'docker'],
 			],
 		],
+    ];
+
+	$form['backend_wrapper']['dfg_3dviewer_worker_browser_url'] = [
+		'#default_value' => $default_settings['worker_browser_url'],
+		'#type' => 'textfield',
+		'#title' => $this->t('Worker address for the viewer in the browser'),
+		'#required' => false,
+		'#description' => $this->t('Where visitors&apos; browsers reach the worker, for the viewer&apos;s tools that ask it: live link, AI, upload, the suggested scene, the models it serves. A public address, e.g. <code>https://worker.example.org</code>, or a path on this site that a proxy passes to it, e.g. <code>/worker</code>. Not the address above when that one is only reachable from this server (<code>http://worker:8080</code>, <code>localhost</code>). Empty: the site&apos;s own <code>/api/</code>, for a site that serves the worker under its own address. With a worker on another address, signing in to it keeps its session in the browser as a token.'),
     ];
 
 	$form['interface_wrapper'] = [
@@ -700,6 +709,10 @@ class DFG3dViewerConfigForm extends FormBase {
   }
 
 	public function validateForm(array &$form, FormStateInterface $form_state) {
+		$worker_browser_url = trim((string) $form_state->getValue('dfg_3dviewer_worker_browser_url'));
+		if ($worker_browser_url !== '' && !preg_match('~^(https?://[^\s/]+(/\S*)?|/[^/\s]\S*)$~i', $worker_browser_url)) {
+			$form_state->setErrorByName('dfg_3dviewer_worker_browser_url', $this->t('An http(s) address, e.g. https://worker.example.org, or a path on this site starting with /, e.g. /worker.'));
+		}
 		$pickers = array_merge([['fields', 'dfg_3dviewer_entitybundle']], self::FIELD_PICKERS);
 		foreach ($pickers as [, $name]) {
 			if ($form_state->getValue($name) === self::OTHER) {
@@ -822,6 +835,7 @@ class DFG3dViewerConfigForm extends FormBase {
 	$settings->set('dfg_3dviewer_export_viewer_url', $new_vals['dfg_3dviewer_export_viewer_url']);
 	$settings->set('dfg_3dviewer_conversion_backend', $new_vals['dfg_3dviewer_conversion_backend']);
 	$settings->set('dfg_3dviewer_worker_url', rtrim((string) $new_vals['dfg_3dviewer_worker_url'], '/'));
+	$settings->set('dfg_3dviewer_worker_browser_url', rtrim(trim((string) $new_vals['dfg_3dviewer_worker_browser_url']), '/'));
 	$settings->set('dfg_3dviewer_ui', $new_vals['dfg_3dviewer_ui']);
 	$settings->set('dfg_3dviewer_tools', trim((string) $new_vals['dfg_3dviewer_tools']));
 	$settings->set('dfg_3dviewer_editor', (bool) $new_vals['dfg_3dviewer_editor']);
@@ -840,6 +854,8 @@ class DFG3dViewerConfigForm extends FormBase {
 		'metadataUrl' => $new_vals['dfg_3dviewer_metadata_url'],
 		'jsonExportBaseUrl' => $new_vals['dfg_3dviewer_json_export_base_url'],
 		'baseModulePath' => $normalized_base_module_path !== '' ? $normalized_base_module_path : dfg_3dviewer_default_assets_path(),
+		// Empty: removed from the file, the viewer calls the page's own /api/.
+		'workerUrl' => rtrim(trim((string) $new_vals['dfg_3dviewer_worker_browser_url']), '/') ?: NULL,
 		'entity' => [
 			'bundle' => $new_vals['dfg_3dviewer_entitybundle'],
 			'fieldDf' => $new_vals['dfg_3dviewer_field_df'],
@@ -914,6 +930,9 @@ class DFG3dViewerConfigForm extends FormBase {
 		if (($data_to_store['viewer'][$key] ?? NULL) === NULL) {
 			unset($data_to_store['viewer'][$key]);
 		}
+	}
+	if (($data_to_store['workerUrl'] ?? NULL) === NULL) {
+		unset($data_to_store['workerUrl']);
 	}
 
 	// Save file

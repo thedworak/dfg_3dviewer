@@ -4138,6 +4138,50 @@ test('sign-in and user management sit in their own account area, outside the exa
   await expect(accountBar).toBeHidden();
 });
 
+test('workerUrl: the worker on another address gets the /api/ calls, and its session as a token', async ({ page }) => {
+  const WORKER = 'http://worker.example.test';
+  await page.route('**/viewer-settings.json', async (route) => {
+    const settings = await (await route.fetch()).json();
+    settings.workerUrl = `${WORKER}/`;
+    await route.fulfill({ json: settings });
+  });
+  const calls = [];
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  await page.route(`${WORKER}/api/**`, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    calls.push({ path, method: request.method(), auth: request.headers().authorization || '', body: request.postData() || '' });
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' } });
+    if (path === '/api/auth/config') return route.fulfill({ headers: cors, json: { mode: 'required', registration: 'open', maxUploadBytes: 1000 } });
+    if (path === '/api/auth/login') return route.fulfill({ headers: cors, json: { user: { id: 7, username: 'ada' }, role: 'user', token: 'token-7' } });
+    if (path === '/api/auth/me') {
+      const signedIn = request.headers().authorization === 'Bearer token-7';
+      return route.fulfill({ headers: cors, json: signedIn ? { user: { id: 7, username: 'ada' }, role: 'user' } : { user: null } });
+    }
+    return route.fulfill({ headers: cors, json: {} });
+  });
+  const ownApi = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin === new URL(page.url()).origin && url.pathname.startsWith('/api/auth/')) ownApi.push(url.pathname);
+  });
+
+  await openViewer(page);
+  await waitForModel(page);
+  await page.evaluate(() => window.Viewer.refreshAuthState());
+  await expect.poll(() => calls.some((call) => call.path === '/api/auth/config')).toBe(true);
+  expect(await page.evaluate(() => window.Viewer.authState?.maxUploadBytes)).toBe(1000);
+
+  // Signing in: the session as a token (no cookie reaches another origin),
+  // sent with the next calls.
+  await page.evaluate(() => window.Viewer.runAuthAction('login', { username: 'ada', password: 'secret' }));
+  const login = calls.find((call) => call.path === '/api/auth/login' && call.method === 'POST');
+  expect(JSON.parse(login.body)).toMatchObject({ username: 'ada', session: 'token' });
+  await expect.poll(() => page.evaluate(() => window.Viewer.authState?.user?.username)).toBe('ada');
+  expect(calls.filter((call) => call.path === '/api/auth/me' && call.method === 'GET').at(-1).auth).toBe('Bearer token-7');
+  expect(ownApi).toEqual([]);
+});
+
 test('model units: from the file, a remembered choice for implausible sizes, and imperial display', async ({ page }) => {
   test.slow();
   const readout = page.locator('#viewerMeasurementReadout');
@@ -6732,6 +6776,119 @@ test('manifests of a 2D image and of a sound: their settings applied, and saved 
   saved = await page.evaluate(() => window.Viewer.build3IFManifest());
   expect(saved.items[0].items[0].items[0].body).toMatchObject({ type: 'Sound', format: 'audio/wav' });
   expect(saved.AIM3DViewer.audio.range).toBe(70);
+});
+
+test('IIIF image service: deep zoom from its tiles, the tools on them, from a manifest and saved with its service', async ({ page }) => {
+  test.slow();
+  const requested = [];
+  page.on('request', (request) => {
+    const match = request.url().match(/survey-map\/(.+)$/);
+    if (match) requested.push(match[1]);
+  });
+  await openViewer(page, '/examples/images/iiif/survey-map/info.json');
+  await waitForModel(page);
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  const deep = () => page.evaluate(() => {
+    let root = null;
+    window.viewer.scene.traverse((object) => { if (object.userData.isImage2D) root = object; });
+    return { info: root.userData.imageInfo, zoom: root.userData.imageDeepZoom };
+  });
+  // The whole image from a size the service lists, not every tile.
+  let state = await deep();
+  expect(state.info).toMatchObject({ width: 4096, height: 3072, shown: [1024, 768], deepZoom: true, format: 'IIIF Image API 3' });
+  expect(state.info.service).toMatchObject({ version: 3, level: 0 });
+  expect(state.info.service.id).toMatch(/\/examples\/images\/iiif\/survey-map$/);
+  expect(requested).toContain('full/1024,768/0/default.jpg');
+  expect(state.zoom.levels).toEqual([1, 2]);
+  await expect(page.locator('#viewerImagePanel')).toContainText('tiles to full resolution');
+
+  // Zoomed in on the middle: the full resolution's tiles there, only those.
+  const zoomIn = () => page.evaluate(() => {
+    const { camera, controls } = window.Viewer;
+    window.Viewer.cameraTween?.stop?.();
+    window.Viewer.targetTween?.stop?.();
+    controls.enableDamping = false;
+    controls.target.set(-600, 300, 0);
+    camera.position.set(-600, 300, 620);
+    controls.update();
+  });
+  await waitForCameraIdle(page);
+  await zoomIn();
+  await expect.poll(async () => {
+    const { level, shown, tiles, failed } = (await deep()).zoom;
+    return { level, failed, enough: shown >= 4 && shown <= 12 && tiles >= shown };
+  }, { timeout: 30_000 }).toEqual({ level: 1, failed: 0, enough: true });
+  // Of the 48 tiles of the full resolution, those in view.
+  const fullTiles = requested.filter((path) => /^\d+,\d+,512,512\/512,512\//.test(path));
+  expect(fullTiles.length).toBeGreaterThanOrEqual(4);
+  expect(fullTiles.length).toBeLessThanOrEqual(16);
+
+  // The tools work on the tiles: their material shares the image's settings.
+  const tileUniforms = () => page.evaluate(() => {
+    let tile = null;
+    window.viewer.scene.traverse((object) => { if (object.userData.isImageTile && object.visible) tile = object; });
+    const u = tile.material.uniforms;
+    return { invert: u.invert.value, split: u.split.value, region: u.region.value.toArray().map((v) => Math.round(v * 1000) / 1000) };
+  });
+  await page.evaluate(() => {
+    const { root, api } = window.Viewer.imageState;
+    Object.assign(root.userData.image, { invert: true, compare: true, split: 0.4 });
+    api.applyImageSettings(root);
+  });
+  const uniforms = await tileUniforms();
+  expect(uniforms).toMatchObject({ invert: true, split: 0.4 });
+  expect(uniforms.region[2]).toBe(0.125);
+
+  // From a manifest: an Image with its service, its settings; saved again
+  // with the service.
+  requested.length = 0;
+  await loadExampleManifest(page, 'images-aim3d-survey-map-iiif.json');
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  state = await deep();
+  expect(state.info).toMatchObject({ width: 4096, deepZoom: true });
+  expect(requested).toContain('info.json');
+  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ autoLevels: true, sharpen: 0.5, compare: true, split: 0.55 });
+  const saved = await page.evaluate(() => window.Viewer.build3IFManifest());
+  const body = saved.items[0].items[0].items[0].body;
+  expect(body).toMatchObject({ type: 'Image', format: 'image/jpeg', width: 4096, height: 3072 });
+  expect(body.service[0]).toMatchObject({ type: 'ImageService3', profile: 'level0' });
+  expect(body.service[0].id).toMatch(/survey-map$/);
+  expect(body.id).toBe(`${body.service[0].id}/full/max/0/default.jpg`);
+  expect(validateAIM3DManifest(saved).errors).toEqual([]);
+});
+
+test('IIIF image service, a tour manifest: each stop zooms in on a detail, its tiles loaded, its marker sized on the screen', async ({ page }) => {
+  test.slow();
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await loadExampleManifest(page, 'images-aim3d-survey-map-tour.json');
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  await page.waitForFunction(() => window.Viewer.getTourSteps?.().length === 6);
+  // The markers keep their size on the screen: one zoomed in on a detail of
+  // a 4096-pixel map would otherwise cover it.
+  const markers = await page.evaluate(() => window.Viewer.annotationPOIMarkers.map((marker) => marker.material.sizeAttenuation));
+  expect(markers).toEqual([false, false, false, false, false, false]);
+
+  const zoom = () => page.evaluate(() => {
+    let root = null;
+    window.viewer.scene.traverse((object) => { if (object.userData.isImage2D) root = object; });
+    return root.userData.imageDeepZoom;
+  });
+  // Step 3, field 96: the camera over it, close; the full resolution there.
+  await page.evaluate(() => window.Viewer.goToTourStep(2));
+  await expect(page.locator('.viewer-tour-panel_title')).toHaveText('3. Field 96');
+  await expect.poll(() => page.evaluate(() => window.Viewer.tourState?.flight === null)).toBe(true);
+  const pose = await page.evaluate(() => window.Viewer.captureCurrentAnnotationView());
+  expect(pose.target.map(Math.round)).toEqual([-754, 301, 0]);
+  expect(Math.round(pose.position[2])).toBe(480);
+  await expect.poll(async () => {
+    const { level, shown, failed } = await zoom();
+    return { level, failed, some: shown > 0 };
+  }, { timeout: 30_000 }).toEqual({ level: 1, failed: 0, some: true });
+
+  // Step 1, the whole sheet: the overview alone, no tiles shown.
+  await page.evaluate(() => window.Viewer.goToTourStep(0));
+  await expect.poll(async () => (await zoom()).shown, { timeout: 30_000 }).toBe(0);
 });
 
 test('a .zip the repository converted: loaded from its conversion, not downloaded', async ({ page }) => {

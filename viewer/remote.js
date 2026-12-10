@@ -41,6 +41,28 @@ export function remoteBase() {
   return stored ? String(stored).trim().replace(/\/+$/, '') : defaultRemoteUrl();
 }
 
+// The worker the viewer calls (/api/..., the models it serves): the
+// repository in the app; elsewhere `workerUrl` from viewer-settings.json
+// when the page is not served by the worker itself (a Drupal site: the
+// module's worker address). Empty: the page's own origin, as before.
+export function workerBase() {
+  if (isAppBuild()) return remoteBase();
+  const configured = String(core.CONFIG?.workerUrl ?? '').trim();
+  if (!configured) return '';
+  // A path on the page's own site ("/worker"): a proxy in front of it.
+  if (configured.startsWith('/') && !configured.startsWith('//')) return configured.replace(/\/+$/, '');
+  const url = normalizeRemoteUrl(configured);
+  if (!url) return '';
+  return url === normalizeRemoteUrl(window.location.origin) ? '' : url;
+}
+
+// The worker on another origin: its session cookie is not sent there, so the
+// session is a token (below), as in the app.
+export function usesSessionToken() {
+  const base = workerBase();
+  return isAppBuild() || /^https?:\/\//.test(base);
+}
+
 export function isDefaultRemote(url = remoteBase()) {
   return url === defaultRemoteUrl();
 }
@@ -131,14 +153,14 @@ function readSessions() {
 }
 
 export function sessionToken() {
-  return isAppBuild() ? readSessions()[remoteBase()] || '' : '';
+  return usesSessionToken() ? readSessions()[workerBase()] || '' : '';
 }
 
 export function setSessionToken(token) {
-  if (!isAppBuild()) return;
+  if (!usesSessionToken()) return;
   const sessions = readSessions();
-  if (token) sessions[remoteBase()] = token;
-  else delete sessions[remoteBase()];
+  if (token) sessions[workerBase()] = token;
+  else delete sessions[workerBase()];
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(sessions));
   } catch {
@@ -160,16 +182,16 @@ export function hasRemote() {
   return !isAppBuild() || remoteBase() !== '';
 }
 
-// "/api/jobs" -> "https://repo.example.org/api/jobs" in the app build,
-// unchanged elsewhere.
+// "/api/jobs" -> "https://repo.example.org/api/jobs" in the app build or
+// with a `workerUrl`, unchanged elsewhere.
 export function apiUrl(path) {
-  return remoteBase() + path;
+  return workerBase() + path;
 }
 
 // Model and image URLs the worker returns are site-relative ("/files/...");
 // in the app they must point back at the repository, not at the app bundle.
 export function remoteAssetUrl(url) {
-  const base = remoteBase();
+  const base = workerBase();
   if (!base || typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//')) {
     return url;
   }

@@ -706,6 +706,9 @@ const BODY = () => obj({
   id: FILE_URL,
   type: TEXT,
   format: leaf(mediaType),
+  // An Image's size in pixels (a large one from its IIIF image service).
+  width: leaf(number({ above: 0, level: "warning" })),
+  height: leaf(number({ above: 0, level: "warning" })),
   language: alt({ string: TEXT, array: arr(TEXT) }),
   value: STRING,
   label: LANG,

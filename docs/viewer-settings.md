@@ -14,6 +14,7 @@ The example template is located at `viewer/viewer-settings-example.json`. In Dru
 - `metadataUrl` — metadata service URL
 - `baseNamespace` — namespace used for entity routing and metadata
 - `baseModulePath` — path to viewer assets/module when deployed
+- `workerUrl` — the worker the viewer calls (`/api/...`, the models it serves) when the page is not served by it: an address (`https://worker.example.org`) or a path of the page's site (`/worker`). Empty or missing: the page's own `/api/`. The Drupal module writes it from "Worker address for the viewer in the browser" ([drupal.md](drupal.md)). On another origin, signing in keeps the worker's session as a token (as the app does). The app build uses `mobile.remoteUrl` instead.
 
 ## Entity integration
 

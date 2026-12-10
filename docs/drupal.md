@@ -36,7 +36,8 @@ The repository is the Drupal module `dfg_3dviewer`: its built viewer (`dist/drup
    - **Conversion backend** - "Standalone worker container (Docker)", **Worker container URL** `http://localhost:8080` (or `http://worker:8080`);
    - **3D model bundle**, then its **fields** from the lists;
    - leave **Viewer assets path** empty;
-   - **Tools offered** - `all -liveLink` unless the worker's `/api/` is proxied under the site's address.
+   - **Worker address for the viewer in the browser** - the worker as the visitors reach it, e.g. `https://worker.example.org` (section 3); empty only when the site serves the worker's `/api/` under its own address;
+   - **Tools offered** - `all`; `all -liveLink` when the browsers cannot reach the worker.
 7. In the bundle's Manage display, give the model's file field the formatter **DFG 3D Viewer**.
 8. Upload a model to an entity of the bundle and save it; follow the conversion in the log:
    ```bash
@@ -68,7 +69,7 @@ Open http://localhost:8088 and log in as `admin` / `admin`. The first start inst
 - a **3D model** content type (`model_3d`) with the fields the module uses - Model file, Viewer file, Views, the two DFG-Viewer links - and the viewer's formatter on the model file;
 - a **Photo** content type, a second bundle for the settings form;
 - the core themes Claro and Stark installed besides Olivero, for trying the viewer in each (Appearance);
-- the settings form saved with this kit's values: the worker at `http://worker:8080`, tools `all -liveLink`.
+- the settings form saved with this kit's values: the worker at `http://worker:8080` for Drupal and at `http://localhost:8080` for the browser, tools `all`.
 
 Add a 3D model at `/node/add/model_3d`: a GLB is shown as it is, another format is converted by the worker. Follow it in the log: `docker compose exec drupal drush watchdog:show --type=dfg_3dviewer`.
 
@@ -78,11 +79,13 @@ Add a 3D model at `/node/add/model_3d`: a GLB is shown as it is, another format 
 | `DRUPAL_PUBLIC_URL` | `http://localhost:8088` | the Main URL, as the browser reaches the site |
 | `DRUPAL_ADMIN_USER`, `DRUPAL_ADMIN_PASSWORD` | `admin`, `admin` | the account of the first start |
 | `DRUPAL_WORKER_URL` | `http://worker:8080` | the worker, as the Drupal container reaches it |
+| `DRUPAL_WORKER_BROWSER_URL` | `http://localhost:8080` | the worker, as the browser reaches it (the viewer's tools) |
 
 Notes:
 
 - The site uses the checkout's built viewer (`dist/drupal/main`). After rebuilding it (`pnpm run build:drupal`) or pulling a new version, restart the container: `docker compose --profile drupal restart drupal` (`up -d --build` alone does not restart it when its image has not changed). Each start clears Drupal's caches - without that the pages keep the field formatter's old markup and the browsers the old viewer script - and saves the settings form again, writing `viewer-settings.json` from the settings Drupal keeps.
 - The form writes the checkout's `dist/drupal/main/viewer-settings.json`: `git checkout` it before committing.
+- Each start also runs the module's updates (`drush updatedb`).
 - Start from scratch: `docker compose --profile drupal down -v` (it also removes the worker's volumes).
 
 The tests (`tests/drupal/`: log in, upload a model through Drupal's form, the viewer on its page and in the three core themes, the viewer's height, the settings form and its field lists, the help page), against the running site:
@@ -91,7 +94,7 @@ The tests (`tests/drupal/`: log in, upload a model through Drupal's form, the vi
 pnpm exec playwright test -c playwright.drupal.config.js
 ```
 
-`DRUPAL_URL`, `DRUPAL_ADMIN_USER` and `DRUPAL_ADMIN_PASSWORD` point them at another site with the same setup.
+`DRUPAL_URL`, `DRUPAL_ADMIN_USER` and `DRUPAL_ADMIN_PASSWORD` point them at another site with the same setup. On pull requests that change the module, its kit or these tests, `.github/workflows/drupal-tests.yml` builds the viewer for Drupal, starts the kit and runs them.
 
 ## 1. The module
 
@@ -128,8 +131,11 @@ Saving an entity with a new file queues it (`dfg_3dviewer_convert`) and starts a
 |---|---|---|
 | Main URL, Metadata URL, JSON export base URL, Model files base URL | the site as the visitors' browsers reach it | only when the site itself is served on one (`http://localhost:8081` in development); a site behind a proxy on 80/443: none |
 | Worker container URL | the worker as the Drupal server reaches it | the worker's: `http://localhost:8080` (Drupal on the same host, the port published), `http://worker:8080` (Drupal in a container on the worker's Docker network: the container's port, not the published one), `https://worker.example.org` (behind a reverse proxy: none) |
+| Worker address for the viewer in the browser | the worker as the visitors' browsers reach it | a public address, `https://worker.example.org`, or a path of this site a proxy passes to the worker, `/worker`; never `http://worker:8080` or `localhost` of a server |
 
-The visitors' browsers never call the worker: what it converts is copied into Drupal's files. The viewer's tools that ask the worker in the browser (live link, AI) need the worker's `/api/` under the site's own address (a reverse proxy rule); without one leave them out: `all -liveLink` in "Tools offered".
+What the worker converts is copied into Drupal's files, so showing a model never needs the worker. The viewer's tools that ask it in the browser - live link, AI, upload, the suggested scene, the models it serves - call the second address (`workerUrl` in `viewer-settings.json`). Empty, they call the site's own `/api/`: right for a site that passes `/api/` to the worker (a reverse proxy rule); otherwise leave them out, `all -liveLink` in "Tools offered". The worker answers any origin (CORS); signing in to a worker on another address keeps its session in the browser as a token, since its cookie is not sent there.
+
+The settings are kept under one set of keys, `dfg_3dviewer_*` (`config/install/dfg_3dviewer.settings.yml`, the schema in `config/schema/`). A site from before 2026-12 had some of them twice, unprefixed too (from the install file, some under another name: `entity_bundle`, `base_namespace`, `base_path`); `drush updatedb` (update 10001) keeps an unprefixed value where the form never saved its own and removes the unprefixed keys.
 
 "Viewer height" is the height of the viewer the field formatter shows: a CSS length, `60vh` (60% of the window's height) by default, or e.g. `600px`; empty leaves it to the theme (at least 300 px).
 
