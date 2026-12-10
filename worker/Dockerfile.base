@@ -28,7 +28,7 @@ RUN git clone --depth 1 --branch "v${SPARK_VERSION}" https://github.com/sparkjsd
     && cargo build --release -p build-lod --no-default-features \
     && install -m 755 target/release/build-lod /usr/local/bin/build-lod
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -51,10 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xvfb \
         python3 \
         python3-pip \
-        python3-numpy \
-        python3-lxml \
-        python3-shapely \
-        python3-matplotlib \
+        python3-venv \
         libxi6 \
         libxrender1 \
         libxrandr2 \
@@ -75,6 +72,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+
 # cascadio (OpenCASCADE) reads STEP/IGES, trimesh reads 3MF and openskp
 # (MIT, pure Python, no SketchUp SDK) reads SketchUp .skp for
 # scripts/convert_mesh.py - none goes through Blender; openskp[textures]
@@ -82,7 +84,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # by trimesh's 3MF loader; numpy and lxml come from the apt packages above.
 # ifcopenshell is used by scripts/ifc_metadata.py to export IFC property sets
 # (psets, quantities, spatial tree) to <name>_ifc.json next to the GLB.
-RUN pip3 install --no-cache-dir --break-system-packages triangle cascadio trimesh networkx ifcopenshell "openskp[textures]"
+
+# 3D conversion dependencies
+RUN pip install --no-cache-dir \
+    numpy \
+    lxml \
+    shapely \
+    matplotlib \
+    triangle \
+    cascadio \
+    trimesh \
+    networkx \
+    ifcopenshell \
+    "openskp[textures]"
 
 ARG BLENDER_SERIES=4.4
 ARG BLENDER_VERSION=4.4.3
@@ -112,7 +126,11 @@ ENV GALLIUM_DRIVER=llvmpipe
 # Point clouds -> streamed 3D Tiles (worker/pointcloud.py): py3dtiles builds
 # the tileset, laspy+lazrs reads LAZ without LAStools, pye57 reads E57. Kept
 # after Blender so adding it did not invalidate the cached Blender layers.
-RUN pip3 install --no-cache-dir --break-system-packages "py3dtiles[las]" "laspy[lazrs]" pye57 \
+# Point clouds
+RUN pip install --no-cache-dir \
+    "py3dtiles[las]" \
+    "laspy[lazrs]" \
+    pye57 \
     && py3dtiles --help > /dev/null
 
 # Point clouds -> Potree 2 (worker/pointcloud.py's default when it is here):
@@ -168,9 +186,16 @@ RUN { build-lod 2>&1 || true; } | grep -q "Usage: build-lod"
 # Blender and PotreeConverter layers above. numpy is held at the apt
 # package's version (pip cannot replace a Debian package): pip then picks
 # the newest versions of the others that work with it.
-RUN pip3 install --no-cache-dir --break-system-packages tifffile imagecodecs \
-        pydicom pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg \
-        "numpy==$(python3 -c 'import numpy; print(numpy.__version__)')"
+RUN pip install --no-cache-dir \
+    tifffile \
+    imagecodecs \
+    pydicom \
+    pylibjpeg \
+    pylibjpeg-libjpeg \
+    pylibjpeg-openjpeg
+
+# Check python dependencies
+RUN python -c "import numpy, PIL, trimesh, shapely, ifcopenshell, openskp; print('Python dependencies OK')"
 
 # Runtime defaults that do not depend on the code.
 ENV SPATH=/app
