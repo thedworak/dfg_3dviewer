@@ -537,8 +537,8 @@ export async function completeUploadThumbnails(viewer, imageUrls) {
 
 // The views (ALL_VIEWS names) of the model, square at CAPTURE_SIZE:
 // [{ view, blob }] as PNGs, with the logo when given. The camera is put
-// back as it was.
-function captureViews(viewer, views, box = modelBox(), logo = null) {
+// back as it was. onDone(done, total) as each PNG is ready.
+function captureViews(viewer, views, box = modelBox(), logo = null, onDone = null) {
   if (box.isEmpty()) return Promise.reject(new Error("no model to capture"));
   const front = viewer.getThumbnailFrontAngle?.(box) ?? 0;
   const camera = core.camera;
@@ -552,11 +552,16 @@ function captureViews(viewer, views, box = modelBox(), logo = null) {
     target: core.controls?.target?.clone(),
   };
   let captures;
+  let done = 0;
   try {
     captures = withCaptureCanvas(() =>
       views.map((view) => {
         placeCaptureCamera(view, box, front);
-        return renderToBlob(viewer, logo).then((blob) => ({ view, blob }));
+        return renderToBlob(viewer, logo).then((blob) => {
+          done += 1;
+          onDone?.(done, views.length);
+          return { view, blob };
+        });
       })
     );
   } finally {
@@ -587,10 +592,14 @@ async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
   }
   const logo = await loadWatermark();
 
-  toastHelper("thumbnailsGenerating", "info");
+  // One toast, its count going up: the views rendered, then those saved.
+  const progress = (key, done, total) => toastHelper(key, "info", { key: "thumbnails", replace: true, persistent: true, done, total });
+  progress("thumbnailsGenerating", 0, wanted.length);
   try {
     // From this device: without the logo, as a .one4d keeps its views.
-    const views = await captureViews(viewer, wanted, box, target.kind === "local" ? null : logo);
+    const views = await captureViews(viewer, wanted, box, target.kind === "local" ? null : logo,
+      (done, total) => progress("thumbnailsGenerating", done, total));
+    progress("thumbnailsSaving", target.kind === "job" || target.kind === "drupal" ? 0 : views.length, views.length);
     if (target.kind === "local") {
       await saveLocalThumbnails(views);
     } else if (target.kind === "manifest") {
@@ -598,14 +607,15 @@ async function renderAndUploadAllViews(viewer, target, wanted = ALL_VIEWS) {
     } else if (target.kind === "example") {
       await saveExampleThumbnails(viewer, target.set, views);
     } else {
-      for (const { view, blob } of views) {
+      for (const [index, { view, blob }] of views.entries()) {
         await uploadThumbnail(blob, view);
+        progress("thumbnailsSaving", index + 1, views.length);
       }
       refreshWorkerThumbnails(viewer, target.jobId);
     }
-    toastHelper(target.kind === "local" ? "thumbnailsLocalSaved" : "thumbnailsGenerated", "success");
+    toastHelper(target.kind === "local" ? "thumbnailsLocalSaved" : "thumbnailsGenerated", "success", { key: "thumbnails", replace: true });
   } catch (error) {
     console.error("Generating thumbnails failed:", error);
-    toastHelper("previewSaveError", "error");
+    toastHelper("previewSaveError", "error", { key: "thumbnails", replace: true });
   }
 }

@@ -12046,10 +12046,26 @@ test('several GLB files opened together: one .one4d of as many parts; + adds ano
   // downloaded in a ZIP named as the server names them, and kept for the
   // .one4d saved below.
   await expect.poll(() => page.evaluate(() => window.Viewer.thumbnailAccess), { timeout: 10_000 }).toBe(true);
+  // The toast counts them: rendered, then saved (once the toasts of the
+  // opening are gone: a toast waits for the one shown).
+  await expect.poll(() => page.evaluate(() => !window.Viewer.statusNoticeActive && !window.Viewer.statusNoticeQueue?.length), { timeout: 20_000 }).toBe(true);
+  await page.evaluate(() => {
+    window.__toasts = [];
+    const box = document.getElementById('viewerNoticeContainer');
+    new MutationObserver(() => {
+      const text = box.textContent.replace(/\s+/g, ' ').trim();
+      if (text && window.__toasts.at(-1) !== text) window.__toasts.push(text);
+    }).observe(box, { childList: true, subtree: true, characterData: true });
+  });
   const download = page.waitForEvent('download');
   await page.evaluate(() => window.Viewer.generateThumbnails());
   const zip = await download;
   expect(zip.suggestedFilename()).toBe('Hall_thumbnails.zip');
+  await expect.poll(() => page.evaluate(() => window.__toasts.join(' | '))).toContain('Thumbnails downloaded');
+  const toasts = await page.evaluate(() => window.__toasts.join(' | '));
+  expect(toasts).toContain('Generating thumbnails… 0/9');
+  expect(toasts).toMatch(/Generating thumbnails… [1-8]\/9/);
+  expect(toasts).toContain('Generating thumbnails… 9/9');
   const { unzipSync } = await import('fflate');
   const pngs = unzipSync(new Uint8Array(fs.readFileSync(await zip.path())));
   expect(Object.keys(pngs).sort()).toEqual(['side0', 'side135', 'side180', 'side225', 'side270', 'side315', 'side45', 'side90', 'top'].map((view) => `Hall_${view}.png`).sort());
