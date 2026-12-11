@@ -1,0 +1,492 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/pagoda/Pagoda_Variants.one4d/manifest-compare-parts.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Pagoda - comparing its parts: the top's two reconstructions and the interior (AIM3D, localhost)"
+    ],
+    "pl": [
+      "Pagoda - porównanie jej części: dwie rekonstrukcje zwieńczenia i wnętrze (AIM3D, localhost)"
+    ],
+    "de": [
+      "Pagode - ihre Teile im Vergleich: zwei Rekonstruktionen der Spitze und das Innere (AIM3D, localhost)"
+    ]
+  },
+  "summary": {
+    "en": [
+      "The pagoda's parts compared, one group of variants each: the top roof and finial (after a print of 1830, or by analogy; an invented story: burnt in 1886) and the interior (shown, or the shell alone). The comparison opens split down the middle on the two tops; pick other sides in its menus, or a variant per group in the variants panel. The Level of Certainty view colours each variant by its level."
+    ],
+    "pl": [
+      "Części pagody porównane, każda w swojej grupie wariantów: górny dach z iglicą (według drzeworytu z 1830 roku albo przez analogię; zmyślona historia: spłonęły w 1886 roku) i wnętrze (pokazane albo sama bryła). Porównanie otwiera się podzielone na pół na dwóch zwieńczeniach; inne strony wybierzesz w jego menu, a wariant każdej grupy w panelu wariantów. Widok poziomu pewności koloruje każdy wariant według jego poziomu."
+    ],
+    "de": [
+      "Die Teile der Pagode im Vergleich, je eine Gruppe von Varianten: oberstes Dach und Spitze (nach einem Holzschnitt von 1830 oder nach Analogie; eine erfundene Geschichte: 1886 verbrannt) und das Innere (gezeigt oder nur die Hülle). Der Vergleich öffnet sich in der Mitte geteilt auf den beiden Spitzen; andere Seiten in seinen Menüs, eine Variante je Gruppe im Variantenfeld. Die Ansicht der Gewissheit färbt jede Variante nach ihrer Stufe."
+    ]
+  },
+  "rights": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/pagoda/Pagoda_Variants.one4d/scene",
+      "type": "Scene",
+      "spatialScale": {
+        "type": "Quantity",
+        "quantityValue": 1,
+        "unit": "m"
+      },
+      "label": {
+        "en": [
+          "Pagoda"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/pagoda/Pagoda_Variants.one4d/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/pagoda/Pagoda_Variants.one4d/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/pagoda/Pagoda_Variants.one4d",
+                "type": "Model"
+              },
+              "target": {
+                "id": "./examples/pagoda/Pagoda_Variants.one4d/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/pagoda/Pagoda_Variants.one4d/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": []
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-12-09T00:00:00.000Z",
+    "camera": {
+      "position": [
+        15.0,
+        19.0,
+        19.0
+      ],
+      "target": [
+        0,
+        15.5,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 45,
+      "zoom": 1,
+      "distance": 24.6,
+      "perspectiveMode": "perspective",
+      "aspect": 1.7277,
+      "orientation": "landscape"
+    },
+    "viewer": {
+      "container": "DFG_3DViewer",
+      "theme": "dark",
+      "language": "en",
+      "environmentMap": {
+        "intensity": 1,
+        "preset": "neutral",
+        "enabled": true
+      },
+      "rendering": {
+        "toneMapping": "neutral",
+        "exposure": 1,
+        "postprocessing": {
+          "enabled": false,
+          "antialias": "msaa"
+        }
+      },
+      "performance": "high-performance"
+    },
+    "lights": [
+      {
+        "type": "AmbientLight",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "color": "#404040",
+        "intensity": 1
+      },
+      {
+        "type": "DirectionalLight",
+        "position": [
+          15,
+          30,
+          20
+        ],
+        "target": [
+          0,
+          9.5,
+          0
+        ],
+        "color": "#ffffff",
+        "intensity": 1
+      }
+    ],
+    "modelTransform": {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "order": "XYZ"
+      },
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "wireframe": false,
+      "shadingMode": "standard"
+    },
+    "certainty": {
+      "label": {
+        "en": [
+          "Level of Certainty (LoC)"
+        ],
+        "pl": [
+          "Poziom pewności (LoC)"
+        ],
+        "de": [
+          "Grad der Gewissheit (LoC)"
+        ]
+      },
+      "min": 0,
+      "max": 10,
+      "unassessedColor": "#9ca3af",
+      "opacity": 0.4,
+      "visible": false,
+      "levels": [
+        {
+          "value": 10,
+          "code": "A",
+          "symbol": "✓",
+          "color": "#1a9850",
+          "label": {
+            "en": [
+              "Preserved / surveyed"
+            ],
+            "pl": [
+              "Stan zachowany / pomiar"
+            ],
+            "de": [
+              "Erhalten / vermessen"
+            ]
+          }
+        },
+        {
+          "value": 8,
+          "code": "B",
+          "symbol": "■",
+          "color": "#2166ac",
+          "label": {
+            "en": [
+              "Direct documentation"
+            ],
+            "pl": [
+              "Dokumentacja bezpośrednia"
+            ],
+            "de": [
+              "Direkte Dokumentation"
+            ]
+          }
+        },
+        {
+          "value": 6,
+          "code": "C",
+          "symbol": "▲",
+          "color": "#ffd400",
+          "label": {
+            "en": [
+              "Indirect sources"
+            ],
+            "pl": [
+              "Źródła pośrednie"
+            ],
+            "de": [
+              "Indirekte Quellen"
+            ]
+          }
+        },
+        {
+          "value": 4,
+          "code": "D",
+          "symbol": "≈",
+          "color": "#f46d00",
+          "label": {
+            "en": [
+              "Analogy"
+            ],
+            "pl": [
+              "Analogia"
+            ],
+            "de": [
+              "Analogie"
+            ]
+          }
+        },
+        {
+          "value": 0,
+          "code": "E",
+          "symbol": "?",
+          "color": "#c51b7d",
+          "label": {
+            "en": [
+              "Hypothesis"
+            ],
+            "pl": [
+              "Hipoteza"
+            ],
+            "de": [
+              "Hypothese"
+            ]
+          }
+        }
+      ]
+    },
+    "variants": {
+      "label": {
+        "en": [
+          "The pagoda's parts"
+        ],
+        "pl": [
+          "Części pagody"
+        ],
+        "de": [
+          "Die Teile der Pagode"
+        ]
+      },
+      "description": {
+        "en": [
+          "A variant per part: switch them here, compare two side by side."
+        ],
+        "pl": [
+          "Wariant dla każdej części: przełączaj je tutaj, porównaj dwa obok siebie."
+        ],
+        "de": [
+          "Eine Variante je Teil: hier umschalten, zwei nebeneinander vergleichen."
+        ]
+      },
+      "active": [
+        "print",
+        "interior"
+      ],
+      "groups": [
+        {
+          "id": "top",
+          "label": {
+            "en": [
+              "Top roof and finial"
+            ],
+            "pl": [
+              "Górny dach i iglica"
+            ],
+            "de": [
+              "Oberstes Dach und Spitze"
+            ]
+          },
+          "description": {
+            "en": [
+              "Burnt in 1886; two reconstructions."
+            ],
+            "pl": [
+              "Spłonęły w 1886 roku; dwie rekonstrukcje."
+            ],
+            "de": [
+              "1886 verbrannt; zwei Rekonstruktionen."
+            ]
+          }
+        },
+        {
+          "id": "inside",
+          "label": {
+            "en": [
+              "Interior"
+            ],
+            "pl": [
+              "Wnętrze"
+            ],
+            "de": [
+              "Inneres"
+            ]
+          }
+        }
+      ],
+      "items": [
+        {
+          "id": "print",
+          "group": "top",
+          "label": {
+            "en": [
+              "After the print of 1830"
+            ],
+            "pl": [
+              "Według drzeworytu z 1830"
+            ],
+            "de": [
+              "Nach dem Holzschnitt von 1830"
+            ]
+          },
+          "description": {
+            "en": [
+              "A steep top roof and a nine-ring finial, as a woodblock print of 1830 shows them."
+            ],
+            "pl": [
+              "Stromy górny dach i iglica o dziewięciu pierścieniach, jak na drzeworycie z 1830 roku."
+            ],
+            "de": [
+              "Ein steiles oberstes Dach und eine Spitze mit neun Ringen, wie ein Holzschnitt von 1830 sie zeigt."
+            ]
+          },
+          "source": {
+            "en": [
+              "Woodblock print, 1830 (invented for this example)"
+            ],
+            "pl": [
+              "Drzeworyt, 1830 (wymyślony na potrzeby przykładu)"
+            ],
+            "de": [
+              "Holzschnitt, 1830 (für dieses Beispiel erfunden)"
+            ]
+          },
+          "certainty": 6,
+          "nodes": [
+            "one-crown-print"
+          ]
+        },
+        {
+          "id": "analogy",
+          "group": "top",
+          "label": {
+            "en": [
+              "By analogy"
+            ],
+            "pl": [
+              "Przez analogię"
+            ],
+            "de": [
+              "Nach Analogie"
+            ]
+          },
+          "description": {
+            "en": [
+              "A lower top roof, as the storeys below, and a five-ring finial, by analogy with pagodas of the region."
+            ],
+            "pl": [
+              "Niższy górny dach, jak na kondygnacjach poniżej, i iglica o pięciu pierścieniach – przez analogię z pagodami regionu."
+            ],
+            "de": [
+              "Ein niedrigeres oberstes Dach wie bei den Geschossen darunter und eine Spitze mit fünf Ringen, nach Analogie mit Pagoden der Region."
+            ]
+          },
+          "source": {
+            "en": [
+              "Pagodas of the region"
+            ],
+            "pl": [
+              "Pagody regionu"
+            ],
+            "de": [
+              "Pagoden der Region"
+            ]
+          },
+          "certainty": 4,
+          "nodes": [
+            "one-crown-analogy"
+          ]
+        },
+        {
+          "id": "interior",
+          "group": "inside",
+          "label": {
+            "en": [
+              "With the interior"
+            ],
+            "pl": [
+              "Z wnętrzem"
+            ],
+            "de": [
+              "Mit dem Inneren"
+            ]
+          },
+          "description": {
+            "en": [
+              "The floors, the central pillar and the altar, as surveyed."
+            ],
+            "pl": [
+              "Stropy, filar centralny i ołtarz, według pomiaru."
+            ],
+            "de": [
+              "Böden, Mittelpfeiler und Altar, wie vermessen."
+            ]
+          },
+          "certainty": 10,
+          "nodes": [
+            "Interior"
+          ]
+        },
+        {
+          "id": "shell",
+          "group": "inside",
+          "label": {
+            "en": [
+              "The shell alone"
+            ],
+            "pl": [
+              "Sama bryła"
+            ],
+            "de": [
+              "Nur die Hülle"
+            ]
+          },
+          "description": {
+            "en": [
+              "The interior hidden: the walls and roofs alone."
+            ],
+            "pl": [
+              "Wnętrze ukryte: same ściany i dachy."
+            ],
+            "de": [
+              "Das Innere verborgen: nur Wände und Dächer."
+            ]
+          }
+        }
+      ]
+    },
+    "compare": {
+      "mode": "split",
+      "left": {
+        "variant": "print"
+      },
+      "right": {
+        "variant": "analogy"
+      }
+    },
+    "metadata": "./examples/pagoda/metadata.json"
+  },
+  "modified": "2026-12-08T00:00:00.000Z"
+}

@@ -923,7 +923,7 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
 
 .hand-drag-animate {
   animation: fadeIn 2.5s ease forwards;
-  transform: translateX(var(--hand-x, 0px)) scale(var(--hand-scale, 1));
+  transform: translateX(var(--hand-x));
   will-change: transform;
 }
 

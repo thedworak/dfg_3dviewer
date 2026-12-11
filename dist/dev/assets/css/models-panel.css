@@ -76,6 +76,55 @@ body[data-viewer-theme="dark"] #planButton {
   transform: translateY(-1px);
 }
 
+/* A button, not a label: raised off the bar, and an arrow after the words
+   that says it opens a list under it, turned while the list is open
+   (aria-expanded, ui/examples-panel.js). */
+#browseManifestsButton {
+  padding-right: 8px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 2px 8px color-mix(in srgb, var(--viewer-brand-accent) 45%, transparent);
+}
+
+#browseManifestsButton:active {
+  transform: translateY(0);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+#browseManifestsButton:focus-visible {
+  outline: 2px solid var(--viewer-brand-accent);
+  outline-offset: 2px;
+}
+
+.browse-manifests-chevron {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  flex: 0 0 auto;
+}
+
+.browse-manifests-chevron::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.2s ease;
+}
+
+#browseManifestsButton:hover .browse-manifests-chevron::after {
+  transform: translateY(1px);
+}
+
+#browseManifestsButton[aria-expanded="true"] .browse-manifests-chevron::after {
+  transform: rotate(180deg);
+}
+
 /* ExHUB, the repository: storage (a database cylinder) - the same icon in
    the models source toggle and the model captions (.meta-icon below). */
 .browse-models-icon {

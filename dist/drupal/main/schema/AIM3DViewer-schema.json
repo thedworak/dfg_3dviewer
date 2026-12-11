@@ -556,7 +556,11 @@
             "edges": { "type": "number", "minimum": 0, "maximum": 1 },
             "dstretch": { "type": "boolean", "description": "Decorrelation stretch." },
             "falseColor": { "enum": ["none", "inferno", "viridis", "turbo"] },
-            "compare": { "type": "boolean", "description": "The original shown left of the line at `split` (0 to 1)." },
+            "black": { "type": "number", "minimum": 0, "maximum": 1, "description": "The black point (on the original's histogram): what is darker is black." },
+            "white": { "type": "number", "minimum": 0, "maximum": 1, "description": "The white point: what is brighter is white." },
+            "compare": { "type": "boolean", "description": "The original shown: in a loupe under the cursor, or left of the line at `split` (`compareMode`)." },
+            "compareMode": { "enum": ["loupe", "line"], "description": "loupe (default): the original in a loupe under the cursor, magnified `loupeZoom` times; line: left of the line at `split`. Without it, a manifest that gives `split` gets the line." },
+            "loupeZoom": { "type": "number", "minimum": 1, "maximum": 4 },
             "split": { "type": "number", "minimum": 0, "maximum": 1 }
           },
           "additionalProperties": true
@@ -826,14 +830,34 @@
       "additionalProperties": true
     },
     "variants": {
-      "description": "Reconstruction variants: alternative hypotheses of the same object, each a set of model nodes. One is shown at a time; nodes of no variant are always shown. Variants come from the model (glTF scene extras `variants`, or node extras `variant`) unless listed here.",
+      "description": "Reconstruction variants: alternative hypotheses of the same object, each a set of model nodes. One is shown at a time in each group (variants of different things: the roof, the tower); nodes of no variant are always shown. Variants come from the model (glTF scene extras `variants`, or node extras `variant`) unless listed here.",
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean", "description": "false: the model's own variants are not used (default true)." },
         "showPanel": { "type": "boolean", "description": "Show the variants panel (default true)." },
         "label": { "$ref": "#/$defs/languageMap" },
         "description": { "$ref": "#/$defs/languageMap" },
-        "active": { "type": "string", "description": "Id of the variant shown (default the first)." },
+        "active": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ],
+          "description": "Id of the variant shown (default the first), or one per group, the one described first."
+        },
+        "groups": {
+          "type": "array",
+          "description": "Groups of variants of different things, each with one variant shown. Items without a group form one of their own.",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "#/$defs/languageMap" },
+              "description": { "$ref": "#/$defs/languageMap" }
+            },
+            "additionalProperties": true
+          }
+        },
         "items": {
           "type": "array",
           "items": {
@@ -845,6 +869,7 @@
               "description": { "$ref": "#/$defs/languageMap" },
               "source": { "$ref": "#/$defs/languageMap" },
               "certainty": { "type": "number", "description": "Level of Certainty value on the manifest's scale (AIM3DViewer.certainty), shown as the level's badge." },
+              "group": { "type": "string", "description": "Id of the item's group (groups); left out: the group of items without one." },
               "nodes": { "type": "array", "items": { "type": "string" }, "description": "Model nodes of this variant. Left out: those of the model's variant with the same id." }
             },
             "additionalProperties": true

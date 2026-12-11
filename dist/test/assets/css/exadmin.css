@@ -2,10 +2,10 @@
    confirmation dialog come from the viewer's panel stylesheets; their colours
    (--viewer-panel-*) are set here for the whole page, dark by default like
    the viewer (main.css .viewer-wrapper). */
-@import "./fonts.css?v=d22b47a0";
-@import "./upload-panel.css?v=d22b47a0";
-@import "./models-panel.css?v=d22b47a0";
-@import "./admin-users.css?v=d22b47a0";
+@import "./fonts.css?v=309ab572";
+@import "./upload-panel.css?v=309ab572";
+@import "./models-panel.css?v=309ab572";
+@import "./admin-users.css?v=309ab572";
 
 :root {
   color-scheme: dark;

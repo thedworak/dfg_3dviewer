@@ -1,0 +1,484 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/volumes/volume/drill-core/manifest.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Drill core: full resolution where you look"
+    ],
+    "pl": [
+      "Rdzeń wiertniczy: pełna rozdzielczość tam, gdzie patrzysz"
+    ],
+    "de": [
+      "Bohrkern: volle Auflösung, wo du hinsiehst"
+    ]
+  },
+  "summary": {
+    "en": [
+      "A micro-CT larger than the viewer's overview: its section, pores and scale read from the full-resolution OME-Zarr pyramid as the tour comes close."
+    ],
+    "pl": [
+      "Mikro-CT większe niż podgląd przeglądarki: przekrój, pory i podziałka doczytywane z piramidy OME-Zarr w pełnej rozdzielczości, gdy wycieczka się zbliża."
+    ],
+    "de": [
+      "Ein Mikro-CT, größer als die Übersicht des Viewers: Schnitt, Poren und Skala werden aus der OME-Zarr-Pyramide in voller Auflösung gelesen, wenn die Tour näher kommt."
+    ]
+  },
+  "rights": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/volumes/volume/drill-core/scene",
+      "type": "Scene",
+      "label": {
+        "en": [
+          "drill-core"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/volumes/volume/drill-core/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/volumes/volume/drill-core/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/volumes/volume/drill-core.dfgvol",
+                "type": "Model",
+                "format": "application/json"
+              },
+              "target": {
+                "id": "./examples/volumes/volume/drill-core/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/volumes/volume/drill-core/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/volumes/volume/drill-core/scene/annotation/tour-01-core",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The whole core"
+                ],
+                "pl": [
+                  "Cały rdzeń"
+                ],
+                "de": [
+                  "Der ganze Bohrkern"
+                ]
+              },
+              "created": "2026-12-10T00:00:00.000Z",
+              "modified": "2026-12-10T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "A drill core scanned at 10 µm, invented for this example: 1024 × 1024 × 256 voxels. Seen whole, the viewer draws its overview, a quarter as fine across - 256 voxels - and the core is cut in half lengthwise to show its inside.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Rdzeń wiertniczy zeskanowany z rozdzielczością 10 µm, wymyślony na potrzeby tego przykładu: 1024 × 1024 × 256 wokseli. W całości przeglądarka rysuje jego podgląd, czterokrotnie mniej dokładny w poprzek - 256 wokseli - a rdzeń jest przecięty wzdłuż na pół, by pokazać wnętrze.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Ein mit 10 µm gescannter Bohrkern, für dieses Beispiel erfunden: 1024 × 1024 × 256 Voxel. Als Ganzes zeichnet der Viewer seine Übersicht, quer ein Viertel so fein - 256 Voxel -, und der Kern ist der Länge nach halbiert, um sein Inneres zu zeigen.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/volumes/volume/drill-core/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 0,
+                    "y": 2560,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  0,
+                  2560,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    -8095,
+                    5327,
+                    16190
+                  ],
+                  "target": [
+                    0,
+                    1280,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/volumes/volume/drill-core/scene/annotation/tour-02-section",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The section"
+                ],
+                "pl": [
+                  "Przekrój"
+                ],
+                "de": [
+                  "Der Schnitt"
+                ]
+              },
+              "created": "2026-12-10T00:00:00.000Z",
+              "modified": "2026-12-10T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "The cut face: bands of stone, pores (the holes) and a hairline crack. Closer in, the viewer reads the part in view from the scan's OME-Zarr pyramid, at the finest level that fits - a moment after the camera stops.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Powierzchnia przekroju: warstwy skały, pory (otwory) i włoskowate pęknięcie. Z bliska przeglądarka doczytuje widoczny fragment z piramidy OME-Zarr skanu, na najdokładniejszym poziomie, który się mieści - chwilę po zatrzymaniu kamery.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Die Schnittfläche: Gesteinsbänder, Poren (die Löcher) und ein Haarriss. Näher heran liest der Viewer den sichtbaren Teil aus der OME-Zarr-Pyramide des Scans, auf der feinsten Stufe, die passt - einen Moment nachdem die Kamera stillsteht.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/volumes/volume/drill-core/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": -2600,
+                    "y": 2560,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  -2600,
+                  2560,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    0,
+                    1700,
+                    9000
+                  ],
+                  "target": [
+                    0,
+                    1280,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/volumes/volume/drill-core/scene/annotation/tour-03-pores",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "Pores at full resolution"
+                ],
+                "pl": [
+                  "Pory w pełnej rozdzielczości"
+                ],
+                "de": [
+                  "Poren in voller Auflösung"
+                ]
+              },
+              "created": "2026-12-10T00:00:00.000Z",
+              "modified": "2026-12-10T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "Every voxel of the scan: pores 40 µm across and the crack, one voxel wide, are sharp here; in the overview they were a blur of four voxels to one. Turn the view or move the section and the detail follows.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Każdy woksel skanu: pory o średnicy 40 µm i pęknięcie szerokie na jeden woksel są tu ostre; w podglądzie rozmywały się, cztery woksele w jeden. Obróć widok albo przesuń przekrój, a szczegół podąży za nim.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Jedes Voxel des Scans: Poren von 40 µm und der ein Voxel breite Riss sind hier scharf; in der Übersicht verschwammen je vier Voxel zu einem. Dreh die Ansicht oder verschiebe den Schnitt, und das Detail folgt.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/volumes/volume/drill-core/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 1500,
+                    "y": 2560,
+                    "z": 0
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  1500,
+                  2560,
+                  0
+                ],
+                "view": {
+                  "position": [
+                    600,
+                    1400,
+                    2600
+                  ],
+                  "target": [
+                    600,
+                    1280,
+                    0
+                  ],
+                  "fov": 45
+                }
+              }
+            },
+            {
+              "id": "./examples/volumes/volume/drill-core/scene/annotation/tour-04-scale",
+              "type": "Annotation",
+              "motivation": [
+                "commenting"
+              ],
+              "label": {
+                "en": [
+                  "The scale on its side"
+                ],
+                "pl": [
+                  "Podziałka na boku"
+                ],
+                "de": [
+                  "Die Skala an der Seite"
+                ]
+              },
+              "created": "2026-12-10T00:00:00.000Z",
+              "modified": "2026-12-10T00:00:00.000Z",
+              "body": {
+                "type": "Choice",
+                "items": [
+                  {
+                    "type": "TextualBody",
+                    "value": "Grooves cut into the side every 160 µm, 20 µm wide. The pyramid has five levels, each half the one before; the viewer keeps the chunks it read, so coming back is instant.",
+                    "format": "text/plain",
+                    "language": [
+                      "en"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Rowki wycięte w boku co 160 µm, szerokie na 20 µm. Piramida ma pięć poziomów, każdy o połowę mniej dokładny od poprzedniego; przeglądarka zachowuje odczytane kawałki, więc powrót jest natychmiastowy.",
+                    "format": "text/plain",
+                    "language": [
+                      "pl"
+                    ]
+                  },
+                  {
+                    "type": "TextualBody",
+                    "value": "Rillen, alle 160 µm in die Seite geschnitten, 20 µm breit. Die Pyramide hat fünf Stufen, jede halb so fein wie die vorige; der Viewer behält die gelesenen Teile, die Rückkehr ist sofort da.",
+                    "format": "text/plain",
+                    "language": [
+                      "de"
+                    ]
+                  }
+                ]
+              },
+              "target": {
+                "type": "SpecificResource",
+                "source": {
+                  "id": "./examples/volumes/volume/drill-core/scene",
+                  "type": "Scene"
+                },
+                "selector": [
+                  {
+                    "type": "PointSelector",
+                    "x": 3372,
+                    "y": 2560,
+                    "z": -3141
+                  }
+                ]
+              },
+              "AIM3DViewer": {
+                "groupId": "",
+                "key": "",
+                "object": "",
+                "targetId": "m0:root",
+                "point": [
+                  3372,
+                  2560,
+                  -3141
+                ],
+                "view": {
+                  "position": [
+                    5128,
+                    1280,
+                    -4777
+                  ],
+                  "target": [
+                    3372,
+                    1280.0,
+                    -3141
+                  ],
+                  "fov": 45
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-12-10T00:00:00.000Z",
+    "camera": {
+      "position": [
+        -8095,
+        5327,
+        16190
+      ],
+      "target": [
+        0,
+        1280,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 45,
+      "zoom": 1,
+      "distance": 18548,
+      "perspectiveMode": "perspective"
+    },
+    "volume": {
+      "mode": "iso",
+      "isoChannel": 0,
+      "iso": 0.3,
+      "brightness": 1.1,
+      "sampling": 1.5
+    },
+    "viewer": {
+      "clipping": {
+        "mode": {
+          "x": false,
+          "y": false,
+          "z": true
+        },
+        "negated": {
+          "x": false,
+          "y": false,
+          "z": false
+        },
+        "constants": [
+          0,
+          0,
+          0
+        ],
+        "outlineVisible": false,
+        "fillColor": "neutral",
+        "ghost": false
+      },
+      "tour": {
+        "autostart": true,
+        "autoplay": true,
+        "stepDuration": 9,
+        "transitionDuration": 2.5,
+        "loop": true
+      }
+    }
+  }
+}

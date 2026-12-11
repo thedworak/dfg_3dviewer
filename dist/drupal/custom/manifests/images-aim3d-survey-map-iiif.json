@@ -1,0 +1,72 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/images/iiif/survey-map/manifest.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Survey map from its IIIF image service, deep zoom (2D image)"
+    ]
+  },
+  "rights": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/images/iiif/survey-map/scene",
+      "type": "Scene",
+      "label": {
+        "en": [
+          "survey-map"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/images/iiif/survey-map/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/images/iiif/survey-map/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/images/iiif/survey-map/full/1024,768/0/default.jpg",
+                "type": "Image",
+                "format": "image/jpeg",
+                "width": 4096,
+                "height": 3072,
+                "service": [
+                  {
+                    "id": "./examples/images/iiif/survey-map",
+                    "type": "ImageService3",
+                    "profile": "level0"
+                  }
+                ]
+              },
+              "target": {
+                "id": "./examples/images/iiif/survey-map/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/images/iiif/survey-map/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": []
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-11-11T00:00:00.000Z",
+    "image": {
+      "autoLevels": true,
+      "sharpen": 0.5,
+      "compare": true,
+      "split": 0.55
+    }
+  }
+}

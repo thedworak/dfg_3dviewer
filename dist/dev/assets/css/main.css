@@ -1,23 +1,23 @@
-@import "./fonts.css?v=d22b47a0";
-@import "./editor-toolbar.css?v=d22b47a0";
-@import "./embed-configurator.css?v=d22b47a0";
-@import "./upload-panel.css?v=d22b47a0";
-@import "./models-panel.css?v=d22b47a0";
-@import "./gallery.css?v=d22b47a0";
-@import "./validation-report.css?v=d22b47a0";
-@import "./manifest-preview.css?v=d22b47a0";
-@import "./ground-panel.css?v=d22b47a0";
-@import "./event-log.css?v=d22b47a0";
-@import "./ai.css?v=d22b47a0";
-@import "./admin-panel.css?v=d22b47a0";
-@import "./login-panel.css?v=d22b47a0";
-@import "./ifc-properties.css?v=d22b47a0";
-@import "./viewer-tools.css?v=d22b47a0";
-@import "./materials-panel.css?v=d22b47a0";
-@import "./look-panels.css?v=d22b47a0";
-@import "./assistant.css?v=d22b47a0";
-@import "./menu-toolbar.css?v=d22b47a0";
-@import "./context-menu.css?v=d22b47a0";
+@import "./fonts.css?v=309ab572";
+@import "./editor-toolbar.css?v=309ab572";
+@import "./embed-configurator.css?v=309ab572";
+@import "./upload-panel.css?v=309ab572";
+@import "./models-panel.css?v=309ab572";
+@import "./gallery.css?v=309ab572";
+@import "./validation-report.css?v=309ab572";
+@import "./manifest-preview.css?v=309ab572";
+@import "./ground-panel.css?v=309ab572";
+@import "./event-log.css?v=309ab572";
+@import "./ai.css?v=309ab572";
+@import "./admin-panel.css?v=309ab572";
+@import "./login-panel.css?v=309ab572";
+@import "./ifc-properties.css?v=309ab572";
+@import "./viewer-tools.css?v=309ab572";
+@import "./materials-panel.css?v=309ab572";
+@import "./look-panels.css?v=309ab572";
+@import "./assistant.css?v=309ab572";
+@import "./menu-toolbar.css?v=309ab572";
+@import "./context-menu.css?v=309ab572";
 
 #cboxLoadedContent.iipmooviewer {
   position: absolute;
@@ -135,6 +135,14 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   height: 100%;
   position: absolute;
   pointer-events: auto !important;
+}
+
+/* While a volume is shown (volume.js, its "Dark background"): CT and
+   microscopy are read on dark. */
+/* !important: the default background is set on the canvas itself
+   (viewer.background); volume.js adds the class only over that one. */
+.mainContainer canvas.viewer-volume-backdrop {
+  background: radial-gradient(circle, #3b3f47 0%, #15171b 100%) !important;
 }
 
 .lil-gui.root {
@@ -1089,6 +1097,33 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+}
+
+/* The armillary sphere in the middle of the viewer while a model loads
+   (ui/armillary-loader.js draws it on this canvas). Its colours are read
+   once per load: --viewer-loader-figure while loading, -done at the end.
+   Stronger than ".mainContainer canvas" (the scene canvas's size and
+   background). */
+.mainContainer canvas.armillary-loader,
+canvas.armillary-loader {
+  --viewer-loader-figure: var(--viewer-brand-secondary);
+  --viewer-loader-figure-done: var(--viewer-loader-accent, var(--viewer-brand-accent));
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 99;
+  width: 168px;
+  height: 168px;
+  transform: translate(-50%, -50%);
+  background: none;
+  /* !important: ".mainContainer canvas" has pointer-events: auto !important,
+     and the sphere, fading out, would take the presses in the middle. */
+  pointer-events: none !important;
+}
+
+.mainContainer canvas.armillary-loader[hidden],
+canvas.armillary-loader[hidden] {
+  display: none;
 }
 
 /* The phase messages stay readable for screen readers only. */
@@ -2816,7 +2851,8 @@ body.viewer-app #viewer-account-bar:not(:has(button:not([hidden]))) {
     padding: 0;
   }
 
-  #browseManifestsButton .browse-manifests-label {
+  #browseManifestsButton .browse-manifests-label,
+  #browseManifestsButton .browse-manifests-chevron {
     display: none;
   }
 }

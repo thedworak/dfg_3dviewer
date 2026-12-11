@@ -625,3 +625,52 @@
 .viewer-turnstile-note[hidden] {
   display: none;
 }
+
+/* Adding a reconstruction variant from a file (editor/variant-add.js): the
+   model's objects it replaces, a scrolling list of checkboxes. */
+.variant-add-dialog [hidden] {
+  display: none !important;
+}
+
+.variant-add-replaces {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.variant-add-list {
+  max-height: 220px;
+  overflow: auto;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  scrollbar-width: thin;
+}
+
+.variant-add-node {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.variant-add-adjust {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: end;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.variant-add-node input[type="checkbox"],
+.variant-add-adjust input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  margin: 0;
+}

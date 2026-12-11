@@ -7,7 +7,7 @@ The machine-readable schema lives in [AIM3DViewer-schema.json](./AIM3DViewer-sch
 ```json
 {
   "AIM3DViewer": {
-    "version": "1.3",
+    "version": "1.4",
     "generatedAt": "2026-08-11T12:00:00.000Z",
     "camera": {},
     "viewer": {},
@@ -26,7 +26,7 @@ The runtime currently reads and writes the following fields.
 
 ## `AIM3DViewer.version`
 
-The version of the manifest format, `"MAJOR.MINOR"` (now `"1.3"`:
+The version of the manifest format, `"MAJOR.MINOR"` (now `"1.4"`:
 `AIM3D_MANIFEST_VERSION` in [manifest-version.js](./manifest-version.js)).
 A manifest is written with the version of the viewer that writes it (the
 viewer's export, the Blender add-on, `scripts/build-showcase-examples.mjs`).
@@ -52,6 +52,7 @@ reloading the page, or, in an app build, the app's store page.
 | 1.1 | `camera.aspect`, `camera.orientation`, `measurements` |
 | 1.2 | `sounds` (with `sounds.acoustics`), `image`, `audio`; an annotation's `AIM3DViewer.audio` (narration); a scene showing a `Sound` or an `Image` |
 | 1.3 | `data` (live data: a table that drives the model) |
+| 1.4 | `volume` (a volume's rendering) |
 
 ## `AIM3DViewer.camera`
 
@@ -429,7 +430,8 @@ cross over, the earlier one leaving at the end of the fade.
 Reconstruction variants: alternative hypotheses of the same object (two
 roofs, three versions of a lost tower), each a set of model nodes. One
 variant is shown at a time, chosen in the variants panel; nodes that belong
-to no variant are always shown.
+to no variant are always shown. Variants of different things (the roof and
+the tower) are in groups, one shown in each.
 
 ```json
 {
@@ -450,7 +452,7 @@ to no variant are always shown.
 ```
 
 - `enabled`: `false` turns off variants the model carries itself (default `true`)
-- `active`: id of the variant shown (default the first); exported as the one shown
+- `active`: id of the variant shown (default the first); exported as the one shown. With groups, an array: one per group, the one described in the panel first
 - `label`, `description`: panel title and the text under it
 - `showPanel`: `false` hides the panel; `active` stays shown
 - `items[]` (at least two):
@@ -458,6 +460,25 @@ to no variant are always shown.
   - `label`, `description`, `source`: shown in the panel
   - `certainty`: a value on the Level of Certainty scale (`AIM3DViewer.certainty`, else the default one), shown as the level's code and symbol in its colour
   - `nodes`: names of the model nodes of the variant. Left out, the nodes of the model's variant with the same id are used
+  - `group`: the id of its group. Items without one are a group of their own
+- `groups[]`: variants of different things, each group with one variant
+  shown and a heading in the panel: `id` (required, unique), `label`,
+  `description`. A group named by items but not listed here is headed by
+  its id. A comparison side shows its variant instead of the one shown in
+  that group:
+
+```json
+{
+  "active": ["roof-hipped", "tower-lost"],
+  "groups": [{ "id": "roof", "label": "Roof" }, { "id": "tower", "label": "Tower" }],
+  "items": [
+    { "id": "roof-hipped", "group": "roof", "nodes": ["Roof_A"] },
+    { "id": "roof-gabled", "group": "roof", "nodes": ["Roof_B"] },
+    { "id": "tower-today", "group": "tower", "nodes": ["Tower_Stump"] },
+    { "id": "tower-lost", "group": "tower", "nodes": ["Tower_1820"] }
+  ]
+}
+```
 
 Keep the variants' nodes apart from the timeline's stage nodes: the timeline
 shows and hides its own nodes by year, the variants theirs by choice.
@@ -807,8 +828,11 @@ only the settings that are not the defaults:
   `contrast`, `gamma`, `saturation`, `invert`, `channel` (`rgb`, `red`,
   `green`, `blue`, `luminance`), `autoLevels`, `equalize`, `sharpen` (0..2),
   `relief` (0..1) and `reliefAngle` (degrees), `edges`, `dstretch`,
-  `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `compare` and
-  `split` (0..1)
+  `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `black` and
+  `white` (the black and white points, 0..1), `compare`, `compareMode`
+  (`loupe`, the default: the original in a loupe under the cursor,
+  magnified `loupeZoom` times, 1..4; `line`: left of the line at `split`,
+  0..1 - a manifest that gives `split` without `compareMode` gets the line)
 - `audio` ([docs/audio.md](../../docs/audio.md)): the 3D view -
   `frequencyScale` (`log`, `linear`), `range` (dB), `heightScale`,
   `showTerrain`, `showWaveform` - and `playback`: `volume`, `rate`,
@@ -816,6 +840,44 @@ only the settings that are not the defaults:
   `channelMode`, `filter` (`{ type, frequency, q }`), `compressor`,
   `reverb` (`room`, `hall`, `church`) and `reverbMix`. The sound starts
   with a click (browsers allow sound only after one).
+
+## `AIM3DViewer.volume`
+
+How a volume (a CT, MRI or microscope stack; `.dfgvol`, an OME-Zarr or a
+stack read in the browser) is drawn - the settings of the Volume window:
+
+```json
+{
+  "volume": {
+    "mode": "iso",
+    "iso": 0.3,
+    "brightness": 1.1,
+    "sampling": 1.5,
+    "channels": [{ "on": true, "color": "#1f5fff", "low": 0.1, "high": 1 }]
+  }
+}
+```
+
+- `seriesIndex`: the stack shown, of a file with several (from 0)
+- `mode`: `mip` (maximum intensity), `dvr` (translucent), `iso` (surface)
+- `isoChannel` (from 0) and `iso` (0..1): the surface's channel and threshold
+- `density`, `brightness` (both above 0), `sampling` (steps per voxel)
+- `shade` (default `true`): the translucent and surface modes lit (a light
+  from above left of the camera), and in the translucent mode more opaque
+  where the density changes - walls and edges show
+- `backdrop` (default `true`): the viewer's default background dark while
+  the volume is shown (a background set in `viewer.backgroundColor` stays)
+- `channels`: per channel, in the file's order - `on`, `color` (`#rrggbb`),
+  `auto` (white on a dark background, blue on a light one), `low` and `high`
+  (its window, 0..1), `window` (one of the file's own windows, e.g.
+  `file-0`)
+
+Any key may be left out; the others keep what the file gives. The section
+planes are `viewer.clipping`; a large stack's detail (its OME-Zarr pyramid)
+is read as the camera comes close, with nothing to set. A volume is picked
+where it is drawn (the surface, the brightest point, where the translucent
+colour is half opaque; past the section planes), so measurements and
+point annotations (`items` with a `PointSelector`) land on it.
 
 ## `AIM3DViewer.thumbnails`
 

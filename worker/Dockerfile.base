@@ -20,7 +20,7 @@
 # of the image. SPARK_VERSION must match @sparkjsdev/spark in package.json -
 # the viewer's Spark reads the .rad files. Without the "gpu" feature (wgpu,
 # for clustering SH coefficients): the container has no GPU.
-ARG SPARK_VERSION=2.2.0
+ARG SPARK_VERSION=2.4.0
 FROM rust:1.90-bookworm AS spark-build-lod
 ARG SPARK_VERSION
 RUN git clone --depth 1 --branch "v${SPARK_VERSION}" https://github.com/sparkjsdev/spark.git /spark \
@@ -135,7 +135,7 @@ RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_SERIES}/bl
 # KTX2/Basis textures and writes the lightweight preview used for progressive
 # loading - see worker/optimize.py. A single static binary with its own
 # Basis encoder; WORKER_OPTIMIZE=false turns the step off.
-ARG GLTFPACK_VERSION=1.2
+ARG GLTFPACK_VERSION=1.3
 RUN curl -fsSL "https://github.com/zeux/meshoptimizer/releases/download/v${GLTFPACK_VERSION}/gltfpack-ubuntu.zip" -o /tmp/gltfpack.zip \
     && unzip -q /tmp/gltfpack.zip -d /usr/local/bin \
     && chmod +x /usr/local/bin/gltfpack \
@@ -179,7 +179,12 @@ RUN pip install --no-cache-dir \
 # release binary, so it is built from source; the compiler goes again
 # afterwards and only the TBB runtime stays. CMAKE_POLICY_VERSION_MINIMUM
 # lets newer CMake (4.x) configure its bundled laszip/brotli.
-ARG POTREECONVERTER_VERSION=2.1.1
+#
+# Held at 2.1.3 (point format 8, the corrupt-LAZ hang fixed): 2.1.4 and
+# 2.1.5 do not compile on Linux (GCC 15): MSVC's __debugbreak() in
+# VBuffer.cpp and indexer.cpp, and string = json assignments that are
+# ambiguous there (indexer.cpp). Try again with the next release.
+ARG POTREECONVERTER_VERSION=2.1.3
 #
 # PotreeConverter builds its bundled LASzip (3.4.1) as a shared library,
 # liblaszip.so, next to the binary and finds it through a RUNPATH into the

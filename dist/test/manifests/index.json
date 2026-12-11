@@ -49,6 +49,13 @@
         "pl": "Obrazy (2D)",
         "de": "Bilder (2D)"
       }
+    },
+    "volumes": {
+      "name": {
+        "en": "Volumes (CT, microscopy)",
+        "pl": "Wolumeny (CT, mikroskopia)",
+        "de": "Volumen (CT, Mikroskopie)"
+      }
     }
   },
   "iiif": [
@@ -152,6 +159,40 @@
         "en": "The One Inside: outside first, inside later",
         "pl": "The One Inside: najpierw zewnątrz, wnętrze później",
         "de": "The One Inside: zuerst außen, das Innere danach"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-one-variants.json",
+      "name": {
+        "en": "Pagoda - The One Variants: two reconstructions of the top (localhost)",
+        "pl": "Pagoda - The One Variants: dwie rekonstrukcje zwieńczenia (localhost)",
+        "de": "Pagode - The One Variants: zwei Rekonstruktionen der Spitze (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Variants: two reconstructions of the top",
+        "pl": "The One Variants: dwie rekonstrukcje zwieńczenia",
+        "de": "The One Variants: zwei Rekonstruktionen der Spitze"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-compare-parts.json",
+      "name": {
+        "en": "Pagoda - comparing its parts: the top and the interior (localhost)",
+        "pl": "Pagoda - porównanie części: zwieńczenie i wnętrze (localhost)",
+        "de": "Pagode - ihre Teile im Vergleich: Spitze und Inneres (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "Comparing its parts: the top and the interior",
+        "pl": "Porównanie części: zwieńczenie i wnętrze",
+        "de": "Teile im Vergleich: Spitze und Inneres"
       },
       "logo": "./examples/one/the-one-mark.png",
       "featured": true,
@@ -1504,6 +1545,48 @@
         "en": "Faded manuscript, equalised",
         "pl": "Wyblakły rękopis, wyrównany histogram",
         "de": "Verblasste Handschrift, ausgeglichen"
+      }
+    },
+    {
+      "url": "./manifests/images-aim3d-survey-map-iiif.json",
+      "name": {
+        "en": "Survey map - IIIF image service, deep zoom (localhost)",
+        "pl": "Mapa pomiarowa - serwis obrazów IIIF, głębokie powiększenie (localhost)",
+        "de": "Vermessungskarte - IIIF-Bilddienst, Deep Zoom (localhost)"
+      },
+      "group": "images",
+      "variant": {
+        "en": "Survey map, deep zoom, sharpened against the original",
+        "pl": "Mapa pomiarowa, głębokie powiększenie, wyostrzona obok oryginału",
+        "de": "Vermessungskarte, Deep Zoom, geschärft neben dem Original"
+      }
+    },
+    {
+      "url": "./manifests/images-aim3d-survey-map-tour.json",
+      "name": {
+        "en": "Survey map - a tour of its details, deep zoom (localhost)",
+        "pl": "Mapa pomiarowa - wycieczka po szczegółach, głębokie powiększenie (localhost)",
+        "de": "Vermessungskarte - ein Rundgang durch ihre Details, Deep Zoom (localhost)"
+      },
+      "group": "images",
+      "variant": {
+        "en": "Survey map, a tour: six details zoomed in",
+        "pl": "Mapa pomiarowa, wycieczka: sześć powiększonych szczegółów",
+        "de": "Vermessungskarte, Rundgang: sechs vergrößerte Details"
+      }
+    },
+    {
+      "url": "./manifests/volumes-aim3d-drill-core.json",
+      "name": {
+        "en": "Drill core - a tour at full resolution, OME-Zarr (localhost)",
+        "pl": "Rdzeń wiertniczy - wycieczka w pełnej rozdzielczości, OME-Zarr (localhost)",
+        "de": "Bohrkern - ein Rundgang in voller Auflösung, OME-Zarr (localhost)"
+      },
+      "group": "volumes",
+      "variant": {
+        "en": "Drill core, a tour: section, pores, scale",
+        "pl": "Rdzeń wiertniczy, wycieczka: przekrój, pory, podziałka",
+        "de": "Bohrkern, Rundgang: Schnitt, Poren, Skala"
       }
     }
   ]

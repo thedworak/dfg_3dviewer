@@ -245,11 +245,6 @@ setLanguageSource(() => core.currentLanguage);
 // getKeyboardShortcutsDetailHtml() below) - inline SVG rather than image
 // assets so they pick up the notice's `currentColor` in both themes without
 // separate light/dark files.
-// The interaction hint over a 2D image: the camera nearer and farther by
-// this fraction of its distance, the hand growing and shrinking by this.
-const HAND_ZOOM_AMOUNT = 0.08;
-const HAND_ZOOM_SCALE = 0.18;
-
 const SHORTCUT_ICONS = {
   mouse: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="19" rx="6"/><line x1="12" y1="2" x2="12" y2="10"/><circle cx="12" cy="6" r="1" fill="currentColor" stroke="none"/></svg>',
   keyboard: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><rect x="5" y="9.5" width="1.6" height="1.6" fill="currentColor" stroke="none"/><rect x="9.2" y="9.5" width="1.6" height="1.6" fill="currentColor" stroke="none"/><rect x="13.4" y="9.5" width="1.6" height="1.6" fill="currentColor" stroke="none"/><rect x="17.4" y="9.5" width="1.6" height="1.6" fill="currentColor" stroke="none"/><rect x="6" y="13.2" width="12" height="1.6" fill="currentColor" stroke="none"/></svg>',
@@ -466,12 +461,15 @@ export const Viewer = {
     markViewerUsed();
     const g = core.GESTURE;
     if (g) {
+      // A panned image: the target moves with the camera (no tilt).
+      if (g.active && g.pan && g.panOffset && core.controls) core.controls.target.copy(g.target).add(g.panOffset);
       g.rotate = false;
       g.active = false;
       g.baseAngle = null;
       g.target = null;
-      g.zoom = false;
+      g.pan = false;
       g.basePosition = null;
+      g.panOffset = null;
     }
 
     if (core.handHint) {
@@ -2674,30 +2672,29 @@ export const Viewer = {
     const ei = Math.min(t / g.easeInTime, 1);
     const ease = ei * ei * (3 - 2 * ei); // smoothstep(0..1)
 
-    // A 2D image: zoomed in and out a little, the hand still in the middle
-    // and growing with it - not swept sideways, not turned (an orbit would
-    // tilt the flat picture into perspective).
-    if (g.zoom) {
-      core.handHint?.style.setProperty('--hand-x', '0px');
-      core.handHint?.style.setProperty('--hand-scale', `${1 + s * HAND_ZOOM_SCALE}`);
-      updateHandHintContrast(time);
-      // Nearer as the hand grows: the image under it a little bigger.
-      const factor = 1 - s * g.zoomAmount * ease;
-      core.camera.position.copy(g.basePosition).sub(g.target).multiplyScalar(factor).add(g.target);
-      // The target held too: what is left of a drag's damping would move it
-      // away from the camera's line and tilt the picture.
-      core.controls?.target.copy(g.target);
-      return;
-    }
-
     // hand icon
     core.handHint?.style.setProperty(
       '--hand-x',
       `${s * core.GESTURE.handPx}px`
     );
-    core.handHint?.style.setProperty('--hand-scale', '1');
     // light over dark, dark over light
     updateHandHintContrast(time);
+
+    // A 2D image: moved under the hand (a drag pans it), not turned - an
+    // orbit would tilt the flat picture into perspective.
+    if (g.pan) {
+      const height = core.renderer?.domElement?.clientHeight || window.innerHeight || 1;
+      const distance = g.baseAngle.radius;
+      const fov = THREE.MathUtils.degToRad(core.camera.fov || 45);
+      const unitsPerPx = (2 * distance * Math.tan(fov / 2)) / height;
+      const right = new THREE.Vector3().setFromMatrixColumn(core.camera.matrixWorld, 0).normalize();
+      // The camera goes the other way to the hand, so the image follows it.
+      g.panOffset = right.multiplyScalar(-s * g.handPx * unitsPerPx * ease);
+      core.camera.position.copy(g.basePosition).add(g.panOffset);
+      // The target with it: the controls' update keeps looking straight on.
+      core.controls?.target.copy(g.target).add(g.panOffset);
+      return;
+    }
 
     // camera - orbit
     const sph = g.baseAngle.clone();
@@ -2725,10 +2722,10 @@ export const Viewer = {
     g.baseAngle = new THREE.Spherical().setFromVector3(
       core.camera.position.clone().sub(g.target)
     );
-    // A 2D image (editor/image-panel.js): zoomed a little, not orbited.
-    g.zoom = Boolean(Viewer.imageState);
-    g.zoomAmount = HAND_ZOOM_AMOUNT;
+    // A 2D image (editor/image-panel.js): panned, not orbited.
+    g.pan = Boolean(Viewer.imageState);
     g.basePosition = core.camera.position.clone();
+    g.panOffset = null;
 
     core.controls.enabled = false;
   },
@@ -2742,6 +2739,8 @@ export const Viewer = {
     g.active = false;
 
     core.controls.target.copy(g.target);
+    // Panned: the target moved with the camera.
+    if (g.pan && g.panOffset) core.controls.target.add(g.panOffset);
 
     core.controls.object.position.copy(core.camera.position);
     core.controls.update();
@@ -2749,8 +2748,9 @@ export const Viewer = {
 
     g.baseAngle = null;
     g.target = null;
-    g.zoom = false;
+    g.pan = false;
     g.basePosition = null;
+    g.panOffset = null;
     core.handHint.hidden = true;
     core.GESTURE.active = false;
   },

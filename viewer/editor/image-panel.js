@@ -4,7 +4,6 @@ import { t } from "../i18n-utils.js";
 import { getViewerSideStack } from "../ui/side-stack.js";
 import { attachToolPanelChrome, isToolPanelMinimized, PANEL_ICONS, isPhoneLayout, setToolPanelMinimized } from "../ui/tool-panel-chrome.js";
 import { toastHelper } from "../viewer-utils.js";
-import { filledRange, fillRange } from "../ui/range-fill.js";
 
 // A 2D image (image2d.js): the window to enhance it, and - for a set - the
 // filmstrip of its images and their grid.
@@ -506,14 +505,12 @@ export function attachImagePanel(Viewer) {
         input.type = "range";
         Object.assign(input, { min: String(min), max: String(max), step: String(step), value: String(value) });
         input.addEventListener("input", () => onInput(Number(input.value)));
-        return filledRange(input);
+        return input;
       };
-      // A switch, as in the other tool windows.
       const check = (text, checked, onChange, parent = ui.body) => {
-        const element = el("label", "viewer-pointcloud-panel_row viewer-clipping-panel_option");
+        const element = el("label", "viewer-audio-panel_check");
         const input = el("input");
         input.type = "checkbox";
-        input.setAttribute("role", "switch");
         input.checked = checked;
         input.addEventListener("change", () => onChange(input.checked));
         const label = el("span");
@@ -700,7 +697,7 @@ export function attachImagePanel(Viewer) {
       ui.body.querySelector(".viewer-image-panel_loupe-zoom")?.toggleAttribute("hidden", !settings.compare || settings.compareMode === "line");
       ui.body.querySelector(".viewer-image-panel_split")?.toggleAttribute("hidden", !settings.compare || settings.compareMode !== "line");
       if (ui.levelsValue) ui.levelsValue.textContent = `${Math.round(settings.black * 255)}–${Math.round(settings.white * 255)}`;
-      if (ui.splitInput && document.activeElement !== ui.splitInput) fillRange(Object.assign(ui.splitInput, { value: String(Math.round(settings.split * 100)) }));
+      if (ui.splitInput && document.activeElement !== ui.splitInput) ui.splitInput.value = String(Math.round(settings.split * 100));
       ui.labels.forEach(([element, text]) => {
         if (element instanceof HTMLCanvasElement) element.setAttribute("aria-label", text());
         else element.textContent = text();

@@ -1,0 +1,31 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "viewer-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "run",
+        "dev:test"
+      ],
+      "port": 1234
+    },
+    {
+      "name": "viewer-dev-loader-voxels",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "../dfg_3dviewer-loader-voxels",
+        "exec",
+        "cross-env",
+        "BUILD_SOURCE=IIIF",
+        "BUILD=test",
+        "parcel",
+        "dev.html",
+        "--port",
+        "1235"
+      ],
+      "port": 1235
+    }
+  ]
+}
