@@ -2008,17 +2008,45 @@
   accent-color: var(--viewer-gui-slider-fill, #d9c3a0);
 }
 
-.viewer-pointcloud-panel_row select {
+/* The panel's own look, not the system's: light text on the panel's
+   widget colour in every state, a chevron of its own. */
+.viewer-pointcloud-panel_row select,
+.viewer-pointcloud-panel_row select:hover,
+.viewer-pointcloud-panel_row select:focus {
+  -webkit-appearance: none;
+  appearance: none;
   height: 28px;
+  padding: 0 28px 0 8px;
   border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
-  background: transparent;
-  color: inherit;
+  background-color: var(--viewer-gui-widget-bg, rgba(255, 255, 255, 0.08));
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--viewer-panel-text, #f3ede4);
   font: inherit;
+  cursor: pointer;
+  color-scheme: dark;
+}
+
+.viewer-pointcloud-panel_row select:hover {
+  background-color: var(--viewer-gui-widget-hover-bg, rgba(255, 255, 255, 0.16));
+}
+
+.viewer-pointcloud-panel_row select:focus-visible {
+  outline: 2px solid var(--viewer-brand-accent, #f5a524);
+  outline-offset: 1px;
 }
 
 .viewer-pointcloud-panel_row select option {
-  color: #171411;
+  background: #24201c;
+  color: #f3ede4;
+}
+
+/* A switch (as the section panel's) beside its label, on one line. */
+.viewer-pointcloud-panel_row.viewer-clipping-panel_option {
+  display: flex;
 }
 
 .viewer-pointcloud-panel_summary {

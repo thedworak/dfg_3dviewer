@@ -428,24 +428,33 @@ export function attachVolumePanel(Viewer) {
         slider(settings.brightness * 25, (value) => Viewer.updateVolumeSettings((s) => { s.brightness = Math.max(value / 25, 0.04); })),
       );
       row(() => t("volume.sampling", "Quality"), select(
-        SAMPLING,
+        // A manifest's own value (e.g. 1.5) among the panel's.
+        [...new Set([...SAMPLING, settings.sampling])].sort((a, b) => a - b),
         settings.sampling,
         (value) => t(`volume.samplings.${value}`, `×${value}`),
         (value) => Viewer.updateVolumeSettings((s) => { s.sampling = Number(value); }),
       ));
-      const toggle = (checked, onChange) => {
-        const element = document.createElement("input");
-        element.type = "checkbox";
-        element.checked = checked;
-        element.addEventListener("change", () => onChange(element.checked));
-        return element;
+      // A switch before its label, as the section panel's.
+      const toggle = (text, checked, onChange) => {
+        const element = document.createElement("label");
+        element.className = "viewer-pointcloud-panel_row viewer-clipping-panel_option";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.setAttribute("role", "switch");
+        input.checked = checked;
+        input.addEventListener("change", () => onChange(input.checked));
+        const label = document.createElement("span");
+        element.append(input, label);
+        ui.body.appendChild(element);
+        ui.labels.push([label, text]);
+        return input;
       };
       // The light and edges of the translucent and surface modes.
       if (settings.mode !== "mip") {
-        row(() => t("volume.shade", "Shading"), toggle(settings.shade !== false, (on) => Viewer.updateVolumeSettings((s) => { s.shade = on; })));
+        toggle(() => t("volume.shade", "Shading"), settings.shade !== false, (on) => Viewer.updateVolumeSettings((s) => { s.shade = on; }));
       }
       // Dark behind the volume while it is shown, when no background was set.
-      row(() => t("volume.backdrop", "Dark background"), toggle(settings.backdrop !== false, (on) => Viewer.updateVolumeSettings((s) => { s.backdrop = on; })));
+      toggle(() => t("volume.backdrop", "Dark background"), settings.backdrop !== false, (on) => Viewer.updateVolumeSettings((s) => { s.backdrop = on; }));
 
       const summary = document.createElement("dl");
       summary.className = "viewer-volume-panel_summary";
