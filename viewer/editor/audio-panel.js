@@ -3,6 +3,7 @@ import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { getViewerSideStack } from "../ui/side-stack.js";
 import { attachToolPanelChrome, isToolPanelMinimized, PANEL_ICONS, isPhoneLayout, setToolPanelMinimized } from "../ui/tool-panel-chrome.js";
+import { filledRange } from "../ui/range-fill.js";
 
 // Audio controls, shown when the loaded model is an audio file (audio.js):
 //
@@ -423,7 +424,7 @@ export function attachAudioPanel(Viewer) {
         element.step = String(step);
         element.value = String(value);
         element.addEventListener("input", () => onInput(Number(element.value)));
-        return element;
+        return filledRange(element);
       };
       const heading = (text) => {
         const element = document.createElement("div");
