@@ -6767,7 +6767,7 @@ test('2D images: one image with its resolution and tags, enhanced on the GPU, sa
   await expect(page.locator('#viewerImagePanel')).toHaveCount(0);
 });
 
-test('2D images: the comparison line dragged with the cursor; the hint pans the image, not turns it', async ({ page }) => {
+test('2D images: the comparison line dragged with the cursor; the hint zooms the image a little, not pans or turns it', async ({ page }) => {
   await openViewer(page, '/examples/images/inscription.png');
   await waitForModel(page, 30_000);
   await page.waitForFunction(() => window.Viewer.isImageActive?.() && document.getElementById('viewerImagePanel'));
@@ -6797,7 +6797,9 @@ test('2D images: the comparison line dragged with the cursor; the hint pans the 
   await page.mouse.up();
   expect(await page.evaluate(() => window.Viewer.imageState.root.userData.image.split)).toBe(split);
 
-  // The interaction hint: the camera moves sideways, still straight on.
+  // The interaction hint: the camera nearer and farther, straight on, not
+  // sideways; the hand in the middle, growing and shrinking.
+  const start = await page.evaluate(() => ({ position: window.Viewer.camera.position.toArray(), target: window.Viewer.controls.target.toArray() }));
   await page.evaluate(() => {
     window.__E2E__ = false;
     window.Viewer.handHint.hidden = false;
@@ -6806,12 +6808,29 @@ test('2D images: the comparison line dragged with the cursor; the hint pans the 
   await page.waitForTimeout(1500);
   const hint = await page.evaluate(() => {
     const camera = window.Viewer.camera;
-    return { pan: window.Viewer.GESTURE.pan, direction: camera.getWorldDirection(camera.position.clone()).toArray() };
+    const style = window.Viewer.handHint.style;
+    return {
+      zoom: window.Viewer.GESTURE.zoom,
+      position: camera.position.toArray(),
+      target: window.Viewer.controls.target.toArray(),
+      direction: camera.getWorldDirection(camera.position.clone()).toArray(),
+      handX: style.getPropertyValue('--hand-x'),
+      handScale: Number(style.getPropertyValue('--hand-scale')),
+    };
   });
   await page.evaluate(() => window.Viewer.stopHandMode());
-  expect(hint.pan).toBe(true);
+  expect(hint.zoom).toBe(true);
   expect(hint.direction[0]).toBeCloseTo(0, 4);
   expect(hint.direction[2]).toBeCloseTo(-1, 4);
+  // Not moved sideways: in front of the target, only the distance changes
+  // (a little).
+  expect(hint.position[0]).toBeCloseTo(hint.target[0], 6);
+  expect(hint.position[1]).toBeCloseTo(hint.target[1], 6);
+  const distance = (position) => Math.abs(position[2] - start.target[2]);
+  expect(distance(hint.position)).toBeLessThan(distance(start.position));
+  expect(distance(hint.position)).toBeGreaterThan(distance(start.position) * 0.85);
+  expect(hint.handX).toBe('0px');
+  expect(hint.handScale).toBeGreaterThan(1);
 });
 
 test('2D images: the original in a loupe under the cursor; a small histogram with its scale, channels and black and white points', async ({ page }) => {

@@ -2003,9 +2003,70 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The sliders of the tool windows, drawn as the section's and the
+   surroundings' are: a thin track filled up to the value (--fill,
+   ui/range-fill.js), a round thumb in the accent colour - the browser's
+   own follows the page's colour scheme and loses its thumb on the panel. */
 .viewer-pointcloud-panel_row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
-  accent-color: var(--viewer-gui-slider-fill, #d9c3a0);
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right,
+    var(--viewer-brand-accent, #f5a524) var(--fill, 0%),
+    color-mix(in srgb, currentColor 22%, transparent) var(--fill, 0%));
+}
+
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--viewer-brand-accent, #f5a524);
+}
+
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 2px solid var(--viewer-panel-bg, #1a1714);
+  border-radius: 50%;
+  background: var(--viewer-brand-accent, #f5a524);
+  box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
+}
+
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--viewer-panel-bg, #1a1714);
+  border-radius: 50%;
+  background: var(--viewer-brand-accent, #f5a524);
+  box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
+}
+
+.viewer-pointcloud-panel_row input[type="range"]:focus-visible {
+  outline: 2px solid var(--viewer-brand-accent, #f5a524);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.viewer-pointcloud-panel_row input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* The panel's own look, not the system's: light text on the panel's
@@ -2246,7 +2307,10 @@
   }
 }
 
-/* Not the viewer's canvas (main.css: absolute, full size, its gradient). */
+/* Not the viewer's canvas (main.css: absolute, full size, its gradient):
+   stronger than its ".mainContainer canvas". */
+.mainContainer canvas.viewer-audio-panel_wave,
+.mainContainer canvas.viewer-audio-panel_view,
 .viewer-audio-panel_wave,
 .viewer-audio-panel_view {
   position: relative;
@@ -2259,6 +2323,7 @@
   touch-action: none;
 }
 
+.mainContainer canvas.viewer-audio-panel_wave,
 .viewer-audio-panel_wave {
   height: 56px;
   background: rgba(0, 0, 0, 0.12);
@@ -2269,6 +2334,7 @@
   outline-offset: 1px;
 }
 
+.mainContainer canvas.viewer-audio-panel_view,
 .viewer-audio-panel_view {
   height: 120px;
   background: #000004;
