@@ -1116,7 +1116,9 @@ canvas.armillary-loader {
   height: 168px;
   transform: translate(-50%, -50%);
   background: none;
-  pointer-events: none;
+  /* !important: ".mainContainer canvas" has pointer-events: auto !important,
+     and the sphere, fading out, would take the presses in the middle. */
+  pointer-events: none !important;
 }
 
 .mainContainer canvas.armillary-loader[hidden],

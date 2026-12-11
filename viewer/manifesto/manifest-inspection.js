@@ -513,7 +513,11 @@ const AIM3D_BLOCK = obj({
     edges: leaf(number({ min: 0, max: 1 })),
     dstretch: BOOL,
     falseColor: leaf(oneOf(["none", "inferno", "viridis", "turbo"])),
+    black: leaf(number({ min: 0, max: 1 })),
+    white: leaf(number({ min: 0, max: 1 })),
     compare: BOOL,
+    compareMode: leaf(oneOf(["loupe", "line"])),
+    loupeZoom: leaf(number({ min: 1, max: 4 })),
     split: leaf(number({ min: 0, max: 1 })),
   })),
   volume: tag("volume", obj({

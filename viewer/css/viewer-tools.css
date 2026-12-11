@@ -2937,15 +2937,73 @@
   width: 300px;
 }
 
-.viewer-image-panel_histogram {
+/* Stronger than main.css's ".mainContainer canvas" (the scene canvas: absolute,
+   full size, its gradient), which made it fill the panel. */
+.mainContainer canvas.viewer-image-panel_histogram,
+canvas.viewer-image-panel_histogram {
   position: relative;
   z-index: auto;
   display: block;
   width: 100%;
-  height: 72px;
+  height: 64px;
   border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.35);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+canvas.viewer-image-panel_histogram:focus-visible {
+  outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
+  outline-offset: 1px;
+}
+
+/* Under it: its scale, its channels, the black and white points. */
+.viewer-image-panel_histogram-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 2px;
+  font-size: 11px;
+}
+
+.viewer-image-panel_histogram-tools .viewer-pointcloud-panel_button {
+  min-height: 22px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.viewer-image-panel_toggle {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.16));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--viewer-panel-muted, rgba(255, 255, 255, 0.5));
+  font: 600 11px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.viewer-image-panel_toggle[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--viewer-panel-text, #f3ede4);
+}
+
+.viewer-image-panel_toggle.is-red[aria-pressed="true"] { color: #f07a70; }
+.viewer-image-panel_toggle.is-green[aria-pressed="true"] { color: #74d68a; }
+.viewer-image-panel_toggle.is-blue[aria-pressed="true"] { color: #79a6f5; }
+
+.viewer-image-panel_toggle:hover,
+.viewer-image-panel_toggle:focus-visible {
+  border-color: var(--viewer-brand-secondary, #d9c3a0);
+}
+
+.viewer-image-panel_levels-value {
+  flex: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
 .viewer-image-panel .viewer-pointcloud-panel_row[hidden] {

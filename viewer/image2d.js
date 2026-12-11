@@ -12,6 +12,9 @@ import { BASE_SIZE, tilesOver, wholeImageUrl } from "./IIIF/image-service.js";
 // else one scene unit per pixel. Its shader (FRAGMENT) applies, in order:
 //
 //   sharpen      unsharp mask (the pixel against its four neighbours)
+//   black, white the black and white points (set on the histogram, which is
+//                the original's): the range between them stretched to the
+//                whole
 //   dstretch     decorrelation stretch: the colours rotated onto their
 //                principal axes, each stretched to the same spread and
 //                rotated back - faint pigments (rock art, faded ink, a
@@ -28,7 +31,8 @@ import { BASE_SIZE, tilesOver, wholeImageUrl } from "./IIIF/image-service.js";
 //   falseColor   the luminance through a colour map (inferno, viridis,
 //                turbo): small differences in brightness seen as hues
 //
-// and, comparing, shows the original left of `split`. Transparency over a
+// and, comparing, shows the original: in a loupe under the cursor, a little
+// magnified (`loupeZoom`), or left of a line at `split` (`compareMode`). Transparency over a
 // checkerboard. The statistics (histogram, percentiles, LUT, colour
 // covariance) come once per image from a copy at most STATS_SIZE pixels
 // across. Settings (root.userData.image) are JSON and shared by the images
@@ -57,9 +61,14 @@ export const IMAGE_FILTER_DEFAULTS = Object.freeze({
   edges: 0,
   dstretch: false,
   falseColor: "none",
+  black: 0,
+  white: 1,
   compare: false,
+  compareMode: "loupe",
+  loupeZoom: 1.5,
   split: 0.5,
 });
+export const COMPARE_MODES = ["loupe", "line"];
 export const IMAGE_CHANNELS = ["rgb", "red", "green", "blue", "luminance"];
 export const FALSE_COLOR_MAPS = ["none", "inferno", "viridis", "turbo"];
 const STATS_SIZE = 512;
@@ -92,6 +101,10 @@ const FRAGMENT = /* glsl */ `
   uniform float reliefAngle;
   uniform float edges;
   uniform float split;
+  uniform float black;
+  uniform float white;
+  uniform vec4 loupe;
+  uniform vec2 loupeAt;
   uniform bool invert;
   uniform bool equalize;
   uniform bool dstretch;
@@ -147,15 +160,31 @@ const FRAGMENT = /* glsl */ `
   void main() {
     // Where in the whole image (a tile is a part of it).
     vec2 g = region.xy + vUv * region.zw;
-    vec4 source = tex(vUv);
+    // The loupe (x, y, radius in the drawing buffer's pixels; zoom): in it
+    // the original, magnified about the point under its centre. Where that
+    // is in another tile, this one leaves the pixel to the image under it.
+    float inLoupe = -1.0;
+    vec2 uv = vUv;
+    if (loupe.w > 0.0) {
+      inLoupe = distance(gl_FragCoord.xy, loupe.xy) - loupe.z;
+      if (inLoupe < 0.0) {
+        uv = (loupeAt + (g - loupeAt) / loupe.w - region.xy) / region.zw;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) discard;
+      }
+    }
+    vec4 source = tex(uv);
     vec3 c = source.rgb;
     if (sharpen > 0.0) {
       vec3 around = tex(vUv + vec2(texel.x, 0.0)).rgb + tex(vUv - vec2(texel.x, 0.0)).rgb
         + tex(vUv + vec2(0.0, texel.y)).rgb + tex(vUv - vec2(0.0, texel.y)).rgb;
       c = clamp(c + sharpen * (4.0 * c - around), 0.0, 1.0);
     }
-    if (dstretch) c = clamp(dMatrix * (c - dMean) + vec3(0.5), 0.0, 1.0);
-    if (levels) c = clamp((c - levelLow) / max(levelHigh - levelLow, vec3(0.004)), 0.0, 1.0);
+    // The black and white points are on the original's histogram: first.
+    // The stretch spreads the colours itself: of them it keeps the clipping.
+    float range = max(white - black, 0.004);
+    if (black > 0.0 || white < 1.0) c = clamp((c - black) / range, 0.0, 1.0);
+    if (dstretch) c = clamp(dMatrix * (c * range + black - dMean) + vec3(0.5), 0.0, 1.0);
+    if (levels) c = clamp((c - (levelLow - black) / range) / max((levelHigh - levelLow) / range, vec3(0.004)), 0.0, 1.0);
     if (equalize) {
       float y = luma(c);
       float mapped = texture2D(lut, vec2(y * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).r;
@@ -192,10 +221,17 @@ const FRAGMENT = /* glsl */ `
     else if (falseColor == 3) c = turbo(luma(c));
     c = clamp(c, 0.0, 1.0);
     if (split >= 0.0 && g.x < split) c = source.rgb;
+    if (inLoupe < 0.0 && loupe.w > 0.0) c = source.rgb;
     // Transparency over a checkerboard.
     float check = mod(floor(gl_FragCoord.x / 8.0) + floor(gl_FragCoord.y / 8.0), 2.0);
     c = mix(vec3(0.78 + 0.12 * check), c, source.a);
     if (split >= 0.0 && abs(g.x - split) < max(fwidth(g.x), texel.x * region.z) * 1.5) c = vec3(1.0, 0.72, 0.3);
+    // The loupe's rim, with a soft shadow outside it.
+    if (loupe.w > 0.0) {
+      float rim = loupe.z / 45.0;
+      if (abs(inLoupe + rim) < rim) c = vec3(1.0, 0.72, 0.3);
+      else if (inLoupe >= 0.0 && inLoupe < 4.0 * rim) c *= mix(0.55, 1.0, inLoupe / (4.0 * rim));
+    }
     gl_FragColor = vec4(encodeLinear ? toLinear(c) : c, 1.0);
     #include <colorspace_fragment>
   }
@@ -222,6 +258,10 @@ function createMaterial() {
       reliefAngle: { value: 0 },
       edges: { value: 0 },
       split: { value: -1 },
+      black: { value: 0 },
+      white: { value: 1 },
+      loupe: { value: new THREE.Vector4(0, 0, 0, 0) },
+      loupeAt: { value: new THREE.Vector2(0.5, 0.5) },
       invert: { value: false },
       equalize: { value: false },
       dstretch: { value: false },
@@ -790,7 +830,34 @@ export function applyImageSettings(root) {
   u.edges.value = s.edges;
   u.dstretch.value = Boolean(s.dstretch);
   u.falseColor.value = Math.max(0, FALSE_COLOR_MAPS.indexOf(s.falseColor));
-  u.split.value = s.compare ? s.split : -1;
+  u.black.value = THREE.MathUtils.clamp(Number(s.black) || 0, 0, 0.99);
+  u.white.value = THREE.MathUtils.clamp(Number.isFinite(s.white) ? s.white : 1, u.black.value + 0.01, 1);
+  const line = s.compare && s.compareMode === "line";
+  u.split.value = line ? s.split : -1;
+  state.loupeOn = Boolean(s.compare && !line);
+  showLoupe(state);
+}
+
+// Where the loupe is (image2d's settings say whether there is one): `x`,
+// `y` and `radius` in the drawing buffer's pixels (y up), `at` the image's
+// point under it (0..1, y up); null: the pointer is not over the image.
+export function setImageLoupe(root, place) {
+  const state = states.get(root);
+  if (!state) return;
+  state.loupePlace = place || null;
+  showLoupe(state);
+}
+
+function showLoupe(state) {
+  const u = state.material.uniforms;
+  const place = state.loupePlace;
+  const zoom = Number(state.root?.userData.image?.loupeZoom) || 1;
+  if (!state.loupeOn || !place) {
+    u.loupe.value.set(0, 0, 0, 0);
+    return;
+  }
+  u.loupe.value.set(place.x, place.y, place.radius, THREE.MathUtils.clamp(zoom, 1, 8));
+  u.loupeAt.value.set(place.at[0], place.at[1]);
 }
 
 // The image as enhanced, at the resolution it is shown in, as a PNG Blob
@@ -808,7 +875,9 @@ export async function renderEnhancedImage(root) {
   scene.add(quad);
   const u = state.material.uniforms;
   const split = u.split.value;
+  const loupe = u.loupe.value.w;
   u.split.value = -1;
+  u.loupe.value.w = 0;
   u.encodeLinear.value = false;
   const previous = renderer.getRenderTarget();
   const pixels = new Uint8Array(width * height * 4);
@@ -819,6 +888,7 @@ export async function renderEnhancedImage(root) {
   } finally {
     renderer.setRenderTarget(previous);
     u.split.value = split;
+    u.loupe.value.w = loupe;
     u.encodeLinear.value = true;
     target.dispose();
     quad.geometry.dispose();

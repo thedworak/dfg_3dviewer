@@ -6743,6 +6743,7 @@ test('2D images: one image with its resolution and tags, enhanced on the GPU, sa
   await panel.locator('select').filter({ has: page.locator('option[value="luminance"]') }).selectOption('luminance');
   await expect(panel.locator('label', { hasText: 'Light from' })).toBeVisible();
   await panel.locator('label', { hasText: 'With the original' }).locator('input').check();
+  await panel.locator('.viewer-image-panel_compare-mode select').selectOption('line');
   expect((await shownImage(page)).uniforms).toEqual({ relief: 0.8, levels: true, split: 0.5, channel: 4 });
 
   // Saved as it is shown, at its pixels, without the comparison line.
@@ -6772,7 +6773,7 @@ test('2D images: the comparison line dragged with the cursor; the hint pans the 
   await page.waitForFunction(() => window.Viewer.isImageActive?.() && document.getElementById('viewerImagePanel'));
   await page.evaluate(() => {
     window.Viewer.frameImage();
-    window.Viewer.updateImageSettings((s) => { s.compare = true; s.split = 0.5; });
+    window.Viewer.updateImageSettings((s) => { s.compare = true; s.compareMode = 'line'; s.split = 0.5; });
   });
   const box = await page.locator('#MainCanvas').boundingBox();
   const x = box.x + box.width / 2;
@@ -6811,6 +6812,97 @@ test('2D images: the comparison line dragged with the cursor; the hint pans the 
   expect(hint.pan).toBe(true);
   expect(hint.direction[0]).toBeCloseTo(0, 4);
   expect(hint.direction[2]).toBeCloseTo(-1, 4);
+});
+
+test('2D images: the original in a loupe under the cursor; a small histogram with its scale, channels and black and white points', async ({ page }) => {
+  await openViewer(page, '/examples/images/rock-art.jpg');
+  await waitForModel(page, 30_000);
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && document.querySelector('.viewer-image-panel_histogram'));
+  const panel = page.locator('#viewerImagePanel');
+  const loupe = () => page.evaluate(() => {
+    const { root, api } = window.Viewer.imageState;
+    const u = api.getImageState(root).material.uniforms;
+    return { loupe: u.loupe.value.toArray(), at: u.loupeAt.value.toArray(), split: u.split.value, black: u.black.value, white: u.white.value };
+  });
+
+  // The histogram: a strip, not the whole panel (main.css's rule for the
+  // scene's canvas does not reach it).
+  const histogram = panel.locator('canvas.viewer-image-panel_histogram');
+  const size = await histogram.boundingBox();
+  expect(size.height).toBeLessThan(80);
+  expect(size.width).toBeGreaterThan(200);
+  expect(await histogram.evaluate((canvas) => getComputedStyle(canvas).position)).not.toBe('absolute');
+
+  // Its scale and channels: views of it, not settings of the image.
+  await panel.locator('.viewer-image-panel_log').click();
+  await panel.locator('.viewer-image-panel_show-luminance').click();
+  expect(await page.evaluate(() => window.Viewer.imageHistogramView)).toEqual({ log: true, channels: [true, true, true, false] });
+  await expect(panel.locator('.viewer-image-panel_log')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toBeUndefined();
+
+  // The black point dragged from the left, the white point from the right.
+  await page.mouse.move(size.x + 2, size.y + size.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(size.x + size.width * 0.2, size.y + size.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.move(size.x + size.width - 2, size.y + size.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(size.x + size.width * 0.9, size.y + size.height / 2, { steps: 4 });
+  await page.mouse.up();
+  let settings = await page.evaluate(() => window.Viewer.imageState.root.userData.image);
+  expect(settings.black).toBeCloseTo(0.2, 1);
+  expect(settings.white).toBeCloseTo(0.9, 1);
+  expect(await panel.locator('.viewer-image-panel_levels-value').textContent()).toBe(`${Math.round(settings.black * 255)}–${Math.round(settings.white * 255)}`);
+  // The keys move the one taken last.
+  await histogram.focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  expect(await page.evaluate(() => window.Viewer.imageState.root.userData.image.white)).toBeCloseTo(settings.white - 10 / 255, 5);
+  // Auto: one range for the three channels, within the image's.
+  await panel.locator('.viewer-image-panel_levels-auto').click();
+  settings = await page.evaluate(() => window.Viewer.imageState.root.userData.image);
+  expect(settings.black).toBeGreaterThan(0.2);
+  expect(settings.white).toBeLessThan(0.95);
+  expect(settings.white).toBeGreaterThan(settings.black);
+  expect(await loupe()).toMatchObject({ black: settings.black, white: settings.white });
+  expect(await page.evaluate(() => Object.keys(window.Viewer.getImageForExport()))).toEqual(['black', 'white']);
+  await panel.locator('.viewer-image-panel_levels-reset').click();
+  expect(await loupe()).toMatchObject({ black: 0, white: 1 });
+
+  // Comparing: a loupe at first, no line; the line's slider hidden.
+  await page.evaluate(() => window.Viewer.frameImage());
+  await panel.locator('label', { hasText: 'With the original' }).locator('input').check();
+  await expect(panel.locator('.viewer-image-panel_split')).toBeHidden();
+  await expect(panel.locator('.viewer-image-panel_loupe-zoom')).toBeVisible();
+  // The loupe follows the cursor: the image's point under it.
+  const box = await page.locator('#MainCanvas').boundingBox();
+  const target = () => page.evaluate(() => window.Viewer.controls.target.toArray());
+  const before = await target();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5, { steps: 3 });
+  let state = await loupe();
+  expect(state.split).toBe(-1);
+  expect(state.loupe[2]).toBeGreaterThan(0);
+  expect(state.loupe[3]).toBe(1.5);
+  const ratio = await page.evaluate(() => { const c = document.getElementById('MainCanvas'); return c.width / c.getBoundingClientRect().width; });
+  expect(state.loupe[0]).toBeCloseTo(box.width * 0.3 * ratio, 0);
+  expect(state.loupe[1]).toBeCloseTo(box.height * 0.5 * ratio, 0);
+  const first = state.at[0];
+  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.5, { steps: 3 });
+  state = await loupe();
+  expect(state.at[0]).toBeGreaterThan(first);
+  expect(await target()).toEqual(before);
+  // Its zoom.
+  await panel.locator('.viewer-image-panel_loupe-zoom input').fill('30');
+  expect((await loupe()).loupe[3]).toBe(3);
+  // Leaving the view hides it; saving leaves it out.
+  await page.mouse.move(box.x + box.width * 0.45, box.y - 20);
+  expect((await loupe()).loupe[3]).toBe(0);
+
+  // A line instead: the old way, its slider shown.
+  await panel.locator('.viewer-image-panel_compare-mode select').selectOption('line');
+  await expect(panel.locator('.viewer-image-panel_split')).toBeVisible();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5, { steps: 3 });
+  expect(await loupe()).toMatchObject({ split: 0.5 });
+  expect((await loupe()).loupe[3]).toBe(0);
 });
 
 test('2D images: a .zip of photos browsed as a set - filmstrip, keys, grid; the settings kept', async ({ page }) => {
@@ -6884,10 +6976,10 @@ test('manifests of a 2D image and of a sound: their settings applied, and saved 
   await loadExampleManifest(page, 'images-aim3d-rock-art-dstretch.json');
   await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
   expect((await shownImage(page)).uniforms).toMatchObject({ split: 0.35 });
-  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ dstretch: true, compare: true, split: 0.35 });
+  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ dstretch: true, compare: true, compareMode: 'line', split: 0.35 });
   let saved = await page.evaluate(() => window.Viewer.build3IFManifest());
   expect(saved.items[0].items[0].items[0].body).toMatchObject({ type: 'Image', format: 'image/jpeg' });
-  expect(saved.AIM3DViewer.image).toEqual({ dstretch: true, compare: true, split: 0.35 });
+  expect(saved.AIM3DViewer.image).toEqual({ dstretch: true, compare: true, compareMode: 'line', split: 0.35 });
   expect(validateAIM3DManifest(saved).errors).toEqual([]);
 
   // A Sound body: the spectrogram, its view and its playback.
@@ -6958,7 +7050,7 @@ test('IIIF image service: deep zoom from its tiles, the tools on them, from a ma
   });
   await page.evaluate(() => {
     const { root, api } = window.Viewer.imageState;
-    Object.assign(root.userData.image, { invert: true, compare: true, split: 0.4 });
+    Object.assign(root.userData.image, { invert: true, compare: true, compareMode: 'line', split: 0.4 });
     api.applyImageSettings(root);
   });
   const uniforms = await tileUniforms();
@@ -6973,7 +7065,7 @@ test('IIIF image service: deep zoom from its tiles, the tools on them, from a ma
   state = await deep();
   expect(state.info).toMatchObject({ width: 4096, deepZoom: true });
   expect(requested).toContain('info.json');
-  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ autoLevels: true, sharpen: 0.5, compare: true, split: 0.55 });
+  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ autoLevels: true, sharpen: 0.5, compare: true, compareMode: 'line', split: 0.55 });
   const saved = await page.evaluate(() => window.Viewer.build3IFManifest());
   const body = saved.items[0].items[0].items[0].body;
   expect(body).toMatchObject({ type: 'Image', format: 'image/jpeg', width: 4096, height: 3072 });

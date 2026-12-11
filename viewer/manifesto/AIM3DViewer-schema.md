@@ -828,8 +828,11 @@ only the settings that are not the defaults:
   `contrast`, `gamma`, `saturation`, `invert`, `channel` (`rgb`, `red`,
   `green`, `blue`, `luminance`), `autoLevels`, `equalize`, `sharpen` (0..2),
   `relief` (0..1) and `reliefAngle` (degrees), `edges`, `dstretch`,
-  `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `compare` and
-  `split` (0..1)
+  `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `black` and
+  `white` (the black and white points, 0..1), `compare`, `compareMode`
+  (`loupe`, the default: the original in a loupe under the cursor,
+  magnified `loupeZoom` times, 1..4; `line`: left of the line at `split`,
+  0..1 - a manifest that gives `split` without `compareMode` gets the line)
 - `audio` ([docs/audio.md](../../docs/audio.md)): the 3D view -
   `frequencyScale` (`log`, `linear`), `range` (dB), `heightScale`,
   `showTerrain`, `showWaveform` - and `playback`: `volume`, `rate`,

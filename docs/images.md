@@ -111,7 +111,16 @@ The toolbar's image button opens the *Image* window
 (`viewer/editor/image-panel.js`). Every setting works on the GPU (the
 plane's shader), so it applies at once:
 
-- **histogram**: red, green, blue and luminance, of the image as it is;
+- **histogram**: red, green, blue and luminance, of the image as it is,
+  linear or logarithmic (`log`: the small counts show too), each channel
+  shown or hidden (`R G B L`);
+- **black and white points**: dragged on the histogram (the nearer one is
+  taken; arrow keys move the one taken last, Shift by 10; a double click
+  resets them). What is darker than the black point is black, brighter
+  than the white point white, and the range between them is stretched to
+  the whole. **Auto** sets them from the histogram: the darkest of the
+  channels' 0.5th percentiles and the brightest of their 99.5th, so the
+  colours keep their balance; ↺ resets them;
 - **adjust**: brightness, contrast, gamma, saturation; one **channel**
   alone (red, green, blue, or the luminance as grey);
 - **auto levels**: each channel stretched from its 0.5th to its 99.5th
@@ -130,11 +139,14 @@ plane's shader), so it applies at once:
   palimpsest. On a JPEG it also brings out the compression's blocks;
 - **false colour**: the luminance through a colour map (inferno, viridis,
   turbo), so small differences in brightness show as hues;
-- **compare**: the original left of a line that can be moved;
+- **compare**: the original, in a loupe that follows the cursor (a finger:
+  where it touched), a little magnified (1× to 4×, 1.5× at first), or left
+  of a line dragged across the image;
 - **reset**, and **save the image (PNG)**: the image as shown, at the
-  pixels it is shown in, without the comparison line.
+  pixels it is shown in, without the loupe or the comparison line.
 
-The order is fixed: sharpen, decorrelation stretch, levels, equalisation,
+The order is fixed: sharpen, black and white points (the histogram is the
+original's), decorrelation stretch, auto levels, equalisation,
 channel, brightness, contrast, gamma, saturation, relief, edges, invert,
 false colour.
 

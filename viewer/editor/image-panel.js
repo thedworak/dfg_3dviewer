@@ -8,11 +8,13 @@ import { toastHelper } from "../viewer-utils.js";
 // A 2D image (image2d.js): the window to enhance it, and - for a set - the
 // filmstrip of its images and their grid.
 //
-// The window: the histogram (red, green, blue, luminance); brightness,
+// The window: the histogram (red, green, blue, luminance; linear or
+// logarithmic), the black and white points dragged on it; brightness,
 // contrast, gamma, saturation; one channel alone; auto levels, histogram
 // equalisation, inversion; sharpening, relief (embossed in a light
 // direction), edges, decorrelation stretch, false colour; a comparison with
-// the original (a divider across the image); reset, and the enhanced image
+// the original (in a loupe under the cursor, a little magnified, or left of
+// a divider across the image); reset, and the enhanced image
 // saved as PNG; below, what the file is (size, resolution, camera, place).
 // The settings are the set's: the next image is shown the same way.
 //
@@ -21,7 +23,8 @@ import { toastHelper } from "../viewer-utils.js";
 // shows all of them at once (a contact sheet; Escape closes it).
 //
 // While an image is shown the camera does not turn: a drag moves the image,
-// the wheel zooms; the ground is hidden. Comparing, the divider is dragged
+// the wheel zooms; the ground is hidden. Comparing in a loupe, it follows
+// the cursor (a finger: where it touched); with a line, the line is dragged
 // across the image with the cursor (or a finger) as well as by its slider.
 
 // The menus' phone layout (bar or rail), as the sheets go by.
@@ -29,6 +32,9 @@ const isPhone = () => isPhoneLayout();
 // How near the comparison's divider (CSS pixels) a press takes it; twice
 // that for a finger.
 const SPLIT_GRAB_PX = 10;
+// The comparison's loupe: its radius (CSS pixels), at most a fifth of the
+// view across.
+const LOUPE_RADIUS_PX = 90;
 const percent = (value) => `${Math.round(value * 100)}%`;
 
 function formatBytes(bytes) {
@@ -114,7 +120,7 @@ export function attachImagePanel(Viewer) {
       const point = new THREE.Vector3();
       let drag = null;
       const plane = () => state.api?.getImageState(state.root)?.plane || null;
-      const comparing = () => Boolean(state.api && state.root.userData.image?.compare && core.camera);
+      const comparing = () => Boolean(state.api && state.root.userData.image?.compare && state.root.userData.image.compareMode === "line" && core.camera);
       // The line's x on the canvas (CSS pixels), and the image's left and
       // right edges there.
       const lineGeometry = () => {
@@ -130,8 +136,9 @@ export function attachImagePanel(Viewer) {
         const bottom = toScreen(split - 0.5, -0.5);
         return { x: (top.x + bottom.x) / 2, top: Math.min(top.y, bottom.y), bottom: Math.max(top.y, bottom.y) };
       };
-      // The image's u (0 left .. 1 right) under the pointer, unclamped.
-      const uAt = (event) => {
+      // The image's point (u 0 left .. 1 right, v 0 bottom .. 1 top) under
+      // the pointer, unclamped.
+      const pointAt = (event) => {
         const mesh = plane();
         if (!mesh) return null;
         const rect = canvas.getBoundingClientRect();
@@ -142,7 +149,45 @@ export function attachImagePanel(Viewer) {
           new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld),
         );
         if (!raycaster.ray.intersectPlane(surface, point)) return null;
-        return mesh.worldToLocal(point).x + 0.5;
+        mesh.worldToLocal(point);
+        return [point.x + 0.5, point.y + 0.5];
+      };
+      const uAt = (event) => pointAt(event)?.[0] ?? null;
+      // The loupe, under the cursor (a finger: where it last touched), kept
+      // on the same point of the screen as the image is moved or zoomed.
+      // Before the pointer has been over the image: in the middle of the view.
+      let last;
+      const loupeOn = () => Boolean(state.api && state.root.userData.image?.compare && state.root.userData.image.compareMode !== "line" && core.camera);
+      const placeLoupe = () => {
+        if (!state.api) return;
+        if (last === null || !loupeOn()) {
+          state.api.setImageLoupe(state.root, null);
+          return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (last === undefined) last = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+        const at = pointAt(last);
+        if (!at || rect.width === 0) {
+          state.api.setImageLoupe(state.root, null);
+          return;
+        }
+        const ratio = canvas.width / rect.width;
+        state.api.setImageLoupe(state.root, {
+          x: (last.clientX - rect.left) * ratio,
+          y: (rect.bottom - last.clientY) * ratio,
+          radius: Math.min(LOUPE_RADIUS_PX, rect.width / 5, rect.height / 4) * ratio,
+          at,
+        });
+      };
+      state.placeLoupe = placeLoupe;
+      const follow = (event) => {
+        last = { clientX: event.clientX, clientY: event.clientY };
+        placeLoupe();
+      };
+      const onLeave = (event) => {
+        if (event.pointerType !== "mouse") return;
+        last = null;
+        placeLoupe();
       };
       const nearLine = (event) => {
         if (!comparing()) return false;
@@ -156,6 +201,7 @@ export function attachImagePanel(Viewer) {
         else if (canvas.style.cursor === "ew-resize") canvas.style.cursor = "";
       };
       const onDown = (event) => {
+        if (event.pointerType !== "mouse") follow(event);
         if (drag || (event.pointerType === "mouse" && event.button !== 0) || !nearLine(event)) return;
         // Before OrbitControls (a listener on the same canvas, added
         // earlier but not capturing): the image does not move.
@@ -166,6 +212,7 @@ export function attachImagePanel(Viewer) {
         setCursor(true);
       };
       const onMove = (event) => {
+        if (!drag) follow(event);
         if (drag && event.pointerId === drag.id) {
           event.stopImmediatePropagation();
           const u = uAt(event);
@@ -186,7 +233,11 @@ export function attachImagePanel(Viewer) {
       canvas.addEventListener("pointermove", onMove, options);
       canvas.addEventListener("pointerup", onUp, options);
       canvas.addEventListener("pointercancel", onUp, options);
+      canvas.addEventListener("pointerleave", onLeave);
+      core.controls?.addEventListener?.("change", placeLoupe);
       state.detachSplitDrag = () => {
+        canvas.removeEventListener("pointerleave", onLeave);
+        core.controls?.removeEventListener?.("change", placeLoupe);
         canvas.removeEventListener("pointerdown", onDown, options);
         canvas.removeEventListener("pointermove", onMove, options);
         canvas.removeEventListener("pointerup", onUp, options);
@@ -315,6 +366,7 @@ export function attachImagePanel(Viewer) {
       if (!state?.api) return;
       change(state.root.userData.image);
       state.api.applyImageSettings(state.root);
+      state.placeLoupe?.();
       Viewer.syncImagePanel();
     },
 
@@ -323,6 +375,7 @@ export function attachImagePanel(Viewer) {
       if (!state?.api) return;
       state.root.userData.image = { ...state.api.IMAGE_FILTER_DEFAULTS };
       state.api.applyImageSettings(state.root);
+      state.placeLoupe?.();
       Viewer.buildImagePanelBody();
     },
 
@@ -363,8 +416,11 @@ export function attachImagePanel(Viewer) {
       Object.entries(config).forEach(([key, value]) => {
         if (key in settings && typeof value === typeof settings[key]) settings[key] = value;
       });
+      // Written before the loupe: a comparison with its line where it was.
+      if (config.compare && typeof config.split === "number" && !("compareMode" in config)) settings.compareMode = "line";
       if (state.api) {
         state.api.applyImageSettings(state.root);
+        state.placeLoupe?.();
         Viewer.buildImagePanelBody();
       }
       return true;
@@ -498,10 +554,44 @@ export function attachImagePanel(Viewer) {
         ui.body.appendChild(nav);
       }
 
-      // Histogram of the image (its own, before the settings).
+      // Histogram of the image (its own, before the settings), with the
+      // black and white points dragged on it; below, its scale, the
+      // channels it shows and the points set from it or reset.
       ui.histogram = el("canvas", "viewer-image-panel_histogram");
+      ui.histogram.tabIndex = 0;
       ui.body.appendChild(ui.histogram);
-      labels.push([ui.histogram, () => t("image.histogram", "Histogram: red, green, blue and luminance")]);
+      labels.push([ui.histogram, () => t("image.histogram", "Histogram: drag the black and white points; arrow keys move the last one")]);
+      Viewer.attachImageLevelsDrag(ui.histogram);
+      const view = Viewer.imageHistogramView;
+      const tools = el("div", "viewer-image-panel_histogram-tools");
+      // A title (and the name read out) that follows the language.
+      const tip = (element, text) => labels.push([{ set textContent(value) { element.title = value; element.setAttribute("aria-label", value); } }, text]);
+      const toggle = (className, text, title, pressed, onClick) => {
+        const element = el("button", `viewer-image-panel_toggle ${className}`);
+        element.type = "button";
+        element.setAttribute("aria-pressed", String(pressed()));
+        element.addEventListener("click", () => {
+          onClick();
+          element.setAttribute("aria-pressed", String(pressed()));
+          Viewer.drawImageHistogram();
+        });
+        tools.appendChild(element);
+        labels.push([element, text]);
+        tip(element, title);
+        return element;
+      };
+      toggle("viewer-image-panel_log", () => "log", () => t("image.histogramLog", "Logarithmic scale"), () => view.log, () => { view.log = !view.log; });
+      ["red", "green", "blue", "luminance"].forEach((channel, index) => {
+        toggle(`viewer-image-panel_show-${channel} is-${channel}`, () => "RGBL"[index], () => t(`image.channels.${channel}`, channel),
+          () => view.channels[index], () => { view.channels[index] = !view.channels[index]; });
+      });
+      ui.levelsValue = el("span", "viewer-image-panel_levels-value");
+      tools.appendChild(ui.levelsValue);
+      tip(button("viewer-image-panel_levels-auto", () => t("image.levelsAuto", "Auto"), () => Viewer.autoImageLevels(), tools),
+        () => t("image.levelsAutoTitle", "Black and white points from the histogram (0.5% clipped at each end)"));
+      tip(button("viewer-image-panel_levels-reset", () => "↺", () => Viewer.updateImageSettings((s) => { s.black = 0; s.white = 1; }), tools),
+        () => t("image.levelsReset", "Reset the black and white points"));
+      ui.body.appendChild(tools);
 
       heading(() => t("image.adjust", "Adjust"));
       row(() => t("image.brightness", { value: `${Math.round(live().brightness * 200)}` }, "Brightness {value}"),
@@ -535,7 +625,13 @@ export function attachImagePanel(Viewer) {
       }));
 
       heading(() => t("image.compareHeading", "Compare"));
-      check(() => t("image.compare", "With the original (left of the line)"), settings.compare, (on) => Viewer.updateImageSettings((s) => { s.compare = on; }));
+      check(() => t("image.compare", "With the original"), settings.compare, (on) => Viewer.updateImageSettings((s) => { s.compare = on; }));
+      row(() => t("image.compareMode", "Shown"), select(api.COMPARE_MODES, settings.compareMode, (mode) => t(`image.compareModes.${mode}`, mode), (mode) => {
+        Viewer.updateImageSettings((s) => { s.compareMode = mode; });
+      })).classList.add("viewer-image-panel_compare-mode");
+      row(() => t("image.loupeZoom", { value: `${live().loupeZoom.toFixed(1)}×` }, "Magnified {value}"),
+        slider(10, 40, 1, Math.round(settings.loupeZoom * 10), (value) => Viewer.updateImageSettings((s) => { s.loupeZoom = value / 10; })))
+        .classList.add("viewer-image-panel_loupe-zoom");
       const split = row(() => t("image.split", "Line"),
         slider(0, 100, 1, Math.round(settings.split * 100), (value) => Viewer.updateImageSettings((s) => { s.split = value / 100; })));
       split.classList.add("viewer-image-panel_split");
@@ -597,13 +693,93 @@ export function attachImagePanel(Viewer) {
       ui.collapse.title = collapseLabel;
       ui.collapse.setAttribute("aria-label", collapseLabel);
       ui.body.querySelector(".viewer-image-panel_relief-angle")?.toggleAttribute("hidden", !(settings.relief > 0));
-      ui.body.querySelector(".viewer-image-panel_split")?.toggleAttribute("hidden", !settings.compare);
+      ui.body.querySelector(".viewer-image-panel_compare-mode")?.toggleAttribute("hidden", !settings.compare);
+      ui.body.querySelector(".viewer-image-panel_loupe-zoom")?.toggleAttribute("hidden", !settings.compare || settings.compareMode === "line");
+      ui.body.querySelector(".viewer-image-panel_split")?.toggleAttribute("hidden", !settings.compare || settings.compareMode !== "line");
+      if (ui.levelsValue) ui.levelsValue.textContent = `${Math.round(settings.black * 255)}–${Math.round(settings.white * 255)}`;
       if (ui.splitInput && document.activeElement !== ui.splitInput) ui.splitInput.value = String(Math.round(settings.split * 100));
       ui.labels.forEach(([element, text]) => {
         if (element instanceof HTMLCanvasElement) element.setAttribute("aria-label", text());
         else element.textContent = text();
       });
       Viewer.drawImageHistogram();
+    },
+
+    // How the histogram is shown (not a setting of the image): its scale
+    // and its channels (red, green, blue, luminance).
+    imageHistogramView: { log: false, channels: [true, true, true, true] },
+
+    // The black and white points: a press on the histogram takes the nearer
+    // one and drags it; arrow keys move the one taken last (Shift: by 10);
+    // a double click resets both.
+    attachImageLevelsDrag(canvas) {
+      let key = "black";
+      let pointer = null;
+      const valueAt = (event) => {
+        const rect = canvas.getBoundingClientRect();
+        return Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width)));
+      };
+      const set = (which, value) => Viewer.updateImageSettings((s) => {
+        const v = Math.round(value * 255) / 255;
+        if (which === "black") s.black = Math.min(v, s.white - 1 / 255);
+        else s.white = Math.max(v, s.black + 1 / 255);
+      });
+      canvas.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || !Viewer.imageState?.api) return;
+        const { black, white } = Viewer.imageState.root.userData.image;
+        const value = valueAt(event);
+        const toBlack = Math.abs(value - black);
+        const toWhite = Math.abs(value - white);
+        key = toBlack < toWhite || (toBlack === toWhite && value <= black) ? "black" : "white";
+        pointer = event.pointerId;
+        canvas.setPointerCapture?.(event.pointerId);
+        set(key, value);
+        event.preventDefault();
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (pointer === event.pointerId) set(key, valueAt(event));
+      });
+      const end = (event) => {
+        if (pointer !== event.pointerId) return;
+        pointer = null;
+        canvas.releasePointerCapture?.(event.pointerId);
+      };
+      canvas.addEventListener("pointerup", end);
+      canvas.addEventListener("pointercancel", end);
+      canvas.addEventListener("dblclick", () => Viewer.updateImageSettings((s) => { s.black = 0; s.white = 1; }));
+      canvas.addEventListener("keydown", (event) => {
+        const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+        if (!step || !Viewer.imageState?.api) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const settings = Viewer.imageState.root.userData.image;
+        set(key, settings[key] + (step * (event.shiftKey ? 10 : 1)) / 255);
+      });
+    },
+
+    // The black and white points from the histogram: the darkest of the
+    // channels' 0.5th percentiles and the brightest of their 99.5th - one
+    // range for all three, so the colours keep their balance (auto levels
+    // stretches each channel on its own).
+    autoImageLevels() {
+      const state = Viewer.imageState;
+      const histogram = state?.api?.getImageState(state.root)?.stats?.histogram;
+      if (!histogram) return false;
+      const at = (bins, fraction) => {
+        const total = bins.reduce((sum, value) => sum + value, 0);
+        let sum = 0;
+        for (let i = 0; i < 256; i++) {
+          sum += bins[i];
+          if (sum >= fraction * total) return i;
+        }
+        return 255;
+      };
+      const channels = histogram.slice(0, 3);
+      if (!channels[0].some((value) => value > 0)) return false;
+      const black = Math.min(...channels.map((bins) => at(bins, 0.005)));
+      const white = Math.min(255, Math.max(black + 1, ...channels.map((bins) => at(bins, 0.995))));
+      Viewer.updateImageSettings((s) => { s.black = black / 255; s.white = white / 255; });
+      return true;
     },
 
     drawImageHistogram() {
@@ -617,15 +793,20 @@ export function attachImagePanel(Viewer) {
       const context = canvas.getContext("2d");
       const { width, height } = canvas;
       context.clearRect(0, 0, width, height);
-      const peak = Math.max(1, ...stats.histogram.flatMap((bins) => Array.from(bins.subarray(1, 255))));
+      const view = Viewer.imageHistogramView;
+      // Bins 0 and 255 (clipped pixels) can tower over the rest: not the peak.
+      const scale = view.log ? (value) => Math.log1p(value) : (value) => value;
+      const shown = stats.histogram.filter((bins, channel) => view.channels[channel]);
+      const peak = Math.max(1e-9, ...shown.flatMap((bins) => Array.from(bins.subarray(1, 255), scale)));
       const colors = ["rgba(235, 80, 70, 0.55)", "rgba(90, 200, 110, 0.55)", "rgba(80, 140, 240, 0.55)", "rgba(240, 240, 240, 0.85)"];
       context.globalCompositeOperation = "lighter";
       stats.histogram.forEach((bins, channel) => {
+        if (!view.channels[channel]) return;
         context.fillStyle = colors[channel];
         context.beginPath();
         context.moveTo(0, height);
         for (let i = 0; i < 256; i++) {
-          context.lineTo((i / 255) * width, height - Math.min(1, bins[i] / peak) * height);
+          context.lineTo((i / 255) * width, height - Math.min(1, scale(bins[i]) / peak) * height);
         }
         context.lineTo(width, height);
         context.closePath();
@@ -637,6 +818,33 @@ export function attachImagePanel(Viewer) {
         }
       });
       context.globalCompositeOperation = "source-over";
+      // The black and white points: what falls outside them, dimmed; their
+      // lines and handles.
+      const { black, white } = state.root.userData.image;
+      const xb = black * width;
+      const xw = white * width;
+      context.fillStyle = "rgba(0, 0, 0, 0.45)";
+      context.fillRect(0, 0, xb, height);
+      context.fillRect(xw, 0, width - xw, height);
+      const handle = (x, fill) => {
+        context.strokeStyle = "rgba(255, 184, 77, 0.9)";
+        context.lineWidth = ratio;
+        context.beginPath();
+        context.moveTo(x, 0);
+        context.lineTo(x, height);
+        context.stroke();
+        const size = 6 * ratio;
+        context.beginPath();
+        context.moveTo(x, height - size * 1.4);
+        context.lineTo(x - size, height);
+        context.lineTo(x + size, height);
+        context.closePath();
+        context.fillStyle = fill;
+        context.fill();
+        context.stroke();
+      };
+      handle(Math.max(xb, ratio / 2), "#111");
+      handle(Math.min(xw, width - ratio / 2), "#f5f5f5");
     },
 
     // ---- the filmstrip and the grid of a set ----
