@@ -710,13 +710,25 @@ The triangles are split in space, four ways a level; the leaves are the
 model's own triangles with their textures at full resolution, the tiles
 above the same places simplified, each with its own piece of the textures
 in an atlas. Cut edges are kept, so neighbours of different levels meet.
-Textures that repeat cannot be cut and go into every tile that uses them:
-the tool warns when that is most of the model (the Wołpa synagogue), for
-which *Outside first, inside later* is the better way. Not for animated,
-skinned or instanced models, nor KTX2 sources.
+Textures that repeat cannot be cut: each is written once a size, as a
+WebP file in `tiles/textures/`, which every tile that uses it names as an
+outside image (`../textures/0000.webp`); the viewer reads it once and
+draws every such tile from one texture on the graphics card. The Wołpa
+synagogue, mostly such textures, went from 16.1 MB (a copy in every
+tile) to 7.6 MB; still, *Outside first, inside later* suits a building
+drawn by hand better. Instances (`EXT_mesh_gpu_instancing`) become
+triangles of their own; a skinned or animated model is cut as it stands
+at rest, its animations left out; KTX2 textures are decoded first
+(three.js' BasisU transcoder), which costs a generation of their quality.
 
 `--gltfpack /path/to/gltfpack` makes the tiles' textures KTX2 (BasisU): a
-bigger file, but about a third of the graphics memory.
+bigger file, but about a third of the graphics memory. Textures that
+repeat are then again in every tile (the viewer's KTX2 loader reads no
+shared file). gltfpack's ETC1S shifts the dark colours of a photo towards
+purple - the darkest shadows of Malbork Castle: on a photo darkened to
+shadow, 2 to 4 levels of 255 on a fifth of the pixels, whatever the
+quality level, against none with UASTC - so `--uastc` makes every texture
+UASTC (gltfpack's `-tu`), about twice the size.
 
 Malbork Castle (4.3 million triangles, six 8192 px textures, 272 MB as the
 original GLB) becomes 213 tiles on five levels: 224 MB with KTX2 textures
@@ -724,7 +736,7 @@ in 252 s (on 20 threads), 161 MB with WebP in 132 s. With KTX2, read from
 this computer, drawn in software (one run): shown after 2.3 s and 23 MB
 against 15 s and 272 MB for the GLB; 122 MB read after a walk from the
 whole castle to a roof close up, which looks as in the original (the
-darkest shadows a shade purple), 0.4 GB of tiles in memory. WebP tiles
+darkest shadows a shade purple: ETC1S, above), 0.4 GB of tiles in memory. WebP tiles
 held 1.4 GB there; `viewer.tiles.memory` (docs/viewer-settings.md) is
 1500 MB on a desktop, 400 MB on a phone.
 
@@ -735,9 +747,10 @@ folder, its manifest naming it:
 "parts": [{ "id": "castle", "kind": "tiles", "role": "primary", "path": "tiles/tileset.json" }]
 ```
 
-Tiles must carry their textures (b3dm, glb): a glTF tile naming outside
-images is not read from the container. A file shown this way has that one
-part (with a scene manifest and its files beside it).
+A glTF tile's outside images (PNG, JPEG, WebP, AVIF) and buffers are read
+from the container as the tiles are (`viewer/tiles-outside-files.js`);
+outside KTX2 images are not. A file shown this way has that one part
+(with a scene manifest and its files beside it).
 
 ## In the repository
 

@@ -1,5 +1,6 @@
 import THREE from "./init.js";
 import { core } from "./core.js";
+import { outsideFiles } from "./tiles-outside-files.js";
 
 // Streamed, level-of-detail models through 3d-tiles-renderer (NASA-AMMOS):
 //
@@ -21,6 +22,7 @@ let activeTiles = null;
 let disposeDecoders = null;
 let boundsProxy = null;
 let pointCloudPlugin = null;
+let outside = null;
 
 // The first tiles (the root level) often cover less than the whole tileset,
 // so centring and camera framing would be off. This stands in for the full
@@ -119,6 +121,8 @@ export function disposeTiles() {
   activeTiles = null;
   disposeDecoders?.();
   disposeDecoders = null;
+  outside?.dispose();
+  outside = null;
   core.tiledModel = null;
 }
 
@@ -248,11 +252,22 @@ export async function loadTiledModel({ url, format, configureGLTFLoader, onModel
   // Draco / Meshopt / KTX2 like standalone GLBs (loaders.js).
   const gltfDecoders = await configureGLTFLoader();
   disposeDecoders = gltfDecoders.dispose;
+  // A tile's outside images and buffers, read as the tiles are; an image
+  // several tiles name, one texture (tiles-outside-files.js).
+  outside = outsideFiles((address) => {
+    for (const plugin of extraPlugins) {
+      const answer = plugin.fetchData?.(address, {});
+      if (answer) return answer;
+    }
+    return null;
+  });
+  tiles.manager.addHandler(outside.pattern, outside.imageLoader);
   tiles.registerPlugin(new plugins.GLTFExtensionsPlugin({
     dracoLoader: gltfDecoders.dracoLoader,
     ktxLoader: gltfDecoders.ktx2Loader,
     meshoptDecoder: gltfDecoders.meshoptDecoder,
     autoDispose: false,
+    plugins: [outside.bufferPlugin],
   }));
   pointCloudPlugin = format === "potree"
     ? new plugins.PotreePlugin({

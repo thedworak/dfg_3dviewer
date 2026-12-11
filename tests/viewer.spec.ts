@@ -11259,6 +11259,121 @@ test('section planes cut a volume\'s rays, with no fill drawn for its box', asyn
   })).toBe(0);
 });
 
+test('a volume on dark while shown, its surfaces lit, and picked where it is drawn: ruler, section planes, every mode', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 480, height: 360 });
+  await openViewer(page, '/examples/volumes/amphora-ct.nrrd');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.isVolumeActive?.(), null, { timeout: 60_000 });
+  await waitForCameraIdle(page);
+  await expect.poll(() => page.evaluate(() => Boolean(window.Viewer.volumeState?.api))).toBe(true);
+  const look = () => page.evaluate(() => {
+    const canvas = document.getElementById('MainCanvas');
+    const u = window.Viewer.volumeState.mesh.material.uniforms;
+    return { backdrop: canvas.classList.contains('viewer-volume-backdrop'), image: getComputedStyle(canvas).backgroundImage, color: u.uColor.value[0].getHexString(), shade: u.uShade.value };
+  });
+  // The default light gradient turns dark; the CT's white channel stays white.
+  await expect.poll(async () => (await look()).backdrop).toBe(true);
+  expect(await look()).toMatchObject({ image: expect.stringContaining('rgb(59, 63, 71)'), color: 'ffffff', shade: 1 });
+  // Off in the panel's settings: the light gradient, the channel in blue.
+  await page.evaluate(() => window.Viewer.updateVolumeSettings((s) => { s.backdrop = false; s.shade = false; }));
+  await expect.poll(async () => (await look()).color, { timeout: 5_000 }).toBe('1f5fff');
+  expect(await look()).toMatchObject({ backdrop: false, shade: 0 });
+  // A background of the user's (or a manifest's) is kept.
+  await page.evaluate(() => {
+    window.Viewer.updateVolumeSettings((s) => { s.backdrop = true; s.shade = true; });
+    const canvas = document.getElementById('MainCanvas');
+    window.ownBackground = canvas.style.getPropertyValue('background');
+    canvas.style.setProperty('background', 'rgb(250, 240, 200)');
+    window.Viewer.updateVolumeSettings(() => {});
+  });
+  expect((await look()).backdrop).toBe(false);
+  await page.evaluate(() => {
+    document.getElementById('MainCanvas').style.setProperty('background', window.ownBackground);
+    window.Viewer.updateVolumeSettings(() => {});
+  });
+  expect((await look()).backdrop).toBe(true);
+  // Kept in a manifest's AIM3DViewer.volume.
+  expect(await page.evaluate(() => window.Viewer.getVolumeForExport())).toMatchObject({ backdrop: true, shade: true });
+
+  // Picks at a place of the canvas as it is now (a panel opened in the
+  // dock narrows it): fractions across and down, the middle by default.
+  const pick = (across = 0.5, down = 0.5) => page.evaluate(([across, down]) => {
+    const rect = document.getElementById('MainCanvas').getBoundingClientRect();
+    const hit = window.Viewer.pickModelAt(rect.left + rect.width * across, rect.top + rect.height * down);
+    return hit && { distance: hit.distance, point: hit.point.toArray(), volume: hit.volume, isVolume: Boolean(hit.object?.userData?.isVolume) };
+  }, [across, down]);
+  const surface = {};
+  for (const mode of ['iso', 'mip', 'dvr']) {
+    await page.evaluate((mode) => window.Viewer.updateVolumeSettings((s) => { s.mode = mode; }), mode);
+    surface[mode] = await pick();
+    expect(surface[mode]).toMatchObject({ isVolume: true, volume: { unit: expect.any(String) } });
+  }
+  const iso = await page.evaluate(() => window.Viewer.volumeState.mesh.material.uniforms.uIso.value);
+  expect(surface.iso.volume.value).toBeGreaterThanOrEqual(iso - 0.02);
+  // The surface is met first; the brightest point lies at or behind it.
+  expect(surface.mip.distance).toBeGreaterThanOrEqual(surface.iso.distance - 1e-6);
+  // Beside the amphora: nothing.
+  expect(await pick(0.01, 0.5)).toBeNull();
+
+  // The half towards the camera cut away (Z, through the middle): the pick
+  // goes in past the plane, to the inside of the far wall.
+  await page.evaluate(() => window.Viewer.updateVolumeSettings((s) => { s.mode = 'iso'; }));
+  const frames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.evaluate(() => {
+    const viewer = window.Viewer;
+    viewer.setClippingAxisEnabled('z', true, { silent: true });
+    const range = viewer.getClippingAxisRange('z');
+    viewer.setClippingAxisPosition('z', (range.min + range.max) / 2);
+  });
+  await frames();
+  const cameraKept = await page.evaluate(() => window.Viewer.volumeState.mesh.material.clippingPlanes.every((plane) => plane.distanceToPoint(window.viewer.camera.position) >= 0));
+  if (cameraKept) {
+    await page.evaluate(() => window.Viewer.setClippingAxisNegated('z', true));
+    await frames();
+  }
+  // Where the surface point first picked is on the screen now (the dock's
+  // panel moves the view aside).
+  const cut = await page.evaluate((point) => {
+    const ndc = new window.THREE.Vector3().fromArray(point).project(window.viewer.camera);
+    const rect = document.getElementById('MainCanvas').getBoundingClientRect();
+    const hit = window.Viewer.pickModelAt(rect.left + ((ndc.x + 1) / 2) * rect.width, rect.top + ((1 - ndc.y) / 2) * rect.height);
+    return hit && { distance: hit.distance, point: hit.point.toArray(), isVolume: Boolean(hit.object?.userData?.isVolume), before: window.viewer.camera.position.distanceTo(new window.THREE.Vector3().fromArray(point)) };
+  }, surface.iso.point);
+  expect(cut?.isVolume).toBe(true);
+  expect(cut.distance).toBeGreaterThan(cut.before + 1e-3);
+  const kept = await page.evaluate((point) => {
+    const p = new window.THREE.Vector3().fromArray(point);
+    return window.Viewer.volumeState.mesh.material.clippingPlanes.every((plane) => plane.distanceToPoint(p) >= -1e-3);
+  }, cut.point);
+  expect(kept).toBe(true);
+  await page.evaluate(() => window.Viewer.setClippingAxisEnabled('z', false, { silent: true }));
+  await frames();
+
+  // The ruler: two clicks on the surface beside that point, a distance
+  // between them.
+  await page.evaluate(() => window.Viewer.toggleDistanceMeasurement());
+  await frames();
+  const beside = (dx) => page.evaluate(([point, dx]) => {
+    const ndc = new window.THREE.Vector3().fromArray(point).project(window.viewer.camera);
+    const rect = document.getElementById('MainCanvas').getBoundingClientRect();
+    const [x, y] = [rect.left + ((ndc.x + 1) / 2) * rect.width + dx, rect.top + ((1 - ndc.y) / 2) * rect.height];
+    return { x, y, point: window.Viewer.pickModelAt(x, y)?.point.toArray() };
+  }, [surface.iso.point, dx]);
+  const left = await beside(-15);
+  const right = await beside(15);
+  expect(left.point && right.point).toBeTruthy();
+  await page.mouse.click(left.x, left.y);
+  await page.mouse.click(right.x, right.y);
+  const measured = await page.evaluate(() => {
+    const points = window.Viewer.measurementDraft?.points || window.Viewer.measurementResults?.at(-1)?.points || [];
+    return points.map((point) => point.toArray());
+  });
+  expect(measured.length).toBe(2);
+  const distance = Math.hypot(...measured[0].map((value, i) => value - measured[1][i]));
+  expect(distance).toBeCloseTo(Math.hypot(...left.point.map((value, i) => value - right.point[i])), 0);
+  expect(distance).toBeGreaterThan(0);
+});
+
 // ultra.html (viewer/ultra.js): its own bundle, served from the build only.
 test('ultra.html shows a compressed GLB and loads nothing of the full viewer', async ({ page }) => {
   test.skip(!process.env.CI, 'ultra.html is served from the build (CI), not the dev server');
@@ -12760,7 +12875,7 @@ test('one-tile: a model cut into tiles, its own triangles in the leaves, shown b
     };
     const visit = async (tile) => {
       tiles += 1;
-      const root = (await io.readBinary(await one.readFile(`tiles/${tile.content.uri}`))).getRoot();
+      const root = (await readTile(one, tile.content.uri)).document.getRoot();
       const prims = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
       const triangles = prims.reduce((sum, prim) => sum + prim.getIndices().getCount() / 3, 0);
       expect(root.listTextures().every((texture) => texture.getImage() && texture.getMimeType() === 'image/webp')).toBe(true);
@@ -12816,6 +12931,213 @@ test('one-tile: a model cut into tiles, its own triangles in the leaves, shown b
     });
     expect(stats).toMatchObject({ cameras: 1, own: true });
     expect(stats.extra).toBeLessThanOrEqual(0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A model one-tile.mjs could not cut before: ground under a texture that
+// repeats (six times across), a box drawn 9 times (EXT_mesh_gpu_instancing)
+// with a KTX2 texture (KHR_texture_basisu, from compressed.glb), and a
+// strip skinned to a joint that stands 10 above where it was bound, with
+// an animation.
+async function mixedGlb() {
+  const { Document, NodeIO } = await import('@gltf-transform/core');
+  const { ALL_EXTENSIONS, EXTMeshGPUInstancing, KHRTextureBasisu } = await import('@gltf-transform/extensions');
+  const { MeshoptDecoder } = await import('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const ktx2 = (await io.read('viewer/examples/compressed.glb')).getRoot().listTextures().find((texture) => texture.getMimeType() === 'image/ktx2');
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const accessor = (type, array) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const scene = document.createScene();
+  // The ground: 60 x 60 quads, 60 m across.
+  const n = 60;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  for (let j = 0; j <= n; j += 1) {
+    for (let i = 0; i <= n; i += 1) {
+      positions.push(i - n / 2, 0.8 * Math.sin(i / 2.5) * Math.cos(j / 3.5), j - n / 2);
+      uvs.push((6 * i) / n, (6 * j) / n);
+    }
+  }
+  for (let j = 0; j < n; j += 1) {
+    for (let i = 0; i < n; i += 1) {
+      const a = j * (n + 1) + i;
+      indices.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+    }
+  }
+  const checker = Buffer.alloc(64 * 64 * 3);
+  for (let y = 0; y < 64; y += 1) for (let x = 0; x < 64; x += 1) checker.fill(((x >> 3) + (y >> 3)) % 2 ? 200 : 60, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
+  const ground = document.createPrimitive()
+    .setMaterial(document.createMaterial('paving').setBaseColorTexture(document.createTexture('paving').setImage(new Uint8Array(await sharp(checker, { raw: { width: 64, height: 64, channels: 3 } }).png().toBuffer())).setMimeType('image/png')))
+    .setIndices(accessor('SCALAR', Uint32Array.from(indices)))
+    .setAttribute('POSITION', accessor('VEC3', Float32Array.from(positions)))
+    .setAttribute('TEXCOORD_0', accessor('VEC2', Float32Array.from(uvs)));
+  scene.addChild(document.createNode('ground').setMesh(document.createMesh().addPrimitive(ground)));
+  // The box: 12 triangles, 1 m, at nine places 10 m apart, 2 m up.
+  document.createExtension(KHRTextureBasisu).setRequired(true);
+  const corners = [];
+  for (let k = 0; k < 8; k += 1) corners.push((k & 1) - 0.5, ((k >> 1) & 1) - 0.5, ((k >> 2) & 1) - 0.5);
+  const faces = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+  const box = document.createPrimitive()
+    .setMaterial(document.createMaterial('crate').setBaseColorTexture(document.createTexture('crate').setImage(ktx2.getImage()).setMimeType('image/ktx2')))
+    .setIndices(accessor('SCALAR', Uint16Array.from(faces)))
+    .setAttribute('POSITION', accessor('VEC3', Float32Array.from(corners)))
+    .setAttribute('TEXCOORD_0', accessor('VEC2', Float32Array.from(corners.flatMap((v, i) => (i % 3 === 2 ? [] : [v + 0.5])))));
+  const places = [];
+  for (let k = 0; k < 9; k += 1) places.push(10 * ((k % 3) - 1), 2, 10 * (Math.floor(k / 3) - 1));
+  const instancing = document.createExtension(EXTMeshGPUInstancing).createInstancedMesh().setAttribute('TRANSLATION', accessor('VEC3', Float32Array.from(places)));
+  scene.addChild(document.createNode('crates').setMesh(document.createMesh().addPrimitive(box)).setExtension('EXT_mesh_gpu_instancing', instancing));
+  // The strip: 4 triangles between x = 20 and 24, bound at y = 0 to a joint
+  // that stands at y = 10.
+  const joint = document.createNode('joint').setTranslation([0, 10, 0]);
+  const skin = document.createSkin().addJoint(joint);
+  const strip = document.createPrimitive()
+    .setIndices(accessor('SCALAR', Uint16Array.from([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4])))
+    .setAttribute('POSITION', accessor('VEC3', Float32Array.from([20, 0, 0, 20, 0, 1, 22, 0, 0, 22, 0, 1, 24, 0, 0, 24, 0, 1])))
+    .setAttribute('JOINTS_0', accessor('VEC4', new Uint16Array(24)))
+    .setAttribute('WEIGHTS_0', accessor('VEC4', Float32Array.from({ length: 24 }, (_, i) => (i % 4 === 0 ? 1 : 0))));
+  scene.addChild(joint);
+  scene.addChild(document.createNode('strip').setMesh(document.createMesh().addPrimitive(strip)).setSkin(skin));
+  const sampler = document.createAnimationSampler().setInput(accessor('SCALAR', Float32Array.from([0, 1]))).setOutput(accessor('VEC3', Float32Array.from([0, 10, 0, 0, 12, 0])));
+  document.createAnimation('rise').addSampler(sampler).addChannel(document.createAnimationChannel().setTargetNode(joint).setTargetPath('translation').setSampler(sampler));
+  return { bytes: await io.writeBinary(document), triangles: 2 * n * n + 9 * 12 + 4 };
+}
+
+// A tile's GLB read whole: its outside images (textures/) put in.
+async function readTile(one, uri) {
+  const { NodeIO } = await import('@gltf-transform/core');
+  const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+  const { MeshoptDecoder } = await import('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const glb = await one.readFile(`tiles/${uri}`);
+  const length = new DataView(glb.buffer, glb.byteOffset).getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + length)));
+  const outside = (json.images || []).filter((image) => image.uri).map((image) => image.uri);
+  const resources = {};
+  for (const name of outside) resources[name] = await one.readFile(`tiles/${new URL(name, `http://x/${uri}`).pathname.slice(1)}`);
+  // The binary chunk as the first buffer's resource.
+  const bin = glb.subarray(20 + length + 8);
+  json.buffers[0].uri = 'tile.bin';
+  resources['tile.bin'] = bin;
+  return { json, outside, document: await io.readJSON({ json, resources }) };
+}
+
+test('one-tile: instances, a skinned mesh at rest, KTX2 textures, and a texture that repeats written once for every tile', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-tile-mixed-'));
+  try {
+    const model = await mixedGlb();
+    fs.writeFileSync(path.join(dir, 'mixed.glb'), model.bytes);
+    const out = path.join(dir, 'mixed.one4d');
+    const log = execFileSync(process.execPath, ['scripts/one-tile.mjs', path.join(dir, 'mixed.glb'), '-o', out, '--triangles', '1500'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(log).toContain('1 KTX2 texture(s) decoded');
+    expect(log).toContain('9 instance(s) made triangles of their own');
+    expect(log).toContain('1 skinned mesh(es) cut as they stand at rest');
+    const bytes = new Uint8Array(fs.readFileSync(out));
+    const one = await openOneContainer(bufferSource(bytes));
+    const shared = Object.keys(one.manifest.files).filter((name) => name.startsWith('tiles/textures/'));
+    const tileset = await one.readJSON('tiles/tileset.json');
+    let leaves = 0;
+    let tiles = 0;
+    const named = new Set();
+    const crates = [];
+    let strip = null;
+    const visit = async (tile) => {
+      tiles += 1;
+      const { json, outside, document } = await readTile(one, tile.content.uri);
+      outside.forEach((name) => named.add(name));
+      expect(json.extensionsUsed || []).not.toContain('KHR_texture_basisu');
+      // Every image in it or beside it: no copy of the paving's.
+      for (const image of json.images || []) expect(image.uri ? /^\.\.\/textures\/\d{4}\.webp$/.test(image.uri) : image.mimeType === 'image/webp').toBe(true);
+      const root = document.getRoot();
+      const node = root.listNodes().find((item) => item.getMesh());
+      const matrix = node.getWorldMatrix();
+      for (const prim of node.getMesh().listPrimitives()) {
+        const material = prim.getMaterial()?.getName();
+        const count = prim.getIndices().getCount() / 3;
+        if (!tile.children) leaves += count;
+        if (tile.children) continue;
+        const position = prim.getAttribute('POSITION');
+        // The tiles' coordinates are from the model's middle (the root's
+        // transform, Z-up: x, -z, y).
+        const t = tileset.root.transform;
+        const world = (i) => { const p = position.getElement(i, []); return [p[0] * matrix[0] + matrix[12] + t[12], p[1] * matrix[5] + matrix[13] + t[14], p[2] * matrix[10] + matrix[14] - t[13]]; };
+        if (material === 'paving') {
+          expect(json.images[json.textures[json.materials.find((item) => item.name === 'paving').pbrMetallicRoughness.baseColorTexture.index].source].uri).toMatch(/^\.\.\/textures\//);
+        } else if (material === 'crate') {
+          for (let i = 0; i < position.getCount(); i += 1) crates.push(world(i));
+        } else if (!material) {
+          strip = Array.from({ length: position.getCount() }, (_, i) => world(i));
+        }
+      }
+      for (const child of tile.children || []) await visit(child);
+    };
+    await visit(tileset.root);
+    expect(leaves).toBe(model.triangles);
+    expect(tiles).toBeGreaterThan(3);
+    // The paving once a size, not once a tile; every file named by a tile.
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.length).toBeLessThan(tiles);
+    expect([...named].map((name) => `tiles/${name.slice(3)}`).sort()).toEqual(shared.sort());
+    // Each crate where its instance stands; the strip at its joint, 10 up.
+    for (let k = 0; k < 9; k += 1) {
+      const [x, z] = [10 * ((k % 3) - 1), 10 * (Math.floor(k / 3) - 1)];
+      const here = crates.filter(([px, py, pz]) => Math.abs(px - x) <= 0.51 && Math.abs(pz - z) <= 0.51 && Math.abs(py - 2) <= 0.51);
+      expect(here.length).toBeGreaterThanOrEqual(8);
+    }
+    expect(strip.every(([, y]) => Math.abs(y - 10) < 0.01)).toBe(true);
+
+    // The viewer: the paving's image read from the container once and drawn
+    // from one source by every tile that shows it.
+    await page.route('**/examples/mixed.one4d', (route) => {
+      const [, from, to] = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || '') || [];
+      if (from === undefined) return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+      const end = to ? Number(to) : bytes.length - 1;
+      return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${bytes.length}` } });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto('/?e2eModel=%2Fexamples%2Fmixed.one4d&ui=classic');
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    // Close over the ground: the leaves. (Once the opening view is over.)
+    await page.waitForTimeout(6000);
+    await page.evaluate(() => {
+      const controls = window.Viewer.controls;
+      controls.autoRotate = false;
+      controls.enableDamping = false;
+      const box = new window.THREE.Box3().setFromObject(window.Viewer.resolveObjectByTargetId('m0:root'));
+      const middle = box.getCenter(new window.THREE.Vector3());
+      const across = box.getSize(new window.THREE.Vector3()).x;
+      controls.target.copy(middle);
+      window.viewer.camera.position.set(middle.x, middle.y + across * 0.12, middle.z + across * 0.18);
+      window.viewer.camera.lookAt(middle);
+      controls.update?.();
+    });
+    // By file: the meshes that show it, the sources they draw from.
+    const shown = () => page.evaluate(() => {
+      const byName = {};
+      let images = true;
+      window.viewer.scene.traverse((object) => {
+        const map = object.material?.map;
+        if (!object.isMesh || !map || !/^\d{4}\.webp$/.test(map.name || '')) return;
+        (byName[map.name] ??= { meshes: 0, sources: new Set() }).meshes += 1;
+        byName[map.name].sources.add(map.source.uuid);
+        images &&= map.image instanceof HTMLImageElement && map.image.naturalWidth > 0;
+      });
+      return { files: Object.values(byName).map(({ meshes, sources }) => ({ meshes, sources: sources.size })), images };
+    });
+    await expect.poll(async () => Math.max(0, ...(await shown()).files.map((file) => file.meshes)), { timeout: 60_000 }).toBeGreaterThan(1);
+    const seen = await shown();
+    expect(seen.images).toBe(true);
+    expect(seen.files.every((file) => file.sources === 1)).toBe(true);
+    expect(await page.evaluate(() => window.viewer.errors ?? [])).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

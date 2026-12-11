@@ -13,6 +13,12 @@
 //                          more tiles fit, for a longer run; a gltfpack with
 //                          texture compression, as in meshoptimizer's
 //                          releases (or GLTFPACK_BIN)
+//     [--uastc]            with --gltfpack: every texture UASTC, not only
+//                          normal maps - about twice the size, but no
+//                          colour lost: ETC1S (gltfpack's default) shifts
+//                          dark colours of a photo towards purple (in
+//                          shadow, 2 to 4 levels of 255 on a fifth of the
+//                          pixels, whatever its quality)
 //
 // The triangles are split in space, the longest side first, four ways a
 // level, until a tile holds `--triangles`. The leaves are the model's own
@@ -22,17 +28,25 @@
 // meet. Each tile carries its own piece of the textures: the islands its
 // triangles use, packed into an atlas, smaller on the levels above. Textures
 // that repeat (an island over more than its texture) or are moved
-// (KHR_texture_transform) are taken whole, by every tile that uses them: a model mostly of those (a
-// building drawn by hand) fills the viewer's memory with copies, which the
-// tool warns of - scripts/one-shell.mjs and levels suit it better. Scans
-// and photogrammetry, each place with its own piece of the atlas, are what
+// (KHR_texture_transform) are taken whole: written once a size beside the
+// tiles (textures/), an outside image of every tile that uses it, which the
+// viewer draws from one texture (viewer/tiles-outside-files.js). With
+// --gltfpack (KTX2) they are again in every tile, which the tool warns of
+// when that is most of the model (a building drawn by hand):
+// scripts/one-shell.mjs and levels suit it better. Scans and
+// photogrammetry, each place with its own piece of the atlas, are what
 // this is for.
 //
-// Not for animated, skinned or instanced models. The textures must be ones
-// sharp reads (PNG, JPEG, WebP), so start from the original of a model with
-// KTX2. Big models: node --max-old-space-size=16000 scripts/one-tile.mjs ...
+// A model's instances (EXT_mesh_gpu_instancing) become triangles of their
+// own; a skinned or animated one is cut as it stands at rest (its nodes'
+// own pose, the skin's joints there), its animations left out. KTX2
+// textures (KHR_texture_basisu) are decoded first (three.js' BasisU
+// transcoder), so cutting them costs a generation of their quality: the
+// original, when there is one, is better. Big models:
+// node --max-old-space-size=16000 scripts/one-tile.mjs ...
 
 import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -50,11 +64,13 @@ const option = (name, fallback) => {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : fallback;
 };
-const input = args.find((arg, index) => !arg.startsWith("-") && !args[index - 1]?.startsWith("-"));
+// Flags that take no value.
+const FLAGS = new Set(["--uastc"]);
+const input = args.find((arg, index) => !arg.startsWith("-") && !(args[index - 1]?.startsWith("-") && !FLAGS.has(args[index - 1])));
 const output = option("-o", null);
 const folder = option("--dir", null);
 if (!input || (!output && !folder)) {
-  console.error("usage: node scripts/one-tile.mjs model.glb -o model.one4d [--dir tiles/] [--triangles 40000] [--texture 1024] [--quality 82]");
+  console.error("usage: node scripts/one-tile.mjs model.glb -o model.one4d [--dir tiles/] [--triangles 40000] [--texture 1024] [--quality 82] [--gltfpack path [--uastc]]");
   process.exit(2);
 }
 const number = (name, fallback, min) => {
@@ -69,6 +85,8 @@ const TRIANGLES = number("--triangles", 40000, 100);
 const TEXTURE = number("--texture", 1024, 64);
 const QUALITY = Math.min(100, number("--quality", 82, 1));
 const GLTFPACK = option("--gltfpack", process.env.GLTFPACK_BIN || "");
+const UASTC = args.includes("--uastc");
+if (UASTC && !GLTFPACK) console.warn("warning: --uastc is for KTX2 textures (--gltfpack): left out");
 // Pixels round a texture island, against its neighbours' colour.
 const PAD = 2;
 // An island may be this many textures wide (a little over one: its edge
@@ -99,26 +117,130 @@ const seconds = () => `${((Date.now() - started) / 1000).toFixed(0)} s`;
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
 // ---------------------------------------------------------------------------
+// KTX2 textures as PNG: sharp reads no KTX2. three.js' BasisU transcoder
+// (ETC1S and UASTC), RGBA at full size, the colour values as they are.
+
+async function decodeKTX2(document) {
+  const textures = document.getRoot().listTextures().filter((texture) => texture.getMimeType() === "image/ktx2");
+  if (!textures.length) return;
+  const require = createRequire(import.meta.url);
+  const folder = dirname(require.resolve("three/examples/jsm/libs/basis/basis_transcoder.js"));
+  // An Emscripten script (CommonJS) in a package of ES modules.
+  const module = { exports: {} };
+  new Function("module", "exports", "require", "__dirname", readFileSync(join(folder, "basis_transcoder.js"), "utf8"))(module, module.exports, require, folder);
+  const basis = await module.exports({ wasmBinary: readFileSync(join(folder, "basis_transcoder.wasm")) });
+  basis.initializeBasis();
+  const RGBA32 = 13;
+  for (const texture of textures) {
+    const file = new basis.KTX2File(texture.getImage());
+    try {
+      if (!file.isValid() || !file.startTranscoding()) throw new Error(`KTX2 texture "${texture.getName()}" cannot be read`);
+      const [width, height] = [file.getWidth(), file.getHeight()];
+      const pixels = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, RGBA32));
+      if (!file.transcodeImage(pixels, 0, 0, 0, RGBA32, 0, -1, -1)) throw new Error(`KTX2 texture "${texture.getName()}" cannot be decoded`);
+      const png = await sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+      texture.setImage(new Uint8Array(png)).setMimeType("image/png");
+    } finally {
+      file.close();
+      file.delete();
+    }
+  }
+  document.getRoot().listExtensionsUsed().find((extension) => extension.extensionName === "KHR_texture_basisu")?.dispose();
+  console.log(`${textures.length} KTX2 texture(s) decoded`);
+}
+
+// ---------------------------------------------------------------------------
 // The model as one list of triangles in its own space
 
 const source = await io.read(input);
 source.setLogger(quiet);
 const root = source.getRoot();
-if (root.listAnimations().length || root.listSkins().length) throw new Error("an animated or skinned model cannot be tiled");
-if (root.listNodes().some((node) => node.getExtension("EXT_mesh_gpu_instancing"))) throw new Error("an instanced model cannot be tiled");
+if (root.listAnimations().length) console.warn(`warning: ${root.listAnimations().length} animation(s) left out: the model is cut as it stands at rest`);
+if (root.listMeshes().some((mesh) => mesh.listPrimitives().some((prim) => prim.listTargets().length))) console.warn("warning: morph targets left out: their base shape is cut");
+await decodeKTX2(source);
 await source.transform(dequantize(), weld());
+
+// 4 x 4 matrices, column by column (glTF's order).
+function multiply(a, b) {
+  const out = new Array(16);
+  for (let column = 0; column < 4; column += 1) {
+    for (let row = 0; row < 4; row += 1) {
+      out[column * 4 + row] = a[row] * b[column * 4] + a[4 + row] * b[column * 4 + 1] + a[8 + row] * b[column * 4 + 2] + a[12 + row] * b[column * 4 + 3];
+    }
+  }
+  return out;
+}
+function compose([x, y, z, w], [sx, sy, sz], [tx, ty, tz]) {
+  return [
+    (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+    2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+    2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
+    tx, ty, tz, 1,
+  ];
+}
 
 const scene = root.getDefaultScene() || root.listScenes()[0];
 const pieces = [];
 let skipped = 0;
+let instances = 0;
+let skinned = 0;
 scene.traverse((node) => {
-  node.getMesh()?.listPrimitives().forEach((prim) => {
+  const mesh = node.getMesh();
+  if (!mesh) return;
+  const world = node.getWorldMatrix();
+  // An instanced node: its mesh once for every instance, each placed by
+  // its own translation, rotation and scale under the node.
+  const instancing = node.getExtension("EXT_mesh_gpu_instancing");
+  let matrices = [world];
+  if (instancing) {
+    const [t, r, sc] = ["TRANSLATION", "ROTATION", "SCALE"].map((name) => instancing.getAttribute(name));
+    const count = (t || r || sc)?.getCount() || 0;
+    matrices = Array.from({ length: count }, (_, i) => multiply(world, compose(
+      r ? r.getElement(i, [0, 0, 0, 0]) : [0, 0, 0, 1],
+      sc ? sc.getElement(i, [0, 0, 0]) : [1, 1, 1],
+      t ? t.getElement(i, [0, 0, 0]) : [0, 0, 0],
+    )));
+    instances += count;
+  }
+  // A skinned node: every joint as it stands, its inverse bind matrix
+  // first (the node's own matrix counts for nothing, as glTF has it).
+  const skin = node.getSkin();
+  let joints = null;
+  if (skin) {
+    const inverse = skin.getInverseBindMatrices();
+    joints = skin.listJoints().map((joint, j) => multiply(joint.getWorldMatrix(), inverse ? inverse.getElement(j, new Array(16)) : compose([0, 0, 0, 1], [1, 1, 1], [0, 0, 0])));
+    skinned += 1;
+  }
+  mesh.listPrimitives().forEach((prim) => {
     if (prim.getMode() !== 4 || !prim.getAttribute("POSITION")) skipped += 1;
-    else pieces.push({ prim, matrix: node.getWorldMatrix() });
+    else if (joints && prim.getAttribute("JOINTS_0") && prim.getAttribute("WEIGHTS_0")) pieces.push({ prim, matrix: world, joints });
+    else matrices.forEach((matrix) => pieces.push({ prim, matrix }));
   });
 });
 if (skipped) console.warn(`warning: ${skipped} primitive(s) that are not triangles left out`);
+if (instances) console.log(`${instances} instance(s) made triangles of their own`);
+if (skinned) console.log(`${skinned} skinned mesh(es) cut as they stand at rest`);
 if (!pieces.length) throw new Error("no triangles");
+
+// A vertex's matrix: the piece's, or for a skinned one its joints' weighed.
+function vertexMatrix(piece, i) {
+  if (!piece.joints) return piece.matrix;
+  const sets = [0, 1, 2, 3].map((k) => [piece.prim.getAttribute(`JOINTS_${k}`), piece.prim.getAttribute(`WEIGHTS_${k}`)]).filter(([j, w]) => j && w);
+  const out = new Array(16).fill(0);
+  let total = 0;
+  for (const [jointsOf, weightsOf] of sets) {
+    const joint = jointsOf.getElement(i, [0, 0, 0, 0]);
+    const weight = weightsOf.getElement(i, [0, 0, 0, 0]);
+    for (let k = 0; k < 4; k += 1) {
+      const matrix = piece.joints[joint[k]];
+      if (!weight[k] || !matrix) continue;
+      total += weight[k];
+      for (let e = 0; e < 16; e += 1) out[e] += weight[k] * matrix[e];
+    }
+  }
+  if (!(total > 0)) return piece.matrix;
+  return out.map((value) => value / total);
+}
 
 const materials = [null];
 const vertexCount = pieces.reduce((sum, { prim }) => sum + prim.getAttribute("POSITION").getCount(), 0);
@@ -139,11 +261,11 @@ const materialOf = new Uint16Array(vertexCount);
 const hasNormal = new Uint8Array(vertexCount);
 const index = new Uint32Array(triangleCount * 3);
 
-for (const { prim, matrix } of pieces) {
+for (const piece of pieces) {
   const element = [0, 0, 0];
-  const accessor = prim.getAttribute("POSITION");
+  const accessor = piece.prim.getAttribute("POSITION");
   for (let i = 0; i < accessor.getCount(); i += 1) {
-    const p = place(matrix, accessor.getElement(i, element));
+    const p = place(vertexMatrix(piece, i), accessor.getElement(i, element));
     for (let a = 0; a < 3; a += 1) {
       bounds.min[a] = Math.min(bounds.min[a], p[a]);
       bounds.max[a] = Math.max(bounds.max[a], p[a]);
@@ -154,7 +276,8 @@ const middle = bounds.min.map((low, a) => (low + bounds.max[a]) / 2);
 {
   let base = 0;
   let at = 0;
-  for (const { prim, matrix: m } of pieces) {
+  for (const piece of pieces) {
+    const { prim, matrix: m } = piece;
     const material = prim.getMaterial();
     let id = materials.indexOf(material);
     if (id < 0) id = materials.push(material) - 1;
@@ -163,15 +286,19 @@ const middle = bounds.min.map((low, a) => (low + bounds.max[a]) / 2);
     const uvs = prim.getAttribute("TEXCOORD_0");
     const colors = prim.getAttribute("COLOR_0");
     // Normals by the cofactors (the inverse transpose, up to a length).
-    const cofactor = [
-      m[5] * m[10] - m[6] * m[9], m[6] * m[8] - m[4] * m[10], m[4] * m[9] - m[5] * m[8],
-      m[2] * m[9] - m[1] * m[10], m[0] * m[10] - m[2] * m[8], m[1] * m[8] - m[0] * m[9],
-      m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4],
+    const cofactorOf = (n) => [
+      n[5] * n[10] - n[6] * n[9], n[6] * n[8] - n[4] * n[10], n[4] * n[9] - n[5] * n[8],
+      n[2] * n[9] - n[1] * n[10], n[0] * n[10] - n[2] * n[8], n[1] * n[8] - n[0] * n[9],
+      n[1] * n[6] - n[2] * n[5], n[2] * n[4] - n[0] * n[6], n[0] * n[5] - n[1] * n[4],
     ];
-    const mirrored = m[0] * cofactor[0] + m[1] * cofactor[1] + m[2] * cofactor[2] < 0;
+    let cofactor = cofactorOf(m);
+    // A skinned mesh is not mirrored by its joints (they turn and move).
+    const mirrored = !piece.joints && m[0] * cofactor[0] + m[1] * cofactor[1] + m[2] * cofactor[2] < 0;
     const element = [0, 0, 0, 0];
     for (let i = 0; i < positions.getCount(); i += 1) {
-      const p = place(m, positions.getElement(i, element));
+      const vm = vertexMatrix(piece, i);
+      if (piece.joints) cofactor = cofactorOf(vm);
+      const p = place(vm, positions.getElement(i, element));
       for (let a = 0; a < 3; a += 1) position[(base + i) * 3 + a] = p[a] - middle[a];
       if (normals) {
         const n = normals.getElement(i, element);
@@ -531,9 +658,64 @@ async function tileTextures(id, vertices, indices, limit, shrink) {
   for (const { slot, texture } of used) {
     const [width, height] = texture.getSize() || [side, side];
     const scale = Math.min(1, side / Math.max(width, height));
-    images.set(slot, await encode(sharp(texture.getImage(), { limitInputPixels: false }).resize(blocks(width * scale), blocks(height * scale), { fit: "fill" }), slot));
+    const size = [blocks(width * scale), blocks(height * scale)];
+    // WebP: one file beside the tiles, which every tile names.
+    images.set(slot, GLTFPACK ? await encode(resized(texture, size), slot) : { uri: await sharedImage(texture, slot, size) });
   }
   return { images, uv: null, shrink: Math.max(1, Math.max(fullWidth, fullHeight) / side) };
+}
+
+const resized = (texture, [width, height]) => sharp(texture.getImage(), { limitInputPixels: false }).resize(width, height, { fit: "fill" });
+
+// A texture taken whole, at one size: written once (textures/, beside the
+// levels' folders), its path the same for every tile that uses it.
+const sharedImages = new Map();
+let sharedPixels = 0;
+function sharedImage(texture, slot, size) {
+  const key = `${root.listTextures().indexOf(texture)}/${slot}/${size.join("x")}`;
+  if (!sharedImages.has(key)) {
+    const uri = `textures/${String(sharedImages.size).padStart(4, "0")}.webp`;
+    sharedImages.set(key, encode(resized(texture, size), slot).then((bytes) => {
+      files[uri] = new Uint8Array(bytes);
+      sharedPixels += size[0] * size[1];
+      return uri;
+    }));
+  }
+  return sharedImages.get(key);
+}
+
+// A tile's GLB with its shared textures as outside images: a stand-in
+// image of one pixel (named "shared:<path>") written in, its place in the
+// JSON given the path from the tile's folder ("../textures/...").
+const STAND_IN = new Uint8Array(await sharp({ create: { width: 1, height: 1, channels: 4, background: { r: 128, g: 128, b: 128, alpha: 1 } } }).png().toBuffer());
+function linkSharedImages(glb) {
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength)));
+  let changed = false;
+  for (const image of json.images || []) {
+    if (!image.name?.startsWith("shared:")) continue;
+    image.uri = `../${image.name.slice("shared:".length)}`;
+    image.name = basename(image.uri);
+    delete image.bufferView;
+    delete image.mimeType;
+    changed = true;
+  }
+  if (!changed) return glb;
+  let text = new TextEncoder().encode(JSON.stringify(json));
+  const padded = new Uint8Array((text.length + 3) & ~3).fill(0x20);
+  padded.set(text);
+  text = padded;
+  const rest = glb.subarray(20 + jsonLength);
+  const out = new Uint8Array(20 + text.length + rest.length);
+  const header = new DataView(out.buffer);
+  out.set(glb.subarray(0, 12));
+  header.setUint32(8, out.length, true);
+  header.setUint32(12, text.length, true);
+  header.setUint32(16, 0x4e4f534a, true);
+  out.set(text, 20);
+  out.set(rest, 20 + text.length);
+  return out;
 }
 
 // How big a texel of a material's full texture is in the model's space.
@@ -600,7 +782,7 @@ async function packTile(bytes, uri) {
   writeFileSync(from, bytes);
   try {
     // UV at 16 bits: 12 (its default) are a whole pixel of a 4096 px atlas.
-    await promisify(execFile)(GLTFPACK, ["-i", from, "-o", to, "-cc", "-km", "-vp", "16", "-vt", "16", "-tc", "-tu", "normal", "-tj", "2"]);
+    await promisify(execFile)(GLTFPACK, ["-i", from, "-o", to, "-cc", "-km", "-vp", "16", "-vt", "16", "-tc", ...(UASTC ? ["-tu"] : ["-tu", "normal"]), "-tj", "2"]);
     return new Uint8Array(readFileSync(to));
   } catch (error) {
     throw new Error(`gltfpack on tile ${uri}: ${`${error.stdout || ""}${error.stderr || ""}`.trim() || error.message}`);
@@ -635,6 +817,7 @@ async function buildTile(node) {
     const textures = await tileTextures(id, own.vertices, list, node.children.length ? TEXTURE : LEAF_TEXTURE, shrink);
     if (!node.children.length) {
       for (const image of textures.images.values()) {
+        if (image.uri) continue;
         const { width, height } = await sharp(image).metadata();
         leafPixels += width * height;
       }
@@ -658,7 +841,9 @@ async function buildTile(node) {
     if (materials[id]) {
       const material = copyToDocument(document, source, [materials[id]]).get(materials[id]);
       for (const [slot, image] of textures.images) {
-        material[`set${slot}Texture`](document.createTexture(`${materials[id].getName() || id}-${slot}`).setImage(new Uint8Array(image)).setMimeType(IMAGE_TYPE));
+        material[`set${slot}Texture`](image.uri
+          ? document.createTexture(`shared:${image.uri}`).setImage(STAND_IN).setMimeType("image/png")
+          : document.createTexture(`${materials[id].getName() || id}-${slot}`).setImage(new Uint8Array(image)).setMimeType(IMAGE_TYPE));
         if (textures.uv) material[`get${slot}TextureInfo`]().setWrapS(CLAMP).setWrapT(CLAMP);
       }
       prim.setMaterial(material);
@@ -667,7 +852,7 @@ async function buildTile(node) {
   }
   if (!GLTFPACK) document.createExtension(EXTTextureWebP).setRequired(true);
   await document.transform(prune({ keepSolidTextures: true }), ...(GLTFPACK ? [] : [meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16, quantizationVolume: "scene" })]));
-  const plain = await io.writeBinary(document);
+  const plain = linkSharedImages(await io.writeBinary(document));
 
   // The box of every triangle under it, not only those it draws.
   const low = [Infinity, Infinity, Infinity];
@@ -746,7 +931,8 @@ if (sloppyTiles) console.log(`  ${sloppyTiles} tile(s) simplified without the to
 const modelPixels = [...new Set([...slotTextures.values()].flat().map(({ texture }) => texture))]
   .reduce((sum, texture) => sum + (texture.getSize() || [0, 0]).reduce((a, b) => a * b), 0);
 if (modelPixels) console.log(`  the leaves' textures: ${(leafPixels / modelPixels).toFixed(2)} times the model's pixels`);
+if (sharedImages.size) console.log(`  textures taken whole, once each beside the tiles: ${sharedImages.size} file(s), ${(sharedPixels / 1e6).toFixed(1)} Mpx`);
 if (wholeTextures && leafPixels > modelPixels * 2) {
-  console.warn(`warning: the leaves hold the model's textures ${(leafPixels / modelPixels).toFixed(1)} times over (textures that repeat cannot be cut): the viewer may run out of memory for the finest tiles. Larger tiles (--triangles) copy them less; scripts/one-shell.mjs may suit this model better.`);
+  console.warn(`warning: the leaves hold the model's textures ${(leafPixels / modelPixels).toFixed(1)} times over (textures that repeat cannot be cut, and KTX2 ones are not shared): the viewer may run out of memory for the finest tiles. Larger tiles (--triangles) copy them less; WebP tiles (without --gltfpack) share them; scripts/one-shell.mjs may suit this model better.`);
 }
 console.log(`done in ${seconds()}`);

@@ -4,7 +4,7 @@ import { getViewerSideStack } from "../ui/side-stack.js";
 import { attachToolPanelChrome, isToolPanelMinimized, PANEL_ICONS, isPhoneLayout, setToolPanelMinimized } from "../ui/tool-panel-chrome.js";
 import { toastHelper } from "../viewer-utils.js";
 
-const VOLUME_KEYS = ["mode", "isoChannel", "iso", "density", "brightness", "sampling"];
+const VOLUME_KEYS = ["mode", "isoChannel", "iso", "density", "brightness", "sampling", "backdrop", "shade"];
 const VOLUME_MODES = ["mip", "dvr", "iso"];
 
 // Of `value`, the keys `like` has, with values of the same kind.
@@ -433,6 +433,19 @@ export function attachVolumePanel(Viewer) {
         (value) => t(`volume.samplings.${value}`, `×${value}`),
         (value) => Viewer.updateVolumeSettings((s) => { s.sampling = Number(value); }),
       ));
+      const toggle = (checked, onChange) => {
+        const element = document.createElement("input");
+        element.type = "checkbox";
+        element.checked = checked;
+        element.addEventListener("change", () => onChange(element.checked));
+        return element;
+      };
+      // The light and edges of the translucent and surface modes.
+      if (settings.mode !== "mip") {
+        row(() => t("volume.shade", "Shading"), toggle(settings.shade !== false, (on) => Viewer.updateVolumeSettings((s) => { s.shade = on; })));
+      }
+      // Dark behind the volume while it is shown, when no background was set.
+      row(() => t("volume.backdrop", "Dark background"), toggle(settings.backdrop !== false, (on) => Viewer.updateVolumeSettings((s) => { s.backdrop = on; })));
 
       const summary = document.createElement("dl");
       summary.className = "viewer-volume-panel_summary";

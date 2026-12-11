@@ -778,8 +778,9 @@ export function attachPicking(Viewer) {
 
         if (Viewer.RULER_MODE) {
           Viewer.buildRuler(primaryIntersection);
-        } else if (Viewer.pickingMode && primaryIntersection.isPointCloudHit) {
-          // Points have no faces: a point annotation where it was clicked.
+        } else if (Viewer.pickingMode && (primaryIntersection.isPointCloudHit || primaryIntersection.volume)) {
+          // Points, and a volume's voxels (volume-pick.js), have no faces: a
+          // point annotation where it was clicked.
           Viewer.startPointAnnotationAt?.(primaryIntersection.point);
         } else if (Viewer.pickingMode) {
           // Ctrl/Cmd + click adds or removes a face; Shift + click is kept

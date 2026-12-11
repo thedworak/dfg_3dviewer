@@ -1,6 +1,7 @@
 import THREE from "./init.js";
 import { core } from "./core.js";
 import { isLightBackground } from "./background-luminance.js";
+import { raycastVolume } from "./volume-pick.js";
 
 // Volumes: microscope image stacks (Leica .lif, converted by the worker -
 // worker/lif.py) drawn by ray marching through 3D textures. Loaded
@@ -109,6 +110,10 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSize;
   uniform int uClipCount;
   uniform vec4 uClip[${MAX_CLIP_PLANES}];
+  // The light, from above and left of the camera, in the stack's own
+  // space at its true proportions (as the gradient over uSize).
+  uniform vec3 uLight;
+  uniform int uShade;
 
   in vec3 vOrigin;
   in vec3 vDirection;
@@ -196,6 +201,21 @@ const fragmentShader = /* glsl */ `
     return windowed(raw(uIsoChannel, p), uIsoChannel);
   }
 
+  float strongestAt(vec3 p) {
+    vec4 v = sampleAll(p);
+    return max(max(v.x, v.y), max(v.z, v.w));
+  }
+
+  // Lit as a surface facing n (at the stack's proportions): a headlight
+  // that never leaves a side black, the key light from above left, a
+  // little shine.
+  vec3 lit(vec3 color, vec3 n, vec3 view) {
+    float facing = abs(dot(n, view));
+    float key = abs(dot(n, uLight));
+    vec3 h = normalize(uLight + view);
+    return color * (0.22 + 0.38 * facing + 0.5 * key) + vec3(0.2) * pow(abs(dot(n, h)), 32.0);
+  }
+
   void main() {
     vec3 direction = normalize(vDirection);
     vec2 bounds = hitBox(vOrigin, direction);
@@ -236,9 +256,28 @@ const fragmentShader = /* glsl */ `
         stepSize = inDetail(p) ? detailStep : baseStep;
         float strongest = max(max(v.x, v.y), max(v.z, v.w));
         if (strongest > 0.0) {
-          // Opacity per base voxel, corrected for the step length.
-          float alpha = 1.0 - pow(1.0 - clamp(strongest * uDensity, 0.0, 0.999), stepSize / baseVoxel);
           vec3 color = colorOf(v) / strongest * uBrightness;
+          float opacity = strongest * uDensity;
+          // Shaded where the density changes (a wall, an edge), and more
+          // opaque there: flat fog says nothing of shape, and a thin wall
+          // (a vessel's) gathers too little to show.
+          if (uShade == 1) {
+            vec3 d = 1.0 / dimsAt(p);
+            vec3 gradient = vec3(
+              strongestAt(p + vec3(d.x, 0.0, 0.0)) - strongestAt(p - vec3(d.x, 0.0, 0.0)),
+              strongestAt(p + vec3(0.0, d.y, 0.0)) - strongestAt(p - vec3(0.0, d.y, 0.0)),
+              strongestAt(p + vec3(0.0, 0.0, d.z)) - strongestAt(p - vec3(0.0, 0.0, d.z))
+            ) / d;
+            // The change across one voxel (0 to about 1).
+            float edge = 0.5 * length(gradient / uSize) * length(uSize / uDims) / sqrt(3.0);
+            if (edge > 0.01) {
+              vec3 n = normalize(gradient / uSize);
+              color = mix(color, lit(color, n, -normalize(direction * uSize)), clamp(edge * 6.0, 0.0, 1.0));
+              opacity *= 1.0 + 12.0 * edge;
+            }
+          }
+          // Opacity per base voxel, corrected for the step length.
+          float alpha = 1.0 - pow(1.0 - clamp(opacity, 0.0, 0.999), stepSize / baseVoxel);
           sum.rgb += (1.0 - sum.a) * alpha * color;
           sum.a += (1.0 - sum.a) * alpha;
         }
@@ -269,9 +308,9 @@ const fragmentShader = /* glsl */ `
           isoValue(p + vec3(0.0, 0.0, d.z)) - isoValue(p - vec3(0.0, 0.0, d.z))
         );
         // In µm, where the box is not a cube: the gradient over the size.
-        vec3 normal = length(gradient) > 0.0 ? normalize(gradient / uSize) : -direction;
-        float facing = abs(dot(normal, normalize(direction * uSize)));
-        vec3 color = uColor[uIsoChannel] * (0.25 + 0.75 * facing) + vec3(0.25) * pow(facing, 24.0);
+        vec3 view = -normalize(direction * uSize);
+        vec3 normal = length(gradient) > 0.0 ? normalize(gradient / uSize) : view;
+        vec3 color = lit(uColor[uIsoChannel], normal, view);
         outColor = vec4(min(color * uBrightness, vec3(1.0)), 1.0);
         return;
       }
@@ -317,6 +356,8 @@ function createMaterial() {
       uSize: { value: new THREE.Vector3(1, 1, 1) },
       uClipCount: { value: 0 },
       uClip: { value: Array.from({ length: MAX_CLIP_PLANES }, () => new THREE.Vector4()) },
+      uLight: { value: new THREE.Vector3(0, 0, 1) },
+      uShade: { value: 1 },
     },
   });
 }
@@ -338,6 +379,21 @@ function clipVolumeRays(mesh) {
     count += 1;
   }
   uniforms.uClipCount.value = count;
+}
+
+// The key light for this camera: above and left of it, in the stack's own
+// space at its proportions (the box's rotation undone, its scale kept out).
+const LIGHT_FROM_CAMERA = new THREE.Vector3(-0.45, 0.6, 0.65).normalize();
+const turn = new THREE.Matrix4();
+const lightScale = new THREE.Vector3();
+const lightPosition = new THREE.Vector3();
+const lightRotation = new THREE.Quaternion();
+function lightVolume(mesh, camera) {
+  const light = mesh.material.uniforms.uLight.value;
+  light.copy(LIGHT_FROM_CAMERA).transformDirection(camera.matrixWorld);
+  mesh.matrixWorld.decompose(lightPosition, lightRotation, lightScale);
+  turn.makeRotationFromQuaternion(lightRotation).invert();
+  light.applyMatrix4(turn).normalize();
 }
 
 function volumeTexture(data, x, y, z) {
@@ -375,6 +431,7 @@ function watchBackground(root, mesh) {
   if (backgroundWatchers.has(mesh)) return;
   let light = isLightBackground();
   backgroundWatchers.set(mesh, setInterval(() => {
+    updateBackdrop();
     const now = isLightBackground();
     if (now === light) return;
     light = now;
@@ -438,6 +495,39 @@ export function applyVolumeSettings(root) {
   uniforms.uDensity.value = state.density;
   uniforms.uBrightness.value = state.brightness;
   uniforms.uSampling.value = state.sampling;
+  uniforms.uShade.value = state.shade === false ? 0 : 1;
+  backdrops.set(mesh, state.backdrop !== false);
+  updateBackdrop();
+}
+
+// A volume is read best on dark (CT, microscopy are seen so): while one is
+// shown with `backdrop` on, the canvas's default gradient (it is behind a
+// scene without a background colour of its own) turns dark - a colour set
+// in the settings or a manifest is drawn over it and stays. Channels left
+// white (`auto`) follow, as on any dark background.
+const backdrops = new Map();
+export const BACKDROP_CLASS = "viewer-volume-backdrop";
+function updateBackdrop() {
+  const canvas = core.mainCanvas || globalThis.document?.getElementById("MainCanvas");
+  if (!canvas) return;
+  // Only one in the scene and shown (a stack is set up before it is added).
+  const shown = (mesh) => {
+    let node = mesh;
+    for (; node.parent; node = node.parent) if (node.visible === false) return false;
+    return node === core.scene;
+  };
+  canvas.classList.toggle(BACKDROP_CLASS, isDefaultBackground(canvas) && [...backdrops].some(([mesh, on]) => on && shown(mesh)));
+}
+
+// The canvas's background is the viewer's default (viewer-settings.json
+// viewer.background, or none): not one picked in the settings, by a
+// manifest or a shared session, which are set on it the same way.
+function isDefaultBackground(canvas) {
+  const own = canvas.style.getPropertyValue("background");
+  if (!own) return true;
+  const probe = globalThis.document.createElement("div");
+  probe.style.setProperty("background", core.CONFIG?.viewer?.background || "");
+  return probe.style.getPropertyValue("background") === own;
 }
 
 // The voxels of a converted stack, next to its manifest.
@@ -561,9 +651,10 @@ function createVolumeRoot(manifest, url, name) {
   mesh.name = "Volume";
   // Image planes flat, the stack's Z up.
   mesh.rotation.x = -Math.PI / 2;
-  mesh.raycast = () => {};
+  mesh.raycast = (raycaster, intersects) => raycastVolume(mesh, raycaster, intersects);
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
     clipVolumeRays(mesh);
+    lightVolume(mesh, camera);
     details.get(mesh)?.onRender(camera);
   };
   mesh.userData.isVolume = true;
@@ -578,6 +669,8 @@ function createVolumeRoot(manifest, url, name) {
     density: DEFAULT_DENSITY,
     brightness: 1,
     sampling: 1,
+    shade: true,
+    backdrop: true,
   };
   const root = new THREE.Group();
   root.name = name;
@@ -633,6 +726,8 @@ export async function buildDirectVolumeModel(extension, source, { name = "Volume
 export function disposeVolume(mesh) {
   clearInterval(backgroundWatchers.get(mesh));
   backgroundWatchers.delete(mesh);
+  backdrops.delete(mesh);
+  updateBackdrop();
   details.get(mesh)?.dispose();
   details.delete(mesh);
   (textures.get(mesh) || []).forEach((texture) => texture.dispose());

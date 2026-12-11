@@ -524,6 +524,8 @@ const AIM3D_BLOCK = obj({
     density: leaf(number({ above: 0 })),
     brightness: leaf(number({ above: 0 })),
     sampling: leaf(number({ above: 0, max: 8 })),
+    shade: BOOL,
+    backdrop: BOOL,
     channels: arr(obj({
       on: BOOL,
       color: COLOR,

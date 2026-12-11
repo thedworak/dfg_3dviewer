@@ -859,6 +859,11 @@ stack read in the browser) is drawn - the settings of the Volume window:
 - `mode`: `mip` (maximum intensity), `dvr` (translucent), `iso` (surface)
 - `isoChannel` (from 0) and `iso` (0..1): the surface's channel and threshold
 - `density`, `brightness` (both above 0), `sampling` (steps per voxel)
+- `shade` (default `true`): the translucent and surface modes lit (a light
+  from above left of the camera), and in the translucent mode more opaque
+  where the density changes - walls and edges show
+- `backdrop` (default `true`): the viewer's default background dark while
+  the volume is shown (a background set in `viewer.backgroundColor` stays)
 - `channels`: per channel, in the file's order - `on`, `color` (`#rrggbb`),
   `auto` (white on a dark background, blue on a light one), `low` and `high`
   (its window, 0..1), `window` (one of the file's own windows, e.g.
@@ -866,7 +871,10 @@ stack read in the browser) is drawn - the settings of the Volume window:
 
 Any key may be left out; the others keep what the file gives. The section
 planes are `viewer.clipping`; a large stack's detail (its OME-Zarr pyramid)
-is read as the camera comes close, with nothing to set.
+is read as the camera comes close, with nothing to set. A volume is picked
+where it is drawn (the surface, the brightest point, where the translucent
+colour is half opaque; past the section planes), so measurements and
+point annotations (`items` with a `PointSelector`) land on it.
 
 ## `AIM3DViewer.thumbnails`
 

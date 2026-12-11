@@ -133,8 +133,10 @@ export function buildEditorMetadata(viewer, rotateMetadata) {
     originalMetadata.lightCameraIntensity
   );
 
+  // Not the dark backdrop of a volume (volume.js): the background under it.
+  const backdrop = viewer.mainCanvas.classList.contains("viewer-volume-backdrop");
   metadata.background = saveProperties.BackgroundColor
-    ? [window.getComputedStyle(viewer.mainCanvas).background]
+    ? [backdrop ? viewer.mainCanvas.style.getPropertyValue("background") || window.getComputedStyle(viewer.mainCanvas).background : window.getComputedStyle(viewer.mainCanvas).background]
     : originalMetadata.background;
 
   // The materials edited (editor/materials-editor.js).

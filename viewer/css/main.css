@@ -137,6 +137,14 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
   pointer-events: auto !important;
 }
 
+/* While a volume is shown (volume.js, its "Dark background"): CT and
+   microscopy are read on dark. */
+/* !important: the default background is set on the canvas itself
+   (viewer.background); volume.js adds the class only over that one. */
+.mainContainer canvas.viewer-volume-backdrop {
+  background: radial-gradient(circle, #3b3f47 0%, #15171b 100%) !important;
+}
+
 .lil-gui.root {
   position: relative;
 }
