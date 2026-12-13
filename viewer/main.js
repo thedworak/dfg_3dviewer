@@ -4967,6 +4967,10 @@ attachCertainty(Viewer);
 const oneExportProgress = (step) => {
   if (step === "coarse") toastHelper("oneExportCoarse", "info", { key: "one-export", replace: true });
 };
+// The signature of the .one4d shown (one/one-signature.js): { status:
+// "unsigned" | "valid" | "invalid" | "unsupported" | "changed", keyId,
+// signer, signed, trusted, changed: [paths] }, or null for another model.
+Viewer.getOneSignature = () => core.oneContainer?.signatureState || null;
 Viewer.exportOneContainer = async function exportOneContainer({ save = true, coarse = true } = {}) {
   toastHelper("oneExportStarted", "info", { key: "one-export", replace: true });
   try {

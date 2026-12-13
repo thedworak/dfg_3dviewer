@@ -22,6 +22,16 @@
       "items": { "$ref": "#/$defs/part" }
     },
     "timeline": { "$ref": "#/$defs/timeline" },
+    "compare": {
+      "type": "object",
+      "description": "The comparison opened at first (AIM3DViewer.compare), or with another model.",
+      "properties": {
+        "model": { "type": "string", "description": "Another .one4d (or GLB): a file of the container, or an address relative to this file, compared as a variant." },
+        "label": { "type": "string" },
+        "originalLabel": { "type": "string" },
+        "mode": { "enum": ["swipe", "split"] }
+      }
+    },
     "certainty": {
       "type": "object",
       "description": "The Level of Certainty scale: the same object as AIM3DViewer.certainty.",
@@ -43,6 +53,23 @@
             }
           }
         }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "description": "The container signed (one-signature.js): ECDSA P-256 / SHA-256 over the manifest in canonical form (RFC 8785), without this object's value and with each file only as its size, sha256 and mediaType.",
+      "required": ["algorithm", "publicKey", "value"],
+      "properties": {
+        "algorithm": { "const": "ES256" },
+        "publicKey": {
+          "type": "object",
+          "required": ["kty", "crv", "x", "y"],
+          "properties": { "kty": { "const": "EC" }, "crv": { "const": "P-256" }, "x": { "type": "string" }, "y": { "type": "string" } }
+        },
+        "keyId": { "type": "string", "description": "The key's RFC 7638 thumbprint (base64url SHA-256)." },
+        "signer": { "type": "object", "properties": { "name": { "type": "string" }, "url": { "type": "string" } } },
+        "signed": { "type": "string", "format": "date-time" },
+        "value": { "type": "string", "description": "base64url of r and s, 64 bytes." }
       }
     },
     "files": {
@@ -97,7 +124,7 @@
       "required": ["id", "kind"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
-        "kind": { "type": "string", "description": "mesh, points (LAS/LAZ, or a Potree 2 metadata.json), splats, tiles (a 3D Tiles tileset.json); reserved: image, audio, data. Unknown kinds are skipped.", "examples": ["mesh", "points", "splats", "tiles"] },
+        "kind": { "type": "string", "description": "mesh, points (LAS/LAZ, or a Potree 2 metadata.json), splats, tiles (a 3D Tiles tileset.json), volume, image, audio; reserved: data. Unknown kinds are skipped.", "examples": ["mesh", "points", "splats", "tiles", "volume", "image", "audio"] },
         "role": { "enum": ["primary"] },
         "label": { "$ref": "#/$defs/text" },
         "path": { "$ref": "#/$defs/path" },
@@ -108,6 +135,19 @@
           "items": { "$ref": "#/$defs/level" }
         },
         "certainty": { "type": ["string", "number"], "description": "A level of the certainty scale (its code or value)." },
+        "certaintyMask": { "type": "string", "description": "An image in the container in the part's UV space: red the value on the scale, alpha 0 not assessed." },
+        "deformation": {
+          "type": "object",
+          "description": "The part's shape over time: a 16-bit RGB PNG of its vertex positions at each year (a vertex animation texture).",
+          "required": ["path", "years", "vertices", "min", "max"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "years": { "type": "array", "items": { "type": "number" }, "minItems": 1 },
+            "vertices": { "type": "integer", "minimum": 1 },
+            "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          }
+        },
         "transform": { "type": "array", "items": { "type": "number" }, "minItems": 16, "maxItems": 16 },
         "hidden": { "type": "boolean" },
         "load": { "enum": ["later"], "description": "\"later\": loaded once the other parts have the levels the view calls for, when the camera goes inside them, or when a section cuts the model (a building's inside)." },

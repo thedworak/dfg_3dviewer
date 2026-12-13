@@ -6,11 +6,18 @@
 //       files it names; every file in the folder is packed.
 //   node scripts/one-pack.mjs pack --mesh lod0.glb --mesh lod1.glb \
 //       [--points scan.laz] [--splats capture.spz] [--preview preview.webp] \
+//       [--volume scan.nrrd] [--image photo.jpg ...] [--audio bell.ogg] \
 //       [--scene manifest.json] [--title "..."] [--timeline timeline.json] \
 //       [--view side0=side0.webp --view top=top.webp ...] -o model.one4d
 //       One.json written from the options: the --mesh files are the levels
 //       of detail of one mesh part, coarsest first; a .oneref refines the
 //       level before it (scripts/one-refine.mjs).
+//       --stage <year>=<file.glb> (repeated): the mesh's shape at each year,
+//       the same vertices moved (a vertex animation texture, `deformation`).
+//       --volume, --image, --audio: parts the viewer opens with its own
+//       readers (a volume, 2D images as a set, a sound) when the file has
+//       no 3D part; a volume of several files (a DICOM series, a header and
+//       its data, an OME-Zarr) is packed as a folder.
 //   node scripts/one-pack.mjs pack --part left.glb --part right.glb \
 //       [--part tower=Tower_v2.glb] [--title "..."] [--units cm] -o model.one4d
 //       One mesh part per --part file, all shown, the first one primary:
@@ -26,7 +33,16 @@
 //   GLB without Meshopt/Draco, JSON, LAS) is deflated when that saves 10%
 //   or more - --store keeps every part stored.
 //   node scripts/one-pack.mjs inspect model.one4d     what is inside, where
-//   node scripts/one-pack.mjs verify model.one4d      CRC-32 and SHA-256 of every part
+//   node scripts/one-pack.mjs verify model.one4d [--trust key.pub.jwk]
+//       CRC-32 and SHA-256 of every part, and the signature if it has one
+//       (--trust: a public key, or a keyId, the signature must be by)
+//   node scripts/one-pack.mjs keygen -o key.jwk
+//       A signing key (ECDSA P-256): key.jwk (private - keep it) and
+//       key.pub.jwk (public, with its keyId).
+//   pack ... --sign key.jwk [--signer "Name"] [--signer-url https://...]
+//       Signs the container (docs/one-format.md, "Signatures").
+//   node scripts/one-pack.mjs sign model.one4d --sign key.jwk [--signer "Name"] -o signed.one4d
+//       The same container signed (any earlier signature replaced).
 //   node scripts/one-pack.mjs unpack model.one4d -d folder
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, writeFileSync, writeSync, mkdirSync, readdirSync, statSync } from "node:fs";
@@ -45,7 +61,9 @@ import {
   writeOneContainerChunks,
 } from "../viewer/one/one-container.js";
 import { embedGlbFiles, glbExternalFiles } from "../viewer/one/one-glb.js";
+import { generateSigningKey, keyId as signingKeyId, verifyManifestSignature } from "../viewer/one/one-signature.js";
 import { PART_MODEL_PATTERN, partsFromModels } from "../viewer/one/one-parts.js";
+import { buildDeformation, glbPositions } from "../viewer/one/one-deformation.js";
 
 function usage(message) {
   if (message) console.error(`one-pack: ${message}\n`);
@@ -70,8 +88,8 @@ function parseArgs(argv) {
     const value = argv[i + 1];
     if (value === undefined || value.startsWith("--")) usage(`${arg} needs a value`);
     i += 1;
-    const name = { o: "output", d: "dir" }[key] || key;
-    if (["mesh", "part", "points", "splats", "view"].includes(name)) (options[name] ??= []).push(value);
+    const name = { o: "output", d: "dir", "signer-url": "signerUrl" }[key] || key;
+    if (["mesh", "part", "points", "splats", "volume", "image", "audio", "view", "stage"].includes(name)) (options[name] ??= []).push(value);
     else options[name] = value;
   }
   return options;
@@ -248,7 +266,12 @@ async function packFromOptions(options) {
   (options.splats || []).forEach((path, index) => {
     parts.push({ id: index ? `splats-${index + 1}` : "splats", kind: "splats", path: add("splats", path) });
   });
-  if (!parts.length) usage("nothing to pack: give a folder, or --mesh / --part / --points / --splats");
+  for (const kind of ["volume", "image", "audio"]) {
+    (options[kind] || []).forEach((path, index) => {
+      parts.push({ id: index ? `${kind}-${index + 1}` : kind, kind, path: add(kind, path) });
+    });
+  }
+  if (!parts.length) usage("nothing to pack: give a folder, or --mesh / --part / --points / --splats / --volume / --image / --audio");
   if (!parts.some((part) => part.role === "primary")) parts[0].role = "primary";
 
   const manifest = {
@@ -274,6 +297,29 @@ async function packFromOptions(options) {
     files[name] = readBytes(path);
     (manifest.views ??= {})[view] = name;
   }
+  // The mesh's shape over time (`deformation`): GLBs of the same mesh at
+  // each year, as a vertex animation texture.
+  if (options.stage?.length) {
+    const part = parts.find((item) => item.kind === "mesh");
+    if (!part) usage("--stage needs a mesh part (--mesh or --part)");
+    const stages = options.stage.map((entry) => {
+      const at = entry.indexOf("=");
+      const year = Number(entry.slice(0, at));
+      if (at < 1 || !Number.isFinite(year)) usage(`--stage ${entry}: give <year>=<file.glb>`);
+      return { year, glb: readBytes(entry.slice(at + 1)) };
+    });
+    const { png, deformation } = buildDeformation(stages);
+    const finest = (part.lods ? part.lods.at(-1) : part).path;
+    try {
+      const count = glbPositions(files[finest]).length / 3;
+      if (count !== deformation.vertices) console.warn(`warning: ${finest} has ${count} vertices, the stages ${deformation.vertices}: it is not deformed`);
+    } catch (error) {
+      console.warn(`warning: ${finest}: ${error.message}; its vertices are not checked against the stages`);
+    }
+    const path = `mesh/${part.id}.deformation.png`;
+    files[path] = png;
+    part.deformation = { path, ...deformation };
+  }
   if (options.timeline) manifest.timeline = JSON.parse(readFileSync(options.timeline, "utf8"));
   if (options.certainty) manifest.certainty = JSON.parse(readFileSync(options.certainty, "utf8"));
   return { manifest, files };
@@ -286,8 +332,29 @@ async function pack(options) {
   if (source) await embedInFolder(resolve(source), manifest, files);
   manifest.format ??= ONE_FORMAT;
   manifest.version ??= ONE_VERSION;
+  await writeContainer(manifest, files, options);
+}
+
+// The signing key and signer the options give, or null.
+function signingOptions(options) {
+  if (!options.sign) {
+    if (options.signer) usage("--signer needs --sign <key.jwk>");
+    return null;
+  }
+  const privateKey = JSON.parse(readFileSync(options.sign, "utf8"));
+  if (!privateKey.d) usage(`--sign ${options.sign}: not a private key (keygen writes key.jwk and key.pub.jwk)`);
+  const signer = {
+    ...(options.signer ? { name: options.signer } : {}),
+    ...(options.signerUrl ? { url: options.signerUrl } : {}),
+  };
+  return { privateKey, signer };
+}
+
+async function writeContainer(manifest, files, options, mediaTypes = {}) {
   const deflate = options.store ? null : (data) => new Uint8Array(deflateRawSync(data, { level: 9 }));
-  const { chunks, size, problems, manifest: written, zip64 } = await writeOneContainerChunks(manifest, files, { deflate });
+  const sign = signingOptions(options);
+  const { chunks, size, problems, manifest: written, zip64 } = await writeOneContainerChunks(manifest, files, { deflate, mediaTypes, sign });
+  if (written.signature) console.log(`  signed: key ${written.signature.keyId}${written.signature.signer?.name ? ` (${written.signature.signer.name})` : ""}`);
   const deflated = Object.entries(written.files).filter(([, info]) => info.compression);
   deflated.forEach(([name, info]) => console.log(`  deflated ${name}: ${formatSize(info.size)} -> ${formatSize(info.length)}`));
   problems.forEach((problem) => console.warn(`${problem.level}: ${problem.message}`));
@@ -302,6 +369,31 @@ async function pack(options) {
     closeSync(fd);
   }
   console.log(`${options.output}: ${Object.keys(files).length + 1} entries, ${formatSize(size)}${zip64 ? ", ZIP64 (version 0.2)" : ""}`);
+}
+
+async function keygen(options) {
+  if (!options.output) usage("keygen needs -o <key.jwk>");
+  const key = await generateSigningKey();
+  const publicPath = options.output.replace(/(\.jwk|\.json)?$/i, ".pub.jwk");
+  mkdirSync(dirname(resolve(options.output)), { recursive: true });
+  writeFileSync(options.output, `${JSON.stringify(key.privateKey, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(publicPath, `${JSON.stringify({ ...key.publicKey, kid: key.keyId }, null, 2)}\n`);
+  console.log(`${options.output}: the private key (keep it to yourself)`);
+  console.log(`${publicPath}: the public key, keyId ${key.keyId}`);
+}
+
+// An existing container, signed: its files as they are, one.json again.
+async function signContainer(path, options) {
+  if (!options.output) usage("sign needs -o <signed.one4d>");
+  if (!options.sign) usage("sign needs --sign <key.jwk>");
+  const one = await open(path);
+  const files = {};
+  for (const name of one.entries.keys()) {
+    if (name !== ONE_MANIFEST) files[name] = await one.readFile(name);
+  }
+  const { files: listed = {}, ...manifest } = one.manifest;
+  const mediaTypes = Object.fromEntries(Object.entries(listed).filter(([, info]) => info?.mediaType).map(([name, info]) => [name, info.mediaType]));
+  await writeContainer(manifest, files, options, mediaTypes);
 }
 
 function formatSize(bytes) {
@@ -325,6 +417,7 @@ async function inspect(path) {
   if (manifest.views) console.log(`  views: ${Object.keys(manifest.views).join(", ")}`);
   if (manifest.variants?.items) console.log(`  variants: ${manifest.variants.items.map((item) => `${item.id}${item.parts ? ` (${[item.parts].flat().join(", ")})` : ""}`).join(", ")}`);
   if (manifest.scene) console.log(`  scene manifest: ${manifest.scene}`);
+  if (manifest.signature) console.log(`  signed: ${manifest.signature.signer?.name ? `${manifest.signature.signer.name}, ` : ""}key ${manifest.signature.keyId}, ${manifest.signature.signed}`);
   console.log("  parts:");
   manifest.parts.forEach((part) => {
     const lods = partLods(part);
@@ -349,9 +442,30 @@ async function inspect(path) {
   one.problems.forEach((problem) => console.log(`  ${problem.level}: ${problem.message}`));
 }
 
-async function verify(path) {
+// The keyId --trust names: a public key file, or the keyId itself.
+async function trustedKeyId(value) {
+  if (!value) return null;
+  try {
+    return await signingKeyId(JSON.parse(readFileSync(value, "utf8")));
+  } catch {
+    return value;
+  }
+}
+
+async function verify(path, options = {}) {
   const one = await open(path);
   let failures = 0;
+  const trusted = await trustedKeyId(options.trust);
+  const signature = await verifyManifestSignature(one.manifest, { trustedKeys: trusted ? { [trusted]: "trusted" } : {} });
+  if (signature.status === "unsigned") {
+    console.log("      not signed");
+    if (trusted) failures += 1;
+  } else {
+    const ok = signature.status === "valid" && (!trusted || signature.trusted);
+    if (!ok) failures += 1;
+    const by = `${signature.signer?.name ? `${signature.signer.name}, ` : ""}key ${signature.keyId}${signature.signed ? `, ${signature.signed}` : ""}`;
+    console.log(`${ok ? "ok  " : "FAIL"}  signature (${by})${signature.message ? `  ${signature.message}` : ""}${trusted && signature.status === "valid" && !signature.trusted ? "  (not the key --trust names)" : ""}`);
+  }
   for (const entry of one.entries.values()) {
     const data = await one.readFile(entry.name);
     const crcOk = crc32(data) === entry.crc32;
@@ -395,7 +509,9 @@ const [command, file] = options._;
 try {
   if (command === "pack") await pack(options);
   else if (command === "inspect" && file) await inspect(file);
-  else if (command === "verify" && file) await verify(file);
+  else if (command === "verify" && file) await verify(file, options);
+  else if (command === "keygen") await keygen(options);
+  else if (command === "sign" && file) await signContainer(file, options);
   else if (command === "unpack" && file) await unpack(file, options.dir);
   else usage(command ? `unknown command or missing file: ${command}` : null);
 } catch (error) {

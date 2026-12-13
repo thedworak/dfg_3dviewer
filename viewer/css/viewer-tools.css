@@ -3495,6 +3495,7 @@ canvas.viewer-image-panel_histogram:focus-visible {
 
 /* Reconstruction variants (editor/compare.js): the hypothesis shown. */
 .viewer-variants,
+.viewer-scenes,
 .viewer-variant-place {
   width: 300px;
   max-width: 100%;
@@ -3510,11 +3511,13 @@ canvas.viewer-image-panel_histogram:focus-visible {
 }
 
 .viewer-variants [hidden],
+.viewer-scenes [hidden],
 .viewer-variant-place [hidden] {
   display: none !important;
 }
 
 .viewer-variants button,
+.viewer-scenes button,
 .viewer-variant-place button {
   border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
@@ -3525,11 +3528,13 @@ canvas.viewer-image-panel_histogram:focus-visible {
 }
 
 .viewer-variants button:hover,
+.viewer-scenes button:hover,
 .viewer-variant-place button:hover {
   background: var(--viewer-gui-widget-hover-bg, rgba(255, 255, 255, 0.2));
 }
 
 .viewer-variants button:focus-visible,
+.viewer-scenes button:focus-visible,
 .viewer-variant-place button:focus-visible {
   outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
   outline-offset: 2px;
@@ -3567,7 +3572,8 @@ canvas.viewer-image-panel_histogram:focus-visible {
   padding: 0;
 }
 
-.viewer-variants.is-collapsed .viewer-variants_body {
+.viewer-variants.is-collapsed .viewer-variants_body,
+.viewer-scenes.is-collapsed .viewer-variants_body {
   display: none;
 }
 

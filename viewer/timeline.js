@@ -438,6 +438,8 @@ export function attachTimeline(Viewer) {
       }
 
       Viewer.renderTimelineStages(delta);
+      // A .one4d part's shape over time (one/one-deformation.js).
+      Viewer.applyOneDeformation?.(state.year);
       Viewer.syncTimelinePanel();
     },
 

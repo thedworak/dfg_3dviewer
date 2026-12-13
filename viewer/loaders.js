@@ -299,6 +299,8 @@ async function swapInFullModel(previewRoot, fullRoot) {
   }
 
   window.Viewer?.setupModelAnimations?.(fullRoot);
+  // A .one4d's scene shown: only the parts it paints (one/one-viewer.js).
+  window.Viewer?.applyOneSceneVisibility?.();
   window.Viewer?.setupPointCloudControls?.(fullRoot);
   window.Viewer?.refreshClippingForModel?.(fullRoot);
   refreshModelHierarchyAndStats(fullRoot);
@@ -1535,9 +1537,25 @@ export async function loadModel() {
         // The One container (docs/one-format.md): its parts at their
         // coarsest levels of detail, then at the level the camera calls for
         // (startOneLevels).
-        const { openOneForViewer, createOneLod, applyOneScene, needsWebGL, hidePoster, tiledPartOf, containerTilesUrl, containerTilesPlugin } = await loadOne();
+        const { openOneForViewer, createOneLod, applyOneScene, needsWebGL, hidePoster, tiledPartOf, containerTilesUrl, containerTilesPlugin, mediaPartsOf } = await loadOne();
         const one = await openOneForViewer(modelPath, core.localFiles.get(modelPath));
         one.problems.forEach((problem) => console.warn(`[one] ${problem.message}`));
+        // A volume, 2D images or a sound in the file, and no 3D part: opened
+        // as that file would be on its own.
+        const media = mediaPartsOf(one.manifest);
+        if (media) {
+          updateLoadingStage("loadingLog.loadingModel", 10);
+          const object = await openOneMedia(one, media);
+          updateLoadingStage("loadingLog.preparingGeometry", 99);
+          core.oneContainer = one;
+          await afterLoad({ object });
+          hidePoster();
+          one.log?.shown();
+          await applyOneScene(one, window.Viewer);
+          window.viewer.fullModelLoaded = true;
+          one.log?.levelsDone();
+          break;
+        }
         // A tileset or a Potree cloud in the file: streamed tile by tile
         // from the container, as from a server (tiles.js).
         const tiled = tiledPartOf(one.manifest);
@@ -1804,6 +1822,52 @@ export const onErrorGLB = async function (_event, params, loadedTimes) {
     toastHelper("glbLoadError", "error");
   }
 };
+
+// The volume, 2D images or sound of a .one4d (one-viewer.js mediaPartsOf),
+// by the same readers as the files on their own; an OME-Zarr in it is read
+// file by file from the container.
+async function openOneMedia(one, { kind, parts }) {
+  const { containerFile, containerSiblings, containerTilesUrl, containerTilesPlugin } = await loadOne();
+  const [part] = parts;
+  const path = (part) => {
+    const lods = Array.isArray(part.lods) && part.lods.length ? part.lods : [part.path];
+    const last = lods.at(-1);
+    return typeof last === "string" ? last : last.path;
+  };
+  const name = part.label || one.manifest.title || core.fileObject.basename || "Model";
+  const file = path(part);
+  const extension = file.replace(/\/+$/, "").split(".").pop().toLowerCase();
+  let object;
+  if (kind === "volume") {
+    const { buildDirectVolumeModel } = await loadVolume();
+    if (/\.zarr$|\.z(attrs|group)$/i.test(file)) {
+      const url = containerTilesUrl(one, file);
+      const plugin = containerTilesPlugin(one);
+      (await import("./volume-zarr.js")).setZarrFetch(one.tilesPrefix, (address, init) => plugin.fetchData(address, init));
+      object = await buildDirectVolumeModel("zarr", { url }, { name, fileName: file.split("/").filter(Boolean).at(-2) || file, onProgress });
+    } else {
+      object = await buildDirectVolumeModel(extension, { file: await containerFile(one, file) }, {
+        name,
+        fileName: file,
+        siblings: await containerSiblings(one, file),
+        onProgress,
+      });
+    }
+  } else if (kind === "image") {
+    const { buildImageModel } = await loadImage2D();
+    const items = await Promise.all(parts.map(async (item) => ({
+      name: item.label || path(item).split("/").pop(),
+      file: await containerFile(one, path(item)),
+    })));
+    object = await buildImageModel(items, { index: 0, name, onProgress });
+  } else {
+    const { buildAudioModel } = await loadAudio();
+    const bytes = await (await containerFile(one, file)).arrayBuffer();
+    object = await buildAudioModel(bytes, { name, fileName: file.split("/").pop(), extension, onProgress: () => {} });
+  }
+  object.userData.onePart = { id: part.id, kind: part.kind, level: 0, path: file };
+  return object;
+}
 
 export const onProgress = function (xhr) {
   progressLoaderHandler(xhr);

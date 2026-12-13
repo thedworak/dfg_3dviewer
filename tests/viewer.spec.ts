@@ -20,6 +20,7 @@ import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterial
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
+import { buildDeformation, deformationBlend, glbPositions, readDeformation } from '../viewer/one/one-deformation.js';
 import { blobSource, bufferSource, gltfDependencies, isOneContainer, ONE_ALIGNMENT, openOneContainer, platformDeflate, streamSource, timelineForViewer, validateOneManifest, variantParts, variantsForViewer, writeOneContainer } from '../viewer/one/one-container.js';
 import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId, normalizeSessionBackground, normalizeSessionCamera, sameSessionCamera, sessionLook, SESSION_ID_PATTERN } from '../viewer/live-link-rules.js';
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
@@ -12399,6 +12400,401 @@ test('.one4d writer: range-read files kept stored, a range read from the archive
   const lod = manifest.parts.find((part) => part.id === 'inside').lods[0];
   const stored = (path) => manifest.files[path].length ?? manifest.files[path].size;
   expect(lod.bytes).toBe(stored('mesh/inside.gltf') + stored('mesh/inside.bin') + stored('mesh/textures/red.png'));
+});
+
+// Volumes, 2D images and sounds in a .one4d (`kind`: volume, image, audio):
+// a file with no 3D part opens them with the viewer's own readers, from the
+// container - an OME-Zarr file by file, images as a set.
+test('.one4d media parts: a volume, an OME-Zarr, a set of images and a sound opened from the container', async ({ page }) => {
+  test.setTimeout(240_000);
+  const read = (path) => new Uint8Array(fs.readFileSync(path));
+  const pack = async (parts, files) => {
+    const { bytes, problems } = await writeOneContainer({ format: 'one', version: '0.1', title: 'Media', parts }, files);
+    expect(problems.filter((problem) => problem.level === 'error')).toEqual([]);
+    return bytes;
+  };
+  const zarrFolder = 'viewer/examples/volumes/volume/drill-core/core.ome.zarr';
+  const zarrFiles = {};
+  const walk = (folder) => fs.readdirSync(folder, { withFileTypes: true }).forEach((entry) => {
+    const path = `${folder}/${entry.name}`;
+    if (entry.isDirectory()) walk(path);
+    else zarrFiles[`volume/core.ome.zarr/${path.slice(zarrFolder.length + 1)}`] = read(path);
+  });
+  walk(zarrFolder);
+  const containers = {
+    nrrd: await pack([{ id: 'ct', kind: 'volume', path: 'volume/amphora-ct.nrrd' }], { 'volume/amphora-ct.nrrd': read('viewer/examples/volumes/amphora-ct.nrrd') }),
+    zarr: await pack([{ id: 'core', kind: 'volume', path: 'volume/core.ome.zarr/.zattrs' }], zarrFiles),
+    images: await pack([
+      { id: 'page', kind: 'image', path: 'image/manuscript.jpg', label: 'Manuscript' },
+      { id: 'stone', kind: 'image', path: 'image/inscription.png', role: 'primary' },
+    ], { 'image/manuscript.jpg': read('viewer/examples/images/manuscript.jpg'), 'image/inscription.png': read('viewer/examples/images/inscription.png') }),
+    audio: await pack([{ id: 'shofar', kind: 'audio', path: 'audio/shofar.ogg' }], { 'audio/shofar.ogg': read('viewer/examples/audio/shofar.ogg') }),
+  };
+  // Packed files get their media types.
+  const opened = await openOneContainer(bufferSource(containers.audio));
+  expect(opened.manifest.files['audio/shofar.ogg'].mediaType).toBe('audio/ogg');
+
+  await page.route('**/examples/media-*.one4d', (route) => {
+    const name = /media-(\w+)\.one4d/.exec(route.request().url())[1];
+    return route.fulfill({ status: 200, body: Buffer.from(containers[name]) });
+  });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  const open = async (name, ready) => {
+    await page.goto(`/?e2eModel=%2Fexamples%2Fmedia-${name}.one4d&ui=classic`);
+    await page.waitForFunction(ready, null, { timeout: 90_000 });
+  };
+
+  await open('nrrd', () => window.viewer?.fullModelLoaded === true && window.Viewer.isVolumeActive?.());
+  expect(await page.evaluate(() => window.Viewer.volumeState.mesh.userData.volume != null)).toBe(true);
+
+  await open('zarr', () => window.viewer?.fullModelLoaded === true && window.Viewer.isVolumeActive?.());
+  // Its multiscale source reads the container, not a server.
+  expect(await page.evaluate(() => [window.Viewer.getModelKind(), window.Viewer.volumeState.mesh.userData.volume != null])).toEqual(['volume', true]);
+
+  await open('images', () => window.viewer?.fullModelLoaded === true && window.Viewer.imageState?.api);
+  const image = await shownImage(page);
+  // The primary part first, the other in the set.
+  expect(image).toMatchObject({ index: 0, count: 2 });
+  expect(image.info.name).toBe('inscription.png');
+
+  await open('audio', () => window.viewer?.fullModelLoaded === true && window.Viewer.audioState?.player);
+});
+
+// 4D as a vertex animation texture (a mesh part's `deformation`): the same
+// mesh at two years, its vertices moved between them as the timeline goes;
+// with no timeline in one.json, one made from the years.
+test('.one4d deformation: a mesh part reshaped by the timeline year from its vertex animation texture', async ({ page }) => {
+  test.setTimeout(120_000);
+  const box = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  // The box three times as tall: its positions' y scaled in a copy.
+  const tall = box.slice();
+  {
+    const view = new DataView(tall.buffer);
+    const jsonLength = view.getUint32(12, true);
+    const json = JSON.parse(new TextDecoder().decode(tall.subarray(20, 20 + jsonLength)));
+    const binStart = 20 + jsonLength + 8;
+    json.meshes.forEach((mesh) => mesh.primitives.forEach((primitive) => {
+      const accessor = json.accessors[primitive.attributes.POSITION];
+      const bufferView = json.bufferViews[accessor.bufferView];
+      const start = binStart + (bufferView.byteOffset || 0) + (accessor.byteOffset || 0);
+      for (let i = 0; i < accessor.count; i += 1) {
+        const at = start + i * (bufferView.byteStride || 12) + 4;
+        view.setFloat32(at, view.getFloat32(at, true) * 3, true);
+      }
+    }));
+  }
+  const built = buildDeformation([{ year: 1900, glb: tall }, { year: 1800, glb: box }]);
+  expect(built.deformation).toMatchObject({ years: [1800, 1900], vertices: 24, min: [-1, -3, -1], max: [1, 3, 1] });
+  // Read back as written (16 bits over the bounds).
+  const back = readDeformation(built.deformation, built.png);
+  expect(Math.max(...Array.from(back.positions[1]).map((value, i) => Math.abs(value - glbPositions(tall)[i])))).toBeLessThan(1e-4);
+  expect(deformationBlend([1800, 1900], 1850)).toEqual({ from: 0, to: 1, t: 0.5 });
+
+  const manifest = {
+    format: 'one',
+    version: '0.1',
+    parts: [{ id: 'tower', kind: 'mesh', role: 'primary', path: 'mesh/box.glb', deformation: { path: 'mesh/tower.deformation.png', ...built.deformation } }],
+  };
+  const { bytes, problems } = await writeOneContainer(manifest, { 'mesh/box.glb': box, 'mesh/tower.deformation.png': built.png });
+  expect(problems.filter((problem) => problem.level === 'error')).toEqual([]);
+  expect(timelineForViewer(manifest).stages).toEqual([{ year: 1800, nodes: ['one-tower'] }, { year: 1900, nodes: ['one-tower'] }]);
+  const wrong = validateOneManifest({ ...manifest, parts: [{ ...manifest.parts[0], deformation: { ...manifest.parts[0].deformation, years: [1900, 1800] } }] }, new Set(['mesh/box.glb', 'mesh/tower.deformation.png']))
+    .filter((problem) => problem.level === 'error').map((problem) => problem.message);
+  expect(wrong).toEqual(['part "tower": deformation.years must be increasing numbers']);
+
+  await page.route('**/examples/tower.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes) }));
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Ftower.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.hasTimeline?.() && window.Viewer.applyOneDeformation, null, { timeout: 60_000 });
+  const height = () => page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((child) => {
+      if (!mesh && child.isMesh && !child.userData?.isCertaintyOverlay) {
+        let node = child;
+        while (node && !node.userData?.onePart) node = node.parent;
+        if (node?.userData.onePart.id === 'tower') mesh = child;
+      }
+    });
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox;
+    return Math.round((box.max.y - box.min.y) * 100) / 100;
+  });
+  const goTo = (year) => page.evaluate((value) => window.Viewer.setTimelineYear(value, { immediate: true }), year);
+  await goTo(1800);
+  await expect.poll(height).toBe(2);
+  await goTo(1900);
+  await expect.poll(height).toBe(6);
+  await goTo(1850);
+  await expect.poll(height).toBe(4);
+});
+
+// Several Scenes in a .one4d's scene manifest: a picker; each shows the
+// parts it paints. `compare.model`: another .one4d compared with this one.
+test('.one4d scenes and compare.model: a scene picker showing each scene\'s parts, another model compared', async ({ page }) => {
+  test.setTimeout(150_000);
+  const box = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  const preview = new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda-progressive.preview.glb'));
+  const sceneItem = (n, part) => ({
+    id: `https://example.org/one/s${n}`,
+    type: 'Scene',
+    label: { en: [n === 1 ? 'Outside' : 'Inside'] },
+    items: [{
+      id: `https://example.org/one/s${n}/page`,
+      type: 'AnnotationPage',
+      items: [{
+        id: `https://example.org/one/s${n}/model`,
+        type: 'Annotation',
+        motivation: ['painting'],
+        body: { id: `./mesh/${part}.glb`, type: 'Model', format: 'model/gltf-binary' },
+        target: { id: `https://example.org/one/s${n}`, type: 'Scene' },
+      }],
+    }],
+  });
+  const scene = {
+    '@context': 'http://iiif.io/api/presentation/4/context.json',
+    id: 'https://example.org/one/manifest',
+    type: 'Manifest',
+    label: { en: ['Two scenes'] },
+    items: [sceneItem(1, 'outside'), sceneItem(2, 'inside')],
+    AIM3DViewer: { version: AIM3D_MANIFEST_VERSION },
+  };
+  expect(validateAIM3DManifest(scene).valid).toBe(true);
+  const other = await writeOneContainer({ format: 'one', version: '0.1', title: 'Pagoda', parts: [{ id: 'pagoda', kind: 'mesh', path: 'mesh/pagoda.glb' }] }, { 'mesh/pagoda.glb': preview });
+  const { bytes, problems } = await writeOneContainer({
+    format: 'one',
+    version: '0.1',
+    title: 'Box',
+    scene: 'meta/scene.json',
+    parts: [
+      { id: 'outside', kind: 'mesh', role: 'primary', path: 'mesh/outside.glb' },
+      { id: 'inside', kind: 'mesh', path: 'mesh/inside.glb', transform: [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1] },
+    ],
+  }, { 'mesh/outside.glb': box, 'mesh/inside.glb': box, 'meta/scene.json': new TextEncoder().encode(JSON.stringify(scene)) });
+  expect(problems.filter((problem) => problem.level === 'error')).toEqual([]);
+  // The same file, now compared with another .one4d inside it.
+  const compared = await writeOneContainer({
+    format: 'one',
+    version: '0.1',
+    title: 'Box',
+    parts: [{ id: 'model', kind: 'mesh', role: 'primary', path: 'mesh/box.glb' }],
+    compare: { model: 'compare/pagoda.one4d', mode: 'swipe' },
+  }, { 'mesh/box.glb': box, 'compare/pagoda.one4d': other.bytes });
+  await page.route('**/examples/scenes.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes) }));
+  await page.route('**/examples/compared.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(compared.bytes) }));
+  await page.addInitScript(() => { window.__E2E__ = true; });
+
+  await page.goto('/?e2eModel=%2Fexamples%2Fscenes.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.getOneScenes?.().length === 2, null, { timeout: 60_000 });
+  const shown = () => page.evaluate(() => {
+    const out = {};
+    window.viewer.scene.traverse((child) => {
+      const part = child.userData?.onePart;
+      if (part && part.level >= 0) out[part.id] = child.visible;
+    });
+    return { scene: window.Viewer.getActiveOneScene(), parts: out };
+  });
+  expect(await page.evaluate(() => window.Viewer.getOneScenes())).toEqual([
+    { index: 0, id: 'https://example.org/one/s1', label: 'Outside', parts: ['outside'] },
+    { index: 1, id: 'https://example.org/one/s2', label: 'Inside', parts: ['inside'] },
+  ]);
+  expect(await shown()).toEqual({ scene: 0, parts: { outside: true, inside: false } });
+  const picker = page.locator('#viewerOneScenes');
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('.viewer-variants_item.is-active')).toHaveText('Outside');
+  await picker.locator('.viewer-variants_item', { hasText: 'Inside' }).click();
+  expect(await shown()).toEqual({ scene: 1, parts: { outside: false, inside: true } });
+  await expect(picker.locator('.viewer-variants_item.is-active')).toHaveText('Inside');
+
+  // compare.model: the other file as a variant, compared at once.
+  await page.goto('/?e2eModel=%2Fexamples%2Fcompared.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.isComparing?.(), null, { timeout: 60_000 });
+  const state = await page.evaluate(() => {
+    const variants = window.Viewer.getVariantsForExport();
+    const holder = window.viewer.scene.getObjectByName(`one-${variants.items[1].id}`);
+    let meshes = 0;
+    holder?.traverse((child) => { if (child.isMesh) meshes += 1; });
+    return { items: variants.items.map((item) => [item.label, item.nodes]), meshes, mode: window.Viewer.compareState?.mode };
+  });
+  expect(state).toMatchObject({ items: [['Box', ['one-model']], ['Pagoda', ['one-pagoda']]], mode: 'swipe' });
+  expect(state.meshes).toBeGreaterThan(0);
+});
+
+// The examples of what a .one4d holds besides a model
+// (scripts/build-one-features.mjs), opened from their manifests.
+test('The One examples: signed features file, the stele survey comparison, the amphora volume', async ({ page }) => {
+  test.setTimeout(240_000);
+  const features = await openOneContainer(bufferSource(new Uint8Array(fs.readFileSync('viewer/examples/pagoda/Pagoda_Features.one4d'))));
+  const key = JSON.parse(fs.readFileSync('viewer/examples/pagoda/Pagoda_Features.pub.jwk', 'utf8'));
+  const { verifyManifestSignature } = await import('../viewer/one/one-signature.js');
+  expect(await verifyManifestSignature(features.manifest, { trustedKeys: { [key.kid]: 'ExPlora4D' } })).toMatchObject({ status: 'valid', trusted: 'ExPlora4D' });
+
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  const open = (name) => page.evaluate(async (file) => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.setupManifesto(`./manifests/${file}`, 'url');
+  }, name);
+
+  await open('pagoda-aim3d-local-one-features.json');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.getOneScenes?.().length === 2 && window.Viewer.applyOneDeformation, null, { timeout: 120_000 });
+  expect(await page.evaluate(() => window.Viewer.getOneSignature())).toMatchObject({ status: 'valid', signer: { name: 'ExPlora4D examples' } });
+  // The stele leans with the timeline: its top further forward today.
+  const steleTop = () => page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((child) => {
+      let node = child;
+      while (node && !node.userData?.onePart) node = node.parent;
+      if (!mesh && child.isMesh && node?.userData.onePart.id === 'stele' && !child.userData?.isCertaintyOverlay) mesh = child;
+    });
+    mesh.geometry.computeBoundingBox();
+    return Math.round(mesh.geometry.boundingBox.max.z * 100) / 100;
+  });
+  await page.evaluate(() => window.Viewer.setTimelineYear(1615, { immediate: true }));
+  await expect.poll(steleTop).toBe(0.15);
+  await page.evaluate(() => window.Viewer.setTimelineYear(2025, { immediate: true }));
+  await expect.poll(steleTop).toBeGreaterThan(0.4);
+  // Its certainty by area; the second scene shows the stele alone.
+  await page.evaluate(() => window.Viewer.setCertaintyView(true));
+  await expect.poll(() => page.evaluate(() => [...window.Viewer.certaintyOverlays.values()].some((overlay) => overlay.material.map))).toBe(true);
+  await page.locator('#viewerOneScenes .viewer-variants_item').nth(1).click();
+  expect(await page.evaluate(() => window.Viewer.getActiveOneScene())).toBe(1);
+  expect(await page.evaluate(() => window.viewer.scene.getObjectByName('one-pagoda')?.visible)).toBe(false);
+
+  await open('pagoda-aim3d-local-one-compare.json');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.isComparing?.(), null, { timeout: 60_000 });
+  expect(await page.evaluate(() => window.Viewer.getVariantsForExport().items.map((item) => item.label))).toEqual(['Survey of 2025', 'Survey of 2019']);
+
+  await open('volumes-aim3d-amphora-one.json');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true && window.Viewer.isVolumeActive?.(), null, { timeout: 60_000 });
+});
+
+// A part's per-surface certainty (`certaintyMask`): an image in its UV
+// space, red the value on the scale, alpha 0 where nothing is assessed
+// (the part's own level shows there). Painted through the mask; filtering
+// the legend clears that level's pixels.
+test('.one4d certainty masks: a part painted per surface, levels from its mask in the legend', async ({ page }) => {
+  test.setTimeout(120_000);
+  const box = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  // 4×4: left half A (10), right half C (2); the top row not assessed.
+  const raw = Buffer.alloc(4 * 4 * 4);
+  for (let y = 0; y < 4; y += 1) for (let x = 0; x < 4; x += 1) {
+    const i = (y * 4 + x) * 4;
+    raw[i] = x < 2 ? 10 : 2;
+    raw[i + 3] = y === 0 ? 0 : 255;
+  }
+  const png = new Uint8Array(await sharp(raw, { raw: { width: 4, height: 4, channels: 4 } }).png().toBuffer());
+  const manifest = {
+    format: 'one',
+    version: '0.1',
+    parts: [{ id: 'model', kind: 'mesh', role: 'primary', path: 'mesh/box.glb', certainty: 'B', certaintyMask: 'certainty/box.png' }],
+    certainty: { levels: [
+      { value: 10, code: 'A', color: '#2e7d32' },
+      { value: 6, code: 'B', color: '#f9a825' },
+      { value: 2, code: 'C', color: '#c62828' },
+    ] },
+  };
+  const { bytes, problems } = await writeOneContainer(manifest, { 'mesh/box.glb': box, 'certainty/box.png': png });
+  expect(problems.filter((problem) => problem.level === 'error')).toEqual([]);
+  // A mask not in the container is an error.
+  const missing = validateOneManifest({ ...manifest, parts: [{ ...manifest.parts[0], certaintyMask: 'certainty/none.png' }] }, new Set(['mesh/box.glb']))
+    .filter((problem) => problem.level === 'error').map((problem) => problem.message);
+  expect(missing).toEqual(['part "model": certaintyMask certainty/none.png is not in the container']);
+
+  await page.route('**/examples/masked.one4d', (route) => route.fulfill({ status: 200, body: Buffer.from(bytes) }));
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  await page.goto('/?e2eModel=%2Fexamples%2Fmasked.one4d&ui=classic');
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+
+  const painted = () => page.evaluate(() => {
+    const overlays = [...(window.Viewer.certaintyOverlays?.values() || [])];
+    const map = overlays[0]?.material.map;
+    const hex = (i) => (map ? `#${[0, 1, 2].map((c) => map.image.data[i * 4 + c].toString(16).padStart(2, '0')).join('')}` : null);
+    const alpha = (i) => (map ? map.image.data[i * 4 + 3] : null);
+    const counts = {};
+    document.querySelectorAll('.certainty-legend__row[data-code]').forEach((row) => {
+      counts[row.dataset.code] = Number(row.querySelector('.certainty-legend__count')?.textContent);
+    });
+    // Pixels: top left (not assessed), second row left (A) and right (C).
+    return { overlays: overlays.length, mapped: !!map, top: hex(0), left: hex(4), right: hex(7), rightAlpha: alpha(7), counts };
+  });
+  await page.evaluate(() => window.Viewer.setCertaintyView(true));
+  await expect.poll(async () => (await painted()).mapped, { timeout: 30_000 }).toBe(true);
+  const shown = await painted();
+  expect(shown).toMatchObject({ top: '#f9a825', left: '#2e7d32', right: '#c62828', rightAlpha: 255 });
+  expect(shown.overlays).toBeGreaterThan(0);
+  // The legend counts the levels the mask holds as well as the part's own.
+  expect(shown.counts).toEqual({ A: 1, B: 1, C: 1 });
+
+  // Only A shown: the C pixels and the part's own level clear.
+  await page.evaluate(() => window.Viewer.setCertaintyFilter(['A']));
+  await page.evaluate(() => window.Viewer.applyCertaintyView());
+  expect(await painted()).toMatchObject({ mapped: true, left: '#2e7d32', rightAlpha: 0 });
+  expect((await painted()).top).toBe('#000000');
+});
+
+test('.one4d signatures: signed by a key, checked when opened and as each file is read; a change after signing shown', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { generateSigningKey, verifyManifestSignature, canonicalJSON } = await import('../viewer/one/one-signature.js');
+  // JCS: keys sorted at every depth, no spaces.
+  expect(canonicalJSON({ b: [1, { d: 'x', c: 2.5 }], a: null })).toBe('{"a":null,"b":[1,{"c":2.5,"d":"x"}]}');
+  const key = await generateSigningKey();
+  const glb = new Uint8Array(fs.readFileSync('viewer/examples/box.glb'));
+  const manifest = { format: 'one', version: '0.1', title: 'Signed box', parts: [{ id: 'box', kind: 'mesh', role: 'primary', path: 'mesh/box.glb' }] };
+  const { bytes, manifest: written } = await writeOneContainer(manifest, { 'mesh/box.glb': glb }, { sign: { privateKey: key.privateKey, signer: { name: 'Test lab' } } });
+  expect(written.signature).toMatchObject({ algorithm: 'ES256', keyId: key.keyId, signer: { name: 'Test lab' } });
+  expect(written.signature.publicKey.d).toBeUndefined();
+  // Read back: valid, and a key the reader knows is named.
+  const one = await openOneContainer(bufferSource(bytes));
+  expect(await verifyManifestSignature(one.manifest, { trustedKeys: { [key.keyId]: 'The lab' } })).toMatchObject({ status: 'valid', trusted: 'The lab' });
+  // Where files lie is not signed (the writer settles it after signing); what they are is.
+  const moved = structuredClone(one.manifest);
+  moved.files['mesh/box.glb'].offset += 64;
+  expect((await verifyManifestSignature(moved)).status).toBe('valid');
+  const renamed = structuredClone(one.manifest);
+  renamed.files['mesh/box.glb'].sha256 = '0'.repeat(64);
+  expect((await verifyManifestSignature(renamed)).status).toBe('invalid');
+  // Written again without a key: unsigned, not wrongly signed.
+  expect((await writeOneContainer(one.manifest, { 'mesh/box.glb': glb })).manifest.signature).toBeUndefined();
+
+  // The model's bytes changed in the file (one.json as signed): found as the part is read.
+  const glbAt = one.manifest.files['mesh/box.glb'].offset;
+  const stored = await writeOneContainer(manifest, { 'mesh/box.glb': glb }, { sign: { privateKey: key.privateKey, signer: { name: 'Test lab' } } });
+  const tampered = Buffer.from(stored.bytes);
+  const at = stored.manifest.files['mesh/box.glb'].offset;
+  expect(stored.manifest.files['mesh/box.glb'].compression).toBeUndefined();
+  tampered[at + glb.byteLength - 1] ^= 0x20;
+  // one.json changed (the same length): the signature no longer holds.
+  const retitled = Buffer.from(bytes);
+  const title = retitled.indexOf('Signed box');
+  retitled.write('Signed bax', title);
+  expect(glbAt).toBeGreaterThan(0);
+
+  const files = { 'signed.one4d': Buffer.from(bytes), 'tampered.one4d': tampered, 'retitled.one4d': retitled };
+  await page.route('**/examples/*.one4d', (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').pop();
+    return files[name] ? route.fulfill({ status: 200, body: files[name] }) : route.continue();
+  });
+  await page.addInitScript(() => { window.__E2E__ = true; });
+  // oneCache=0: each file's own bytes read, not those of the same part
+  // stored by the browser for an earlier file (kept by their SHA-256, the
+  // signed bytes stand in for the changed ones).
+  const open = async (name) => {
+    await page.goto(`/?e2eModel=%2Fexamples%2F${name}&ui=classic&oneCache=0`);
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 90_000 });
+    await expect.poll(() => page.evaluate(() => window.Viewer.getOneSignature()?.status ?? null), { timeout: 10_000 }).not.toBeNull();
+  };
+  await open('signed.one4d');
+  expect(await page.evaluate(() => window.Viewer.getOneSignature())).toMatchObject({ status: 'valid', keyId: key.keyId, signer: { name: 'Test lab' }, trusted: false, changed: [] });
+  await expect(page.locator('#viewerNoticeContainer')).toContainText('Signed by Test lab');
+
+  await open('tampered.one4d');
+  await expect.poll(() => page.evaluate(() => window.Viewer.getOneSignature().status)).toBe('changed');
+  expect(await page.evaluate(() => window.Viewer.getOneSignature().changed)).toEqual(['mesh/box.glb']);
+  await expect(page.locator('#viewerNoticeContainer')).toContainText('mesh/box.glb is not as it was signed');
+
+  await open('retitled.one4d');
+  expect(await page.evaluate(() => window.Viewer.getOneSignature().status)).toBe('invalid');
+  await expect(page.locator('#viewerNoticeContainer')).toContainText('was changed after Test lab signed it');
 });
 
 test('.one4d ZIP64 (version 0.2): written past what 32 bits hold, read from its central directory and by one.json, shown', async ({ page }) => {

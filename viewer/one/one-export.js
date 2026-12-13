@@ -274,6 +274,11 @@ export async function prepareOneExport(Viewer) {
   // file was read, placed by its `transform` (editor/variant-place.js).
   // Parts added beside the model (`part`): `mesh/<id>.glb`, in no variant.
   for (const added of Viewer.getAddedVariantParts?.() || []) {
+    // Another .one4d of several parts: not kept (its own file is).
+    if (!added.data) {
+      problems.push(`${added.label || added.id}: another .one4d of several parts, not saved in this file`);
+      continue;
+    }
     const stem = `mesh/${added.part ? "" : "variant-"}${safeName(added.id)}`;
     const ext = /\.gltf$/i.test(added.fileName) ? "gltf" : "glb";
     let path = `${stem}.${ext}`;

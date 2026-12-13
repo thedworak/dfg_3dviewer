@@ -156,8 +156,9 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | `parts` | What is drawn, see below. At least one. |
 | `timeline` | The time axis (4D), see below. |
 | `variants` | Reconstruction variants: alternative hypotheses, each a set of parts, see below. |
-| `compare` | Optional: the comparison opened at first (the same object as `AIM3DViewer.compare`: `mode` `swipe` or `split`, `left` and `right` sides `{ "variant": id }` or `{ "year": n }`). |
+| `compare` | Optional: the comparison opened at first (the same object as `AIM3DViewer.compare`: `mode` `swipe` or `split`, `left` and `right` sides `{ "variant": id }` or `{ "year": n }`), or with another model (`model`, see *Reconstruction variants*). |
 | `certainty` | The Level of Certainty scale (the same object as `AIM3DViewer.certainty`). |
+| `signature` | Optional: the container signed - who made it, and that it was not changed since (see *Signatures*). |
 | `files` | Written by the packer: each file's `size`, `sha256`, `mediaType`, and where its data lies: `offset` (from the start of the file), `length` and `compression: "deflate"` when deflated. |
 
 ### Parts
@@ -165,11 +166,13 @@ orders the entries itself (`containerOrder` in `one-container.js`):
 | Field | Meaning |
 |---|---|
 | `id` | Unique in the file. The viewer names the part's root node `one-<id>`. |
-| `kind` | `mesh` (glTF/GLB), `points` (LAS/LAZ, or a Potree 2 cloud: its `metadata.json`), `splats` (SPZ, PLY, SPLAT, KSPLAT, SOG), `tiles` (a 3D Tiles tileset: its `tileset.json`). Reserved: `image`, `audio`, `data`. A reader skips kinds it does not know. |
+| `kind` | `mesh` (glTF/GLB), `points` (LAS/LAZ, or a Potree 2 cloud: its `metadata.json`), `splats` (SPZ, PLY, SPLAT, KSPLAT, SOG), `tiles` (a 3D Tiles tileset: its `tileset.json`). `volume`, `image`, `audio` (see *Volumes, images and sounds*). Reserved: `data`. A reader skips kinds it does not know. |
 | `role` | `primary`: the part shown first and named in the order of the entries. |
 | `path` or `lods` | One file, or the levels of detail from the **coarsest to the finest**. A level is a path or `{ path, triangles?, points?, geometricError?, screenSize? }` (see *Levels of detail*). |
 | `label` | A readable name. |
 | `certainty` | The part's level on the certainty scale (its `code`, or a number). |
+| `certaintyMask` | Optional image in the container: the part's certainty per surface (see *Level of Certainty*). |
+| `deformation` | Optional: the part's shape over time, a vertex animation texture (see *Shape over time*). |
 | `transform` | Optional 4×4 column-major matrix placing the part in the file's space. |
 | `bounds` | Optional `{ "min": [x, y, z], "max": [x, y, z] }`: the part's whole extent at its finest level, in its own space (before `transform`). A coarse level is smaller; the viewer places the model by this, so it stands where its finest level (or the GLB it was made from) would. `one-refine.mjs` writes it. |
 | `hidden` | `true`: kept in the file, not shown at first. |
@@ -490,10 +493,35 @@ glTF nodes. The viewer turns them into the node names `one-<id>` and draws
 the time axis with its usual fading between stages. Stages may still name
 nodes inside a part's glTF (`nodes`).
 
-Planned: changes over time stored as vertex animation textures (vertex
-positions per stage, as image rows; 16-bit PNG, EXR or KTX2), so a
-deforming object (a crack widening, a wall leaning) needs one mesh and a
-texture, not a mesh per stage.
+### Shape over time (vertex animation)
+
+A deforming object (a crack widening, a wall leaning, a roof sagging)
+needs one mesh and a texture, not a mesh per stage. A mesh part's
+`deformation` names a **vertex animation texture**: a 16-bit RGB PNG
+holding the position of every vertex at each of `years`.
+
+```json
+{ "id": "wall", "kind": "mesh", "path": "mesh/wall.glb",
+  "deformation": { "path": "mesh/wall.deformation.png", "years": [1615, 1890, 2020],
+                   "vertices": 18234, "min": [-4.1, 0, -0.6], "max": [4.1, 7.9, 0.9] } }
+```
+
+- **Layout.** Each year takes `rows = ceil(vertices / width)` rows, in
+  the order of `years` (increasing); vertex *v* of year *k* is the pixel
+  (*v* mod width, *k* · rows + ⌊*v* / width⌋). Red, green and blue are its
+  x, y and z in the mesh's own space, 0–65535 over `min`..`max`.
+- **Vertices.** Those of the level's meshes in node order (depth first,
+  a node's primitives before its children), each primitive's in order: as
+  in the GLB. Only a level with exactly `vertices` vertices is moved (the
+  finest; a coarser one keeps its shape).
+- **In the viewer.** The vertices follow the timeline's year, between the
+  two years around it; the normals are computed again. Without a
+  `timeline` in `one.json`, one is made: a stage at each year, the part in
+  all of them.
+- **Making it.** `one-pack.mjs pack --mesh wall.glb --stage 1615=wall-1615.glb
+  --stage 1890=wall-1890.glb ...` (`viewer/one/one-deformation.js`): GLBs of
+  the same mesh (the same vertices, in the same order, not compressed) at
+  each year.
 
 ### Reconstruction variants
 
@@ -571,6 +599,30 @@ part (`mesh/variant-<id>.glb`) with its placement as the part's
 `transform`, and the item names that part, so the file opens with both
 hypotheses where they were put.
 
+**Comparing with another model.** A whole other `.one4d` (another
+reconstruction, another survey of the same object) is compared with the
+file's own parts by `compare.model`: a file of the container, or an
+address relative to the `.one4d`. It is opened as a variant beside the
+file's parts (`label`, else its title; `originalLabel`, else this file's
+title, names the file's own variant) and the comparison opens at once
+(`mode`: `split` by default, or `swipe`). Its mesh parts are read at their
+finest GLB level, each in its place. *Add variant from a file…* takes a
+`.one4d` the same way; *Save as .one4d* keeps it as a part when it is one
+part, and leaves it out (with a notice) when it is several.
+
+```json
+"compare": { "model": "compare/survey-2019.one4d", "label": "Survey 2019", "mode": "swipe" }
+```
+
+### Several scenes
+
+A scene manifest with several Scenes (IIIF Presentation 4: views of the
+outside and the inside, of the building and of a find in it) gets a
+**scene picker** in the viewer. Each Scene shows the parts it paints - a
+painting annotation whose body names a part's file (`./mesh/inside.glb`)
+- and its own annotations; parts no Scene paints are always shown. The
+manifest's `AIM3DViewer` settings are shared by all of them.
+
 ### Level of Certainty
 
 `certainty` is the scale; a part's `certainty` is its level (the level's
@@ -578,8 +630,70 @@ hypotheses where they were put.
 part in its level's colour, a variant with a `certainty` in its own, and
 the scene manifest's assessed annotations over them (the most specific
 wins). Meshes are painted; point clouds and splats keep their colours.
-Planned: per-surface certainty as a texture mask (which areas were
-measured, which were reconstructed).
+
+A mesh part can say more per surface with `certaintyMask`: an image in the
+container (PNG, 8-bit RGBA), in the part's texture coordinates as glTF lays
+them out (the first row at v = 0, no flip). Its red channel is the value on
+the scale, read as the scale is (the first level, from the highest, whose
+value is not above it); alpha 0 marks a place not assessed, where the
+part's own `certainty` shows (or *not assessed*). Green and blue are free,
+for example to keep the same image readable to people. An annotation's
+assessment still wins over the mask; meshes without texture coordinates
+keep the part's level. The legend counts the levels the mask holds once
+for the part, and filtering it clears those pixels.
+
+```json
+{ "id": "facade", "kind": "mesh", "path": "mesh/facade.glb",
+  "certainty": "B", "certaintyMask": "certainty/facade.png" }
+```
+
+## Signatures
+
+A container can be signed: `one.json`'s `signature` says who made the
+file, and lets a reader tell that nothing in it changed since
+(`viewer/one/one-signature.js`).
+
+```json
+"signature": {
+  "algorithm": "ES256",
+  "publicKey": { "kty": "EC", "crv": "P-256", "x": "…", "y": "…" },
+  "keyId": "wH28GLsIaX25y0tDGOB41lfqyRwVFfgNrQYFtSKK_Vw",
+  "signer": { "name": "Example lab", "url": "https://example.org" },
+  "signed": "2026-12-13T10:00:00Z",
+  "value": "…"
+}
+```
+
+- **What is signed**: `one.json` in canonical form (RFC 8785, JCS: keys
+  sorted, no spaces), without the signature's `value`, and with each entry
+  of `files` only as its `size`, `sha256` and `mediaType`. Every file is
+  covered by its hash. Where a file lies in the archive (`offset`,
+  `length`, `compression`) is not signed: the writer settles that after
+  signing, and the same files packed again keep their signature. The
+  signer and the time are signed too.
+- **The algorithm** is ECDSA on P-256 with SHA-256 (`ES256`, as in JOSE):
+  Web Crypto has it in every browser and in Node, without a library.
+  `value` is the 64 bytes of r and s, in base64url.
+- **The key is in the file**. A valid signature says the file is as the
+  holder of that key made it. Whose key it is, the reader knows from
+  elsewhere: `keyId` (the key's RFC 7638 thumbprint) can be published on
+  the signer's page, and the viewer's `viewer.one.trustedKeys`
+  (`{ "<keyId>": "Name" }` in viewer-settings.json) names the keys the
+  deployment knows.
+- **Reading**: the viewer checks the signature when it opens the file
+  (`one.json` alone), then checks every file it reads against its signed
+  hash. It shows *Signed by …* (or the known name for a trusted key);
+  a manifest changed after signing gives *the signature does not hold*,
+  and a file changed after signing gives *… is not as it was signed*.
+  `Viewer.getOneSignature()` returns the state.
+- **Writing**: `one-pack.mjs keygen -o key.jwk` makes a key pair
+  (`key.jwk` is private, `key.pub.jwk` public with its keyId).
+  `pack … --sign key.jwk --signer "Name"` signs a new container;
+  `sign model.one4d --sign key.jwk -o signed.one4d` signs one that
+  exists. `verify model.one4d --trust key.pub.jwk` fails unless the file
+  is signed by that key. A container written again without a key (the
+  viewer's *Save as .one4d*) is unsigned: the old signature would not
+  hold for it.
 
 ## Reading a file over the network
 
@@ -688,6 +802,33 @@ or another splat format, is read whole.
 
 ```json
 "parts": [{ "id": "capture", "kind": "splats", "role": "primary", "path": "splats/capture.rad", "lighting": "splats/capture.rad.light" }]
+```
+
+## Volumes, images and sounds
+
+A part of kind `volume` (a CT or microscopy stack: NRRD, NIfTI, MetaImage,
+MRC, TIFF, LIF, LSM, DICOM, an OME-Zarr), `image` (a 2D image: PNG, JPEG,
+WebP, AVIF, GIF, BMP) or `audio` (WAV, MP3, Ogg, Opus, FLAC, M4A) is the
+main content of a file without 3D parts: the viewer opens it as it would
+open that file on its own, with the same tools (the volume window, the
+image window with its histogram, the sound with its spectrogram), read
+from the container. With 3D parts shown, such parts are kept but not
+opened: sounds and photos beside a model belong to the `scene`.
+
+- A volume of several files keeps them in the folder of its `path`: a
+  MetaImage or NRRD header and its data file, the other files of a DICOM
+  series, the other slices of a TIFF or image stack.
+- An OME-Zarr is a folder too; its `path` names its `.zattrs`
+  (`volume/core.ome.zarr/.zattrs`). Its chunks are read one by one from the
+  container, only those the view needs, as from a server.
+- Several `image` parts are one set, the primary one shown first.
+- `one-pack.mjs pack --volume scan.nrrd`, `--image photo.jpg` (repeated:
+  a set), `--audio bell.ogg`.
+
+```json
+"parts": [
+  { "id": "ct", "kind": "volume", "role": "primary", "path": "volume/amphora.nrrd", "label": "Amphora, CT" }
+]
 ```
 
 ## Tiles and Potree clouds
@@ -832,7 +973,6 @@ script asks for it with a `HEAD`.
 
 ## What this version does not do yet
 
-- Signatures (a signed container).
 - A part over 2 GB is held whole in memory by the writer, and a browser
   holds the whole container while it writes it: a container over 4 GB is
   made with `one-pack.mjs` (it writes the file piece by piece) from parts
@@ -893,6 +1033,29 @@ by side in a split view, the certainty scale for its codes. Logo files:
 A point cloud part keeps the file's coordinates: the viewer's LAS reader
 centres a cloud on itself, and the `.one4d` loader puts it back where the
 file says.
+
+## The examples of what else a file holds
+
+`node scripts/build-one-features.mjs` builds three small files, each
+opened from its manifest in the example list:
+
+- `viewer/examples/pagoda/Pagoda_Features.one4d` (3.1 MB,
+  `pagoda-aim3d-local-one-features.json`): the pagoda and a stone stele
+  in front of it (an invented story), **signed** (the public key beside it,
+  `Pagoda_Features.pub.jwk`; the key is made at each build). The stele
+  **leans** from 1615 to today (`deformation`; the timeline opens at
+  2025), its surface is **assessed by area** (`certaintyMask`: the
+  surveyed shaft A, the top put back after a photograph C, a weathered
+  edge not assessed), and the scene manifest has **two Scenes**: the
+  pagoda with the stele, and the stele alone, close up, with its own
+  camera and annotation.
+- `viewer/examples/pagoda/Stele_Compare.one4d` (15 KB,
+  `pagoda-aim3d-local-one-compare.json`): the stele as surveyed in 2025,
+  **compared** with the survey of 2019, a `.one4d` inside it
+  (`compare.model`), split by a divider.
+- `viewer/examples/volumes/Amphora_CT.one4d` (0.6 MB,
+  `volumes-aim3d-amphora-one.json`): the amphora's CT scan as a part of
+  kind **`volume`**.
 
 ## The live log
 
@@ -957,8 +1120,8 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 | Paged splats (`.rad`, read by range) | `parts[kind=splats]` | ✓ paged by Spark, by range from inside the container |
 | BIM: IFC element properties | a part's `properties` | ✓ |
 | Annotations, views, cameras, lights, materials, looks (shading, raking light, AO...), clipping, measurements, tour | `scene` | ✓ |
-| Timeline (4D) | `timeline` (stages naming parts) or the scene's `AIM3DViewer.timeline` (stages naming nodes) | ✓ |
-| Level of Certainty | `certainty` scale, parts' and variants' `certainty`, the scene's assessed annotations | ✓ parts, variants and annotations in the certainty view; per-surface masks: planned |
+| Timeline (4D) | `timeline` (stages naming parts) or the scene's `AIM3DViewer.timeline` (stages naming nodes); a part's `deformation` | ✓ parts by stage; a mesh's shape over time as a vertex animation texture |
+| Level of Certainty | `certainty` scale, parts' and variants' `certainty`, the scene's assessed annotations | ✓ parts, variants and annotations in the certainty view; per-surface masks (`certaintyMask`) |
 | Sounds in the scene, narrated annotations, room acoustics | `scene` + files in `res/` | ✓ |
 | Historical photos | `scene` + `res/` | ✓ |
 | Live data tables | `scene` + `res/` (a snapshot) | ✓ a snapshot; a live table stays a link on purpose |
@@ -966,9 +1129,9 @@ What the viewer can show or do, and where it lives in a `.one4d`.
 | Environment map (HDR) | `scene` + `res/` | ✓ |
 | Descriptive metadata, provenance, rights | `metadata`, `metadata.record` (JSON-LD), the scene's metadata | ✓ |
 | Reconstruction variants, their comparison | `variants` (items naming parts), `compare` | ✓ a variant's parts read when it is shown or compared |
-| Several scenes of one manifest, comparisons with another model | - | ✗ planned |
-| Volumes (CT, microscopy, DICOM) | reserved kind `volume` | ✗ planned: the converted volume (`.dfgvol`: a manifest and chunks read by range) fits as it is |
-| Audio files and 2D images as the main content | reserved kinds `audio`, `image` | ✗ planned |
+| Several scenes of one manifest, comparisons with another model | the `scene`'s Scenes; `compare.model` | ✓ a scene picker, each Scene's parts; another `.one4d` compared as a variant |
+| Volumes (CT, microscopy, DICOM, OME-Zarr) | `parts[kind=volume]` | ✓ opened by the viewer's own readers from the container; an OME-Zarr chunk by chunk |
+| Audio files and 2D images as the main content | `parts[kind=audio]`, `parts[kind=image]` | ✓ images as a set |
 | Thumbnails | `preview`, `views` | ✓ the preview and the model from every side (the server's set of views) |
 | Live link (a shared session) | - | not a file's matter: a session follows the file |
 

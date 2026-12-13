@@ -59,8 +59,25 @@ export function zarrRoot(url) {
   return `${root}/`;
 }
 
+// Readers of addresses not on a server (an OME-Zarr in a .one4d): by
+// their prefix, each answering a fetch with a Response (or null: fetched).
+const fetchers = new Map();
+export function setZarrFetch(prefix, fetcher) {
+  if (fetcher) fetchers.set(prefix, fetcher);
+  else fetchers.delete(prefix);
+}
+function zarrFetch(url, init) {
+  for (const [prefix, fetcher] of fetchers) {
+    if (String(url).startsWith(prefix)) {
+      const answer = fetcher(String(url), init || {});
+      if (answer) return answer;
+    }
+  }
+  return fetch(url, init);
+}
+
 async function fetchJson(url, what) {
-  const response = await fetch(url);
+  const response = await zarrFetch(url);
   if (!response.ok) throw new Error(`${what}: HTTP ${response.status}`);
   return response.json();
 }
@@ -138,7 +155,7 @@ class ZarrLevel {
     const url = this.chunkUrl(channel, coords);
     const cached = this.source.cache.get(url);
     if (cached !== undefined) return cached;
-    const response = await fetch(url, { signal });
+    const response = await zarrFetch(url, { signal });
     let values = null;
     if (response.ok) {
       let bytes = new Uint8Array(await response.arrayBuffer());
@@ -241,7 +258,7 @@ export class OmeZarrSource {
     const root = zarrRoot(url);
     const attrs = await fetchJson(`${root}.zattrs`, "OME-Zarr .zattrs").catch(async (error) => {
       // Zarr 3 keeps its attributes in zarr.json.
-      const v3 = await fetch(`${root}zarr.json`).catch(() => null);
+      const v3 = await zarrFetch(`${root}zarr.json`).catch(() => null);
       if (v3?.ok) throw new Error("OME-Zarr: Zarr version 3 (OME-NGFF 0.5) is not read yet - only version 2 (NGFF 0.4)");
       throw error;
     });

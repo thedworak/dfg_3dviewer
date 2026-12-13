@@ -18,6 +18,13 @@ import {
 // manifesto/certainty-scale.js); the scale comes from the manifest
 // (AIM3DViewer.certainty) or is the default one.
 //
+// A part of a .one4d may carry a per-surface mask (`certaintyMask`, an
+// image in its meshes' UV space: each pixel's red channel the value on the
+// scale, alpha 0 where nothing was assessed): its meshes are painted
+// through it, level by level across the surface - measured walls green,
+// a reconstructed gable red - instead of in one colour. An annotation's
+// assessment of an object still wins over the mask.
+//
 // The colours are overlays: a copy of each mesh, sharing its geometry, in a
 // see-through material (opacity from the scale, 40% by default, set from the
 // legend), so the model's own materials show through. The overlays are
@@ -215,12 +222,15 @@ export function attachCertainty(Viewer) {
       Viewer.removeCertaintyOverlays();
       if (!Viewer.certaintyView) return;
 
-      // mesh -> { color, key }, the last paint winning.
+      // mesh -> { color, key, mask }, the last paint winning; `mask`: the
+      // part's per-surface mask the mesh is painted through, its colour
+      // and key where the mask has none.
       const paints = new Map();
-      const paint = (mesh, color, key) => {
+      const paint = (mesh, color, key, { masked = true } = {}) => {
         if (!mesh.isMesh || !mesh.geometry || mesh.userData?.isCertaintyOverlay) return;
         if (Viewer.isPickingOverlayObject?.(mesh)) return;
-        paints.set(mesh, { color, key });
+        const mask = masked ? Viewer.certaintyMaskOf(mesh) : null;
+        paints.set(mesh, { color, key, mask });
       };
 
       Viewer.getCertaintyRoots().forEach((root) => {
@@ -234,27 +244,116 @@ export function attachCertainty(Viewer) {
         counts.set(level.code, (counts.get(level.code) || 0) + 1);
       });
       Viewer.getCertaintyAssessments().forEach(({ level, node }) => {
-        node.traverse((child) => paint(child, level.color, level.code));
+        node.traverse((child) => paint(child, level.color, level.code, { masked: false }));
         counts.set(level.code, (counts.get(level.code) || 0) + 1);
+      });
+      // The levels the masks hold: once per part.
+      const masks = new Set([...paints.values()].map(({ mask }) => mask).filter(Boolean));
+      masks.forEach((mask) => {
+        new Set(mask.seen.map((value) => Viewer.getCertaintyLevel(value)?.code).filter(Boolean))
+          .forEach((code) => counts.set(code, (counts.get(code) || 0) + 1));
       });
 
       const overlays = new Map();
       Viewer.certaintyOverlays = overlays;
-      paints.forEach(({ color, key }, mesh) => {
-        if (!Viewer.isCertaintyKeyShown(key)) return;
-        const overlay = Viewer.createCertaintyOverlay(mesh, color);
+      paints.forEach(({ color, key, mask }, mesh) => {
+        const texture = mask ? Viewer.certaintyMaskTexture(mask, color, key) : null;
+        if (mask && !texture) return;
+        if (!mask && !Viewer.isCertaintyKeyShown(key)) return;
+        const overlay = Viewer.createCertaintyOverlay(mesh, color, texture);
         overlays.set(mesh, overlay);
         mesh.add(overlay);
       });
       Viewer.renderCertaintyLegend(counts);
     },
 
+    // The per-surface mask of the .one4d part `mesh` belongs to, once read
+    // ({ part, width, height, values, alpha, seen }), or null. Read on
+    // first use; the view is painted again when it is in.
+    certaintyMaskOf(mesh) {
+      const one = core.oneContainer;
+      if (!one || !mesh.geometry?.attributes?.uv) return null;
+      let node = mesh;
+      while (node && !node.userData?.onePart) node = node.parent;
+      const id = node?.userData?.onePart?.id;
+      const part = id != null ? (one.manifest.parts || []).find((item) => item?.id === id) : null;
+      if (!part?.certaintyMask || !one.has(part.certaintyMask)) return null;
+      Viewer.certaintyMasks ??= new Map();
+      const cached = Viewer.certaintyMasks.get(part.certaintyMask);
+      if (cached?.one === one) return cached.mask;
+      if (!cached || cached.one !== one) {
+        const entry = { one, mask: null };
+        Viewer.certaintyMasks.set(part.certaintyMask, entry);
+        readCertaintyMask(one, part).then((mask) => {
+          entry.mask = mask;
+          if (Viewer.certaintyView && core.oneContainer === one) Viewer.applyCertaintyView();
+        }).catch((error) => console.warn(`[certainty] ${part.certaintyMask}:`, error));
+      }
+      return null;
+    },
+
+    // The mask painted: each pixel in its level's colour, where nothing is
+    // assessed `color` (the part's level, or unassessed) for `key`; pixels
+    // of levels the legend's filter leaves out are clear. null when nothing
+    // of it is shown.
+    certaintyMaskTexture(mask, color, key) {
+      const levels = Viewer.certaintyScale.levels;
+      const filterKey = Viewer.certaintyFilter ? [...Viewer.certaintyFilter].sort().join(",") : "*";
+      const cacheKey = `${color}|${key}|${filterKey}|${levels.map((level) => `${level.code}:${level.value}:${level.color}`).join(";")}`;
+      mask.textures ??= new Map();
+      if (mask.textures.has(cacheKey)) return mask.textures.get(cacheKey);
+      // A few looks kept (a filter picked and dropped again); the rest freed.
+      if (mask.textures.size >= 4) {
+        mask.textures.forEach((texture) => texture?.dispose());
+        mask.textures.clear();
+      }
+      const rgba = new Uint8Array(mask.width * mask.height * 4);
+      const fallback = new THREE.Color(color);
+      const fallbackShown = Viewer.isCertaintyKeyShown(key);
+      const byValue = new Map();
+      const colorFor = (value) => {
+        if (!byValue.has(value)) {
+          const level = Viewer.getCertaintyLevel(value);
+          byValue.set(value, level && Viewer.isCertaintyKeyShown(level.code) ? new THREE.Color(level.color) : null);
+        }
+        return byValue.get(value);
+      };
+      let shown = 0;
+      const srgb = { r: 0, g: 0, b: 0 };
+      for (let i = 0; i < mask.values.length; i += 1) {
+        const assessed = mask.alpha[i] > 0;
+        const paint = assessed ? colorFor(mask.values[i]) : fallbackShown ? fallback : null;
+        if (!paint) continue;
+        // sRGB bytes, as the texture is read.
+        paint.getRGB(srgb, THREE.SRGBColorSpace);
+        rgba[i * 4] = Math.round(srgb.r * 255);
+        rgba[i * 4 + 1] = Math.round(srgb.g * 255);
+        rgba[i * 4 + 2] = Math.round(srgb.b * 255);
+        rgba[i * 4 + 3] = 255;
+        shown += 1;
+      }
+      let texture = null;
+      if (shown) {
+        texture = new THREE.DataTexture(rgba, mask.width, mask.height, THREE.RGBAFormat);
+        // In the meshes' UV space as glTF lays it out (no flip).
+        texture.flipY = false;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = THREE.LinearFilter;
+        texture.needsUpdate = true;
+      }
+      mask.textures.set(cacheKey, texture);
+      return texture;
+    },
+
     // A see-through copy of `mesh` in `color`, drawn over it (polygon offset)
     // and never hit by a raycast.
-    createCertaintyOverlay(mesh, color) {
+    createCertaintyOverlay(mesh, color, maskTexture = null) {
       const own = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       const material = new THREE.MeshStandardMaterial({
-        color,
+        color: maskTexture ? "#ffffff" : color,
+        // Through a mask: its colours, nothing where it is clear.
+        ...(maskTexture ? { map: maskTexture, alphaTest: 0.5 } : {}),
         roughness: 0.85,
         metalness: 0,
         side: own?.side ?? THREE.FrontSide,
@@ -500,6 +599,31 @@ function certaintyLevelRange(scale, index) {
   return isTop || whole ? `${lower}–${upper}` : `${lower}–<${upper}`;
 }
 
+// A part's mask read from its container: the red channel (the value on the
+// scale) and the alpha of every pixel, and the values it holds.
+async function readCertaintyMask(one, part) {
+  const bytes = await one.readFile(part.certaintyMask);
+  const type = one.manifest.files?.[part.certaintyMask]?.mediaType || "image/png";
+  const bitmap = await createImageBitmap(new Blob([bytes], { type }), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  const count = canvas.width * canvas.height;
+  const values = new Uint8Array(count);
+  const alpha = new Uint8Array(count);
+  const seen = new Set();
+  for (let i = 0; i < count; i += 1) {
+    values[i] = data[i * 4];
+    alpha[i] = data[i * 4 + 3];
+    if (alpha[i] > 0) seen.add(values[i]);
+  }
+  return { part: part.id, width: canvas.width, height: canvas.height, values, alpha, seen: [...seen] };
+}
+
 // See-through below 1; opaque overlays write depth like any surface.
 function applyOverlayOpacity(material, opacity) {
   const transparent = opacity < 1;
@@ -507,4 +631,7 @@ function applyOverlayOpacity(material, opacity) {
   material.transparent = transparent;
   material.opacity = opacity;
   material.depthWrite = !transparent;
+  // Through a mask: its clear pixels dropped, the others kept at any
+  // opacity (the test is against the mask's alpha times the opacity).
+  if (material.map) material.alphaTest = opacity * 0.5;
 }

@@ -34,7 +34,7 @@ export const ONE_VIEWS = ["side0", "side45", "side90", "side135", "side180", "si
 const PADDING_EXTRA_ID = 0x4f4e;
 // The part kinds this version defines; others are kept and skipped.
 // tiles: a 3D Tiles tileset (its tileset.json, its tiles beside it).
-export const ONE_PART_KINDS = ["mesh", "points", "splats", "tiles", "image", "audio", "data"];
+export const ONE_PART_KINDS = ["mesh", "points", "splats", "tiles", "volume", "image", "audio", "data"];
 
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
@@ -728,6 +728,16 @@ export function validateOneManifest(manifest, entries = null) {
     if (!ONE_PART_KINDS.includes(part.kind)) warning(`${label}: kind "${part.kind}" is unknown, the part is skipped`);
     const lods = partLods(part);
     if (!lods.length) error(`${label} has neither path nor lods`);
+    if (part.certaintyMask != null && (typeof part.certaintyMask !== "string" || !exists(part.certaintyMask))) error(`${label}: certaintyMask ${part.certaintyMask} is not in the container`);
+    if (part.deformation != null) {
+      const deformation = part.deformation;
+      const triple = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+      if (typeof deformation !== "object" || typeof deformation.path !== "string" || !exists(deformation.path)) error(`${label}: deformation.path ${deformation?.path} is not in the container`);
+      else if (!Array.isArray(deformation.years) || !deformation.years.length || !deformation.years.every(Number.isFinite)
+        || deformation.years.some((year, i) => i && year <= deformation.years[i - 1])) error(`${label}: deformation.years must be increasing numbers`);
+      else if (!Number.isInteger(deformation.vertices) || deformation.vertices < 1) error(`${label}: deformation.vertices must be a positive whole number`);
+      else if (!triple(deformation.min) || !triple(deformation.max)) error(`${label}: deformation.min and max must be [x, y, z]`);
+    }
     lods.forEach((lod, index) => {
       if (!lod.path) error(`${label}: a level of detail has no path`);
       else if (!exists(lod.path)) error(`${label}: ${lod.path} is not in the container`);
@@ -796,8 +806,15 @@ export function primaryPart(manifest) {
 // get those parts' glTF node names (the root node of each part's model is
 // named one-<part id>, see the viewer's .one4d loader).
 export function timelineForViewer(manifest) {
-  const timeline = manifest?.timeline;
-  if (!timeline || typeof timeline !== "object") return null;
+  let timeline = manifest?.timeline;
+  // No timeline, parts whose shape changes over time (`deformation`): a
+  // stage at each of their years, the parts in every one.
+  if (!timeline || typeof timeline !== "object") {
+    const deformed = (manifest?.parts || []).filter((part) => Array.isArray(part?.deformation?.years) && part.deformation.years.length > 1 && part.hidden !== true);
+    if (!deformed.length) return null;
+    const years = [...new Set(deformed.flatMap((part) => part.deformation.years))].sort((a, b) => a - b);
+    timeline = { stages: years.map((year) => ({ year, parts: deformed.map((part) => part.id) })) };
+  }
   const stages = toList(timeline.stages).map((stage) => {
     const { parts, ...rest } = stage;
     const nodes = [...toList(rest.nodes), ...toList(parts).map((id) => `one-${id}`)];
@@ -969,7 +986,12 @@ export async function writeOneContainer(manifest, files, options = {}) {
 // The same, as the pieces of the file in order ({ chunks, size, manifest,
 // problems, zip64 }): what a writer of a file over what one buffer holds
 // streams to disk (scripts/one-pack.mjs).
-export async function writeOneContainerChunks(manifest, files, { date = new Date(), mediaTypes = {}, deflate = null, zip64: forceZip64 = false } = {}) {
+// `sign`: { privateKey (an EC P-256 JWK), signer, date } signs the
+// manifest (one-signature.js); a signature the manifest came with is
+// dropped - it would no longer hold for what is written.
+export async function writeOneContainerChunks(manifest, files, { date = new Date(), mediaTypes = {}, deflate = null, zip64: forceZip64 = false, sign = null } = {}) {
+  const { signature: _oldSignature, ...unsigned } = manifest || {};
+  manifest = unsigned;
   const paths = Object.keys(files).map(normalizePath);
   const byPath = Object.fromEntries(Object.entries(files).map(([path, data]) => [normalizePath(path), data]));
   const order = containerOrder(manifest, paths, (path) => gltfDependencies(path, byPath[path]));
@@ -1021,6 +1043,11 @@ export async function writeOneContainerChunks(manifest, files, { date = new Date
   const problems = validateOneManifest(finalManifest, new Set(paths));
   const errors = problems.filter((problem) => problem.level === "error");
   if (errors.length) throw new Error(`Invalid manifest:\n${errors.map((problem) => `- ${problem.message}`).join("\n")}`);
+  // Before the layout: the signature does not cover where files lie.
+  if (sign) {
+    const { signManifest } = await import("./one-signature.js");
+    finalManifest.signature = await signManifest(finalManifest, sign.privateKey, { signer: sign.signer, date: sign.date || date });
+  }
 
   // The offsets are in one.json, whose length moves them: laid out again
   // until one.json keeps its length (padded with spaces if it got shorter).
@@ -1189,6 +1216,15 @@ const MEDIA_TYPES = {
   ply: "application/octet-stream",
   ktx2: "image/ktx2",
   png: "image/png",
+  gif: "image/gif",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  nrrd: "application/octet-stream",
+  nii: "application/octet-stream",
+  dcm: "application/dicom",
+  zattrs: "application/json",
+  zgroup: "application/json",
+  zarray: "application/json",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
@@ -1199,6 +1235,9 @@ const MEDIA_TYPES = {
   mp3: "audio/mpeg",
   ogg: "audio/ogg",
   flac: "audio/flac",
+  opus: "audio/ogg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
   txt: "text/plain",
   md: "text/markdown",
 };

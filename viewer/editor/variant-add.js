@@ -6,6 +6,7 @@ import { refreshModelHierarchyAndStats } from "../metadata.js";
 import { certaintyText } from "../manifesto/certainty-scale.js";
 import { toastHelper } from "../viewer-utils.js";
 import { partSlug } from "../one/one-parts.js";
+import { isOneContainer } from "../one/one-container.js";
 import { attachVariantPlace } from "./variant-place.js";
 
 // A reconstruction variant added from a file: another model (GLB, or a
@@ -30,7 +31,7 @@ import { attachVariantPlace } from "./variant-place.js";
 // It is kept with the variants' models (`part: true`), placed the same way,
 // and saved as a part of no variant (`mesh/<id>.glb`).
 
-const ACCEPT = ".glb,.gltf";
+const ACCEPT = ".glb,.gltf,.one4d";
 // Named objects offered as what a variant replaces.
 const MAX_CANDIDATES = 80;
 const MAX_DEPTH = 6;
@@ -128,15 +129,23 @@ export function attachVariantAdd(Viewer) {
     // variants without one. Resolves to the new variant's id.
     async addVariant({
       data, fileName = "variant.glb", label = "", replaces = [], originalLabel = "", certainty = null,
-      fit = false, adjust = false, group = null, newGroup = null,
+      fit = false, adjust = false, group = null, newGroup = null, quiet = false,
     }) {
       const root = Viewer.variantModelRoot();
       if (!root) throw new Error("No model to add a variant to");
       let object;
       try {
-        object = await loadGLTFObject(data);
+        if (isOneContainer(data)) {
+          // Another .one4d: its mesh parts (one/one-viewer.js oneAsObject);
+          // its GLB kept when it is a single part, else saved without it.
+          const other = await (await import("../one/one-viewer.js")).oneAsObject(data, loadGLTFObject);
+          object = other.object;
+          data = other.glb;
+          if (!label.trim() && other.title) label = other.title;
+          if (other.glb) fileName = fileName.replace(/\.one4d$/i, ".glb");
+        } else object = await loadGLTFObject(data);
       } catch (error) {
-        toastHelper("variantAddError", "error", { reason: error.message });
+        if (!quiet) toastHelper("variantAddError", "error", { reason: error.message });
         throw error;
       }
       const name = label.trim() || fileName.replace(/\.[^.]+$/, "");
@@ -223,7 +232,7 @@ export function attachVariantAdd(Viewer) {
       refreshModelHierarchyAndStats(root);
       if (Viewer.certaintyView) Viewer.applyCertaintyView?.();
       Viewer.updateEditorToolbarState?.();
-      toastHelper("variantAdded", "success", { name });
+      if (!quiet) toastHelper("variantAdded", "success", { name });
       if (adjust) Viewer.placeVariant(id);
       return id;
     },

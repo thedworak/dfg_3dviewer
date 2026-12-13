@@ -15,6 +15,7 @@ import THREE from "../init.js";
 import { loadIfcProperties } from "../ifc-properties.js";
 import {
   blobSource,
+  bufferSource,
   gltfDependencies,
   openOneContainer,
   partLods,
@@ -30,6 +31,12 @@ import { createOneLog } from "./one-log.js";
 import { applyRefinement, isRefinementPath } from "./one-refine.js";
 import { isClustersPath } from "./one-clusters.js";
 import { containerRangeUrl } from "./one-range-url.js";
+import { checkSignedFile, verifyManifestSignature } from "./one-signature.js";
+import { core, setCore } from "../core.js";
+import { t } from "../i18n-utils.js";
+import { getViewerSideStack } from "../ui/side-stack.js";
+import { applyCamera, manifestScenes, readSceneContent, scenePlacements } from "../IIIF/presentation4.js";
+import { toastHelper } from "../viewer-utils.js";
 
 const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
@@ -120,8 +127,47 @@ export async function openOneForViewer(modelPath, file = null) {
     });
   }
   one.log = log;
+  // What a model it names (`compare.model`) is relative to.
+  one.url = absolute;
   describeContainer(one, source);
+  one.signature = checkSignature(one);
   return one;
+}
+
+// A signed container (one-signature.js): the signature checked at once
+// (one.json alone), then every file the viewer reads against its signed
+// hash; a file changed after signing turns the state to "changed".
+// viewer.one.trustedKeys ({ keyId: name }) names the keys the deployment
+// knows the holders of. Viewer.getOneSignature() gives the state.
+const shortKey = (id) => (id ? `${id.slice(0, 8)}…` : "");
+async function checkSignature(one) {
+  const result = await verifyManifestSignature(one.manifest, { trustedKeys: core.CONFIG?.viewer?.one?.trustedKeys || {} });
+  one.signatureState = { ...result, changed: [] };
+  const by = result.signer?.name || "";
+  if (result.status === "valid") {
+    one.log?.event(`Signed${by ? ` by ${by}` : ""} (key ${result.keyId}${result.trusted ? `, known: ${result.trusted === true ? "trusted" : result.trusted}` : ", not a key this viewer knows"}), ${result.signed}: one.json as signed; each file checked as it is read`);
+    toastHelper(result.trusted ? "oneSignedTrusted" : "oneSigned", "success", {
+      key: "one-signature", duration: 6000, signer: by || shortKey(result.keyId), key8: shortKey(result.keyId),
+      known: result.trusted === true ? by : result.trusted || "",
+    });
+  } else if (result.status === "invalid" || result.status === "unsupported") {
+    one.log?.event(`Signature ${result.status}: ${result.message || ""}`);
+    toastHelper(result.status === "invalid" ? "oneSignatureInvalid" : "oneSignatureUnsupported", "warning", { key: "one-signature", duration: 10000, signer: by || shortKey(result.keyId) });
+  }
+  return one.signatureState;
+}
+
+function checkReadFile(one, path, data) {
+  if (!one.manifest.signature || one.signatureState?.status !== "valid") return;
+  // After the part is in use: hashing takes no time from it.
+  setTimeout(async () => {
+    const ok = await checkSignedFile(one.manifest, path, data).catch(() => null);
+    if (ok !== false || one.signatureState.changed.includes(path)) return;
+    one.signatureState.changed.push(path);
+    one.signatureState.status = "changed";
+    one.log?.event(`${path}: not as signed (its SHA-256 differs)`);
+    toastHelper("oneSignatureChanged", "warning", { key: "one-signature", replace: true, duration: 10000, path });
+  }, 0);
 }
 
 // The file's preview picture (`preview`, the first part in the file) over
@@ -170,7 +216,7 @@ export function hidePoster() {
 function describeContainer(one, source) {
   const { manifest, log } = one;
   const files = manifest.files || {};
-  const parts = shownParts(manifest);
+  const parts = shownParts(manifest).length ? shownParts(manifest) : (mediaPartsOf(manifest)?.parts || []);
   log.event(`one.json: ${parts.length} part(s), ${Object.keys(files).length} files, ${sizeText(source.size)} in all${source.streamed ? "; read as one stream, the coarsest level first" : source.rangeRequests === false ? "" : "; every part's place known: read by range"}`);
   parts.forEach((part) => {
     const lods = partLods(part);
@@ -270,6 +316,7 @@ function readCached(one, path) {
         return data;
       });
     }).then((data) => {
+      checkReadFile(one, path, data);
       (one.bytesReady ??= new Set()).add(path);
       one.cachedBytes = (one.cachedBytes || 0) + data.byteLength;
       if (one.cachedBytes > BYTE_CACHE_LIMIT) {
@@ -325,10 +372,47 @@ async function levelUrl(one, path, data) {
 
 // The parts drawn by this version (others are kept in the file, skipped).
 export function shownParts(manifest) {
-  const primary = primaryPart(manifest);
   const parts = (manifest.parts || []).filter((part) => ONE_PART_KINDS.includes(part.kind)
     && ["mesh", "points", "splats", "tiles"].includes(part.kind) && part.hidden !== true);
+  // The primary part first, if it is one of them.
+  const primary = parts.includes(primaryPart(manifest)) ? primaryPart(manifest) : parts[0];
   return [primary, ...parts.filter((part) => part !== primary)].filter(Boolean);
+}
+
+// Parts the viewer opens with its own reader of that kind of file.
+export const ONE_MEDIA_KINDS = ["volume", "image", "audio"];
+
+// A file with no 3D part shown, whose primary part is a volume, a 2D image
+// or a sound: { kind, parts } opened like that file on its own (volume.js,
+// image2d.js, audio.js), read from the container. Images: every image part
+// shown, the primary first, as a set. null for any other file.
+export function mediaPartsOf(manifest) {
+  if (shownParts(manifest).length) return null;
+  const shown = (manifest.parts || []).filter((part) => ONE_MEDIA_KINDS.includes(part.kind) && part.hidden !== true && partLods(part).length);
+  const primary = shown.find((part) => part.role === "primary") || shown[0];
+  if (!primary) return null;
+  const parts = primary.kind === "image"
+    ? [primary, ...shown.filter((part) => part.kind === "image" && part !== primary)]
+    : [primary];
+  return { kind: primary.kind, parts };
+}
+
+// A file of the container as a File named by its path (readers find a
+// header's data file or a series' other slices by that name).
+export async function containerFile(one, path) {
+  const type = one.manifest.files?.[path]?.mediaType || "";
+  return new File([await readCached(one, path)], path, type ? { type } : {});
+}
+
+// A volume's other files, as Files: those in the folder of its path, for
+// the formats that need them (a header's data file, the rest of a DICOM
+// series, the other slices of a stack).
+export async function containerSiblings(one, path) {
+  if (!/\.(mhd|nhdr|dcm|dicom|tiff?|png|jpe?g|bmp)$/i.test(path)) return null;
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  const names = Object.keys(one.manifest.files || {})
+    .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes("/"));
+  return Promise.all(names.map((name) => containerFile(one, name)));
 }
 
 // stepToward: a finer level that comes within this many seconds is gone to
@@ -826,6 +910,241 @@ export function createOneLod(one, loaders, { sectioned = () => false, requested 
 export async function applyOneScene(one, Viewer, { over = null } = {}) {
   await applyOneSceneItself(one, Viewer);
   if (over?.variants) Viewer.apply3IFManifestVariants?.(over.variants, over.compare ?? null);
+  // Not awaited: the shapes over time move in once read.
+  startOneDeformations(one, Viewer).catch((error) => console.warn(`[one] deformation: ${error.message}`));
+  // A manifest over the file with variants of its own: those, not the comparison.
+  if (one.manifest.compare?.model && !over?.variants) {
+    await compareWithModel(one, Viewer).catch((error) => {
+      console.warn(`[one] compare.model ${one.manifest.compare.model}: ${error.message}`);
+      toastHelper("variantAddError", "error", { reason: error.message });
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Several scenes
+
+// The Scenes of the scene manifest, when it has several: a picker in the
+// viewer's side stack; each Scene shows the parts it paints (the parts no
+// Scene paints are always shown) and its own annotations.
+function setupOneScenes(one, sceneJson, Viewer) {
+  document.getElementById("viewerOneScenes")?.remove();
+  Viewer.oneScenes = null;
+  const listed = manifestScenes(sceneJson);
+  if (listed.length < 2) return;
+  const byPath = new Map();
+  (one.manifest.parts || []).forEach((part) => partLods(part).forEach((lod) => byPath.set(lod.path, part.id)));
+  const partOf = (url) => byPath.get(String(url || "").split(/[?#]/)[0].replace(/^\.\//, "")) ?? null;
+  const scenes = listed.map((scene) => ({
+    ...scene,
+    parts: [...new Set(scenePlacements(sceneJson, scene.index).models.map((model) => partOf(model.url)).filter(Boolean))],
+  }));
+  const painted = new Set(scenes.flatMap((scene) => scene.parts));
+  const state = { one, sceneJson, scenes, painted, active: core.activeScene, ui: null };
+  Viewer.oneScenes = state;
+  one.log?.event(`Scenes: ${scenes.map((scene) => `${scene.label || scene.index + 1}${scene.parts.length ? ` (${scene.parts.join(", ")})` : ""}`).join("; ")}`);
+
+  // After a level of detail replaced the parts' objects too.
+  Viewer.applyOneSceneVisibility = () => {
+    if (Viewer.oneScenes !== state || core.oneContainer !== one) return;
+    const shown = scenes.find((scene) => scene.index === state.active);
+    if (!shown?.parts.length) return;
+    painted.forEach((id) => {
+      core.scene?.traverse((child) => {
+        if (child.userData?.onePart?.id === id) child.visible = shown.parts.includes(id);
+      });
+    });
+  };
+  Viewer.getOneScenes = () => (Viewer.oneScenes === state ? scenes.map(({ index, id, label, parts }) => ({ index, id, label, parts })) : []);
+  Viewer.getActiveOneScene = () => (Viewer.oneScenes === state ? state.active : null);
+  Viewer.showOneScene = (which, { camera = true } = {}) => {
+    if (Viewer.oneScenes !== state) return false;
+    const scene = scenes.find((item) => item.index === Number(which) || (item.id && item.id === which));
+    if (!scene) return false;
+    const changed = scene.index !== state.active;
+    state.active = scene.index;
+    Viewer.activeScene = scene.index;
+    setCore("activeScene", scene.index);
+    Viewer.applyOneSceneVisibility();
+    // Its annotations (import3IFManifest reads those of core.activeScene).
+    Viewer.import3IFManifest?.(sceneJson, { only: new Set(["annotations"]), quiet: true });
+    // The Scene's own camera (a PerspectiveCamera it paints), when another
+    // Scene is picked.
+    if (camera && changed) {
+      const view = readSceneContent(sceneJson, scene.index).defaultCamera;
+      if (view) applyCamera(view, Viewer);
+    }
+    state.ui?.buttons.forEach(({ scene: item, button }) => {
+      const active = item.index === scene.index;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-checked", String(active));
+    });
+    window.Viewer?.syncCanvasRender?.();
+    return true;
+  };
+
+  if (!core.container) return;
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const panel = el("section", "viewer-scenes");
+  panel.id = "viewerOneScenes";
+  panel.setAttribute("role", "group");
+  const header = el("div", "viewer-variants_header");
+  const title = el("span", "viewer-variants_title", t("manifesto.scenes", "Scenes"));
+  const collapse = el("button", "viewer-variants_collapse", "–");
+  collapse.type = "button";
+  collapse.setAttribute("aria-label", t("manifesto.hideScenes", "Hide scenes"));
+  header.append(title, collapse);
+  const body = el("div", "viewer-variants_body");
+  const list = el("div", "viewer-variants_list");
+  list.setAttribute("role", "radiogroup");
+  list.setAttribute("aria-label", t("manifesto.scenes", "Scenes"));
+  const buttons = scenes.map((scene) => {
+    const button = el("button", "viewer-variants_item");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.dataset.scene = String(scene.index);
+    button.append(el("span", "viewer-variants_name", scene.label || t("manifesto.sceneNumber", { number: scene.index + 1 }, "Scene {number}")));
+    button.addEventListener("click", () => Viewer.showOneScene(scene.index));
+    list.append(button);
+    return { scene, button };
+  });
+  body.append(list);
+  panel.append(header, body);
+  ["pointerdown", "pointerup", "wheel", "keydown"].forEach((type) => panel.addEventListener(type, (event) => event.stopPropagation()));
+  collapse.addEventListener("click", () => {
+    panel.classList.toggle("is-collapsed");
+    collapse.textContent = panel.classList.contains("is-collapsed") ? "+" : "–";
+  });
+  getViewerSideStack()?.append(panel);
+  state.ui = { panel, buttons };
+  Viewer.showOneScene(state.active);
+}
+
+// ---------------------------------------------------------------------------
+// A comparison with another model
+
+// `compare.model`: another .one4d (or a GLB) - a file of this container,
+// or an address relative to it - opened as a variant beside this file's
+// own parts and compared with them (editor/compare.js): the two whole
+// models, side by side or split by a divider.
+async function compareWithModel(one, Viewer) {
+  const { compare, title } = one.manifest;
+  const ref = String(compare.model);
+  // Once per file. A manifest over it applies the scene again, and its
+  // import has put the variants away: the model read then comes back.
+  if (one.comparedWith) {
+    const { id, variants, mode, left } = one.comparedWith;
+    if (!id || core.oneContainer !== one) return;
+    if (!Viewer.variantsState?.items?.some((item) => item.id === id)) Viewer.apply3IFManifestVariants?.(variants, null);
+    if (!Viewer.isComparing?.()) Viewer.openCompare?.({ mode, left, right: id });
+    return;
+  }
+  one.comparedWith = { ref };
+  let bytes;
+  if (one.has(ref)) bytes = await readCached(one, ref);
+  else {
+    const url = new URL(ref, one.url || window.location.href).href;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  if (core.oneContainer !== one || !Viewer.addVariant) return;
+  const own = shownParts(one.manifest).map((part) => `one-${part.id}`);
+  // With variants already: the other model is one more, compared with the
+  // one shown.
+  const shown = Viewer.hasVariants?.() ? Viewer.getActiveVariant?.()?.id : null;
+  const id = await Viewer.addVariant({
+    data: bytes,
+    fileName: ref.split(/[?#]/)[0].split("/").pop(),
+    label: compare.label || "",
+    replaces: own,
+    originalLabel: compare.originalLabel || title || "",
+    quiet: true,
+  });
+  one.log?.event(`Compared with ${ref} (variant ${id})`);
+  const mode = compare.mode === "swipe" ? "swipe" : "split";
+  one.comparedWith = { ref, id, variants: Viewer.getVariantsForExport?.(), mode, left: shown || "original" };
+  Viewer.openCompare?.({ mode, left: shown || "original", right: id });
+}
+
+// Another .one4d as one object: its mesh parts at their finest GLB level,
+// each in its place. `glb`: those bytes when it is one part placed as it
+// is (kept as the variant's file by Save as .one4d), else null.
+export async function oneAsObject(bytes, loadGlb) {
+  const other = await openOneContainer(bufferSource(bytes));
+  const parts = shownParts(other.manifest).filter((part) => part.kind === "mesh");
+  if (!parts.length) throw new Error("the .one4d has no mesh part");
+  const group = new THREE.Group();
+  group.name = other.manifest.title || "one";
+  let glb = null;
+  for (const part of parts) {
+    const level = [...partLods(part)].reverse().find((lod) => /\.glb$/i.test(lod.path));
+    if (!level) throw new Error(`part ${part.id}: no GLB level`);
+    const data = await other.readFile(level.path);
+    let object = await loadGlb(data);
+    if (Array.isArray(part.transform) && part.transform.length === 16) {
+      const placed = new THREE.Group();
+      new THREE.Matrix4().fromArray(part.transform).decompose(placed.position, placed.quaternion, placed.scale);
+      placed.add(object);
+      object = placed;
+    }
+    object.name = `${part.id}`;
+    group.add(object);
+    if (parts.length === 1 && !part.transform) glb = data;
+  }
+  return { object: group, glb, title: other.manifest.title || null };
+}
+
+// The mesh parts' shapes over time (`deformation`, one-deformation.js):
+// read, then their vertices follow the timeline's year (the timeline calls
+// Viewer.applyOneDeformation every frame). A level whose vertices are not
+// the deformation's (a coarser one) keeps its shape.
+async function startOneDeformations(one, Viewer) {
+  const parts = shownParts(one.manifest).filter((part) => part.kind === "mesh" && part.deformation?.path && one.has(part.deformation.path));
+  // Once per file (a manifest over it applies the scene again).
+  if (!parts.length || one.deformationsStarted) return;
+  one.deformationsStarted = true;
+  const { readDeformation, deformationTargets, applyDeformationAt } = await import("./one-deformation.js");
+  const entries = [];
+  for (const part of parts) {
+    try {
+      const deformation = readDeformation(part.deformation, await readCached(one, part.deformation.path));
+      entries.push({ part, deformation, object: null, targets: null, year: null });
+      one.log?.event(`${part.deformation.path}: ${part.id}'s shape in ${deformation.years.length} years (${deformation.years.join(", ")}), ${deformation.vertices} vertices`);
+    } catch (error) {
+      console.warn(`[one] ${part.deformation.path}: ${error.message}`);
+    }
+  }
+  if (!entries.length || core.oneContainer !== one) return;
+  const floatAttribute = (count) => new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+  const objectOf = (id) => {
+    let found = null;
+    core.scene?.traverse((child) => {
+      if (!found && child.userData?.onePart?.id === id && child.userData.onePart.level >= 0) found = child;
+    });
+    return found;
+  };
+  one.deformations = entries;
+  Viewer.applyOneDeformation = (year = Viewer.getTimelineYear?.()) => {
+    if (core.oneContainer !== one) return;
+    entries.forEach((entry) => {
+      const at = Number.isFinite(year) ? year : entry.deformation.years.at(-1);
+      // The same object (still in the scene) at the same year: nothing to do.
+      if (entry.object?.parent && entry.year === at) return;
+      if (!entry.object?.parent) {
+        entry.object = objectOf(entry.part.id);
+        entry.targets = entry.object ? deformationTargets(entry.object, entry.deformation.vertices) : null;
+      }
+      entry.year = at;
+      if (entry.targets) applyDeformationAt(entry.deformation, entry.targets, at, floatAttribute);
+    });
+  };
+  Viewer.applyOneDeformation();
 }
 
 async function applyOneSceneItself(one, Viewer) {
@@ -851,6 +1170,11 @@ async function applyOneSceneItself(one, Viewer) {
       if (Viewer.import3IFManifest?.(scene, { quiet: true })) {
         // The container's own variants, unless the scene gives some.
         if (!scene.AIM3DViewer?.variants) applyOneVariants(manifest, Viewer);
+        // one.json's timeline and certainty scale, unless the scene gives its own.
+        if (!scene.AIM3DViewer?.certainty && manifest.certainty) Viewer.setCertaintyScale?.(manifest.certainty);
+        const timeline = scene.AIM3DViewer?.timeline ? null : timelineForViewer(manifest);
+        if (timeline) Viewer.apply3IFManifestTimeline?.(timeline);
+        setupOneScenes(one, scene, Viewer);
         return;
       }
       console.warn(`[one] ${manifest.scene}: not imported (invalid or newer AIM3D manifest)`);
