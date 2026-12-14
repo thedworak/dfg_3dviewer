@@ -510,6 +510,8 @@ const AIM3D_BLOCK = obj({
     sharpen: leaf(number({ min: 0, max: 2 })),
     relief: leaf(number({ min: 0, max: 1 })),
     reliefAngle: leaf(number({ min: 0, max: 360 })),
+    lightAzimuth: leaf(number({ min: 0, max: 360 })),
+    lightElevation: leaf(number({ min: 1, max: 90 })),
     edges: leaf(number({ min: 0, max: 1 })),
     dstretch: BOOL,
     falseColor: leaf(oneOf(["none", "inferno", "viridis", "turbo"])),

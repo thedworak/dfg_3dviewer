@@ -827,7 +827,8 @@ only the settings that are not the defaults:
 - `image` ([docs/images.md](../../docs/images.md)): `brightness` (-0.5..0.5),
   `contrast`, `gamma`, `saturation`, `invert`, `channel` (`rgb`, `red`,
   `green`, `blue`, `luminance`), `autoLevels`, `equalize`, `sharpen` (0..2),
-  `relief` (0..1) and `reliefAngle` (degrees), `edges`, `dstretch`,
+  `relief` (0..1) and `reliefAngle` (degrees), `lightAzimuth` and
+  `lightElevation` (the light of a relit PTM or RTI, degrees), `edges`, `dstretch`,
   `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `black` and
   `white` (the black and white points, 0..1), `compare`, `compareMode`
   (`loupe`, the default: the original in a loupe under the cursor,

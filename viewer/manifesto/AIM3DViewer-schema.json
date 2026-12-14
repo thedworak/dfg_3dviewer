@@ -553,6 +553,8 @@
             "sharpen": { "type": "number", "minimum": 0, "maximum": 2 },
             "relief": { "type": "number", "minimum": 0, "maximum": 1 },
             "reliefAngle": { "type": "number", "minimum": 0, "maximum": 360, "description": "Where the relief's light comes from, degrees (0: the right, 90: the top)." },
+            "lightAzimuth": { "type": "number", "minimum": 0, "maximum": 360, "description": "A relit image (PTM, RTI): where its light comes from, degrees (0: the right, 90: the top)." },
+            "lightElevation": { "type": "number", "minimum": 1, "maximum": 90, "description": "A relit image: the light's height above the surface, degrees (90: straight above)." },
             "edges": { "type": "number", "minimum": 0, "maximum": 1 },
             "dstretch": { "type": "boolean", "description": "Decorrelation stretch." },
             "falseColor": { "enum": ["none", "inferno", "viridis", "turbo"] },

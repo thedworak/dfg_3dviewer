@@ -26,7 +26,7 @@ import { changedManifestBlocks, changedSessionLook, manifestModels, newSessionId
 import { dataAlert, dataColorScale, dataNumber, dataTableToCsv, dataTruthy, diffDataRows, guessKeyColumn, normalizeDataKey, normalizeLiveData, parseDataTable } from '../viewer/live-data-table.js';
 
 const defaultModel = '/examples/box.stl';
-const supportedFormatsText = 'GLB, GLTF, OBJ, DAE, FBX, PLY, IFC, STL, XYZ, JSON, 3DS, PCD, USD, USDA, USDC, USDZ, 3MF, AMF, WRL, KMZ, VOX, LWO, LAS, LAZ, SPZ, SPLAT, KSPLAT, SOG, RAD, LIF, NRRD, NHDR, NII, MHA, MHD, MRC, REC, CCP4, VGI, XTEKCT, DCM, DICOM, LSM, TIF, TIFF, WAV, WAVE, BWF, MP3, OGG, OGA, OPUS, FLAC, M4A, AAC, WEBA, JPG, JPEG, PNG, WEBP, AVIF, GIF, BMP';
+const supportedFormatsText = 'GLB, GLTF, OBJ, DAE, FBX, PLY, IFC, STL, XYZ, JSON, 3DS, PCD, USD, USDA, USDC, USDZ, 3MF, AMF, WRL, KMZ, VOX, LWO, LAS, LAZ, SPZ, SPLAT, KSPLAT, SOG, RAD, LIF, NRRD, NHDR, NII, MHA, MHD, MRC, REC, CCP4, VGI, XTEKCT, DCM, DICOM, LSM, TIF, TIFF, WAV, WAVE, BWF, MP3, OGG, OGA, OPUS, FLAC, M4A, AAC, WEBA, JPG, JPEG, PNG, WEBP, AVIF, GIF, BMP, PTM, RTI, HSH';
 const sandboxDropMessage = 'Drag and drop a 3D model or manifest into the viewer.';
 const sandboxSupportedFormatsNotice = `<strong>Supported formats</strong>: ${supportedFormatsText}\n`;
 const sandboxSupportedArchiveFormatsNotice = 'and <strong>archive formats</strong>: ZIP, RAR, TAR, XZ, GZ.';
@@ -4760,7 +4760,7 @@ test('example model list: fetched from examples/index.json, so a new example nee
   const groups = list.models.map((entry) => entry.group).filter((group, index, all) => group && group !== all[index - 1]);
   await expect(select.locator('optgroup')).toHaveCount(groups.length);
   expect(await select.evaluate((element) => [...element.querySelectorAll('optgroup')].map((group) => group.label)))
-    .toEqual(['Pagoda (own model)', 'Tempietto', 'Gaussian splats', 'Wolpa Synagogue', 'Point clouds and animation', 'Amphora, micro-CT (volume)', 'Cells, 2 channels (microscopy volume)', 'Virus capsid, cryo-EM (volume)', 'Soundscape (audio)', 'Images (2D)', 'Test files (broken)']);
+    .toEqual(['Pagoda (own model)', 'Tempietto', 'Gaussian splats', 'Wolpa Synagogue', 'Point clouds and animation', 'Amphora, micro-CT (volume)', 'Cells, 2 channels (microscopy volume)', 'Virus capsid, cryo-EM (volume)', 'Drill core, micro-CT at full resolution (volume)', 'Soundscape (audio)', 'Images (2D)', 'Test files (broken)']);
   // Within a group, only what sets an example apart.
   await expect(select.locator('optgroup[data-example-group="amphora"] > option').first()).toHaveText('NIfTI');
   await expect(select.locator('option[value="./examples/WolpaSynagogue-progressive.glb"]')).toHaveText('GLB, progressive (Meshopt + KTX2)');
@@ -7092,6 +7092,170 @@ test('IIIF image service: deep zoom from its tiles, the tools on them, from a ma
   expect(body.service[0]).toMatchObject({ type: 'ImageService3', profile: 'level0' });
   expect(body.service[0].id).toMatch(/survey-map$/);
   expect(body.id).toBe(`${body.service[0].id}/full/max/0/default.jpg`);
+  expect(validateAIM3DManifest(saved).errors).toEqual([]);
+});
+
+test('TIFF as a 2D image: a 16-bit page mapped to 8 bits; a pyramid read by HTTP ranges, its tiles when zoomed in; a stack stays a volume', async ({ page }) => {
+  test.slow();
+  const imageRoot = () => page.evaluate(() => {
+    let root = null;
+    window.viewer.scene.traverse((object) => { if (object.userData.isImage2D) root = object; });
+    return root && { info: { ...root.userData.imageInfo, tags: undefined }, zoom: root.userData.imageDeepZoom };
+  });
+  // One page of 16 bits, 600 dpi: its values between their own extremes.
+  await openViewer(page, '/examples/images/scan-16bit.tif');
+  await waitForModel(page, 30_000);
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  let state = await imageRoot();
+  expect(state.info).toMatchObject({ width: 1024, height: 768, shown: [1024, 768], dpi: 600, format: 'TIFF (16-bit, Deflate)' });
+  expect(state.zoom).toBeUndefined();
+  const spread = await page.evaluate(() => {
+    const { root, api } = window.Viewer.imageState;
+    const stats = api.getImageState(root).stats;
+    return [stats.low[0], stats.high[0]];
+  });
+  expect(spread[0]).toBeLessThan(0.16);
+  expect(spread[1]).toBeGreaterThan(0.8);
+
+  // A pyramid of four levels: only ranges of the file, the whole image from
+  // its 1024 level, the full resolution's tiles where the view is.
+  const ranges = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/survey-map.tif')) ranges.push(request.headers().range || 'whole');
+  });
+  await openViewer(page, '/examples/images/survey-map.tif');
+  await waitForModel(page, 30_000);
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  state = await imageRoot();
+  expect(state.info).toMatchObject({ width: 4096, height: 3072, shown: [1024, 768], deepZoom: true, format: 'TIFF (8-bit, JPEG, 4 levels)' });
+  expect(state.zoom.levels).toEqual([1, 2]);
+  await waitForCameraIdle(page);
+  const before = ranges.length;
+  await page.evaluate(() => {
+    const { camera, controls } = window.Viewer;
+    window.Viewer.cameraTween?.stop?.();
+    window.Viewer.targetTween?.stop?.();
+    controls.enableDamping = false;
+    controls.target.set(-600, 300, 0);
+    camera.position.set(-600, 300, 620);
+    controls.update();
+  });
+  await expect.poll(async () => {
+    const { level, shown, failed } = (await imageRoot()).zoom;
+    return { level, failed, some: shown >= 4 };
+  }, { timeout: 30_000 }).toEqual({ level: 1, failed: 0, some: true });
+  expect(ranges.length).toBeGreaterThan(before);
+  // Ranges of the file only: no request for all of it (the file is 2 MB;
+  // a whole download would have no range).
+  const reads = ranges.filter((range) => range !== 'whole');
+  expect(reads.length).toBeGreaterThan(4);
+  expect(reads.every((range) => /^bytes=\d+-\d+$/.test(range))).toBe(true);
+  const read = reads.reduce((sum, range) => {
+    const [from, to] = range.slice(6).split('-').map(Number);
+    return sum + to - from + 1;
+  }, 0);
+  expect(read).toBeLessThan(1_000_000);
+
+  // Saved as an Image of type image/tiff.
+  const saved = await page.evaluate(() => window.Viewer.build3IFManifest());
+  const savedBody = saved.items[0].items[0].items[0].body;
+  expect(savedBody.source || savedBody).toMatchObject({ type: 'Image', format: 'image/tiff' });
+
+  // A stack of planes (OME-TIFF, Z): a volume, as before.
+  await openViewer(page, '/examples/volumes/cells.ome.tif');
+  await waitForModel(page, 60_000);
+  await page.waitForFunction(() => window.Viewer.getModelKind?.() === 'volume', null, { timeout: 60_000 });
+});
+
+test('IIIF Presentation 3 manifest of images: its Canvases as a set - an image service, a pyramidal TIFF, files', async ({ page }) => {
+  test.slow();
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await loadExampleManifest(page, 'images-iiif-album.json');
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  const shown = () => page.evaluate(() => {
+    const { root, api } = window.Viewer.imageState;
+    const state = api.getImageState(root);
+    return { count: state.items.length, index: state.index, names: state.items.map((item) => item.name), info: root.userData.imageInfo };
+  });
+  let state = await shown();
+  expect(state.count).toBe(4);
+  expect(state.names).toEqual(['Survey map (image service)', 'Survey map (pyramidal TIFF)', 'Worn inscription', 'Rock art']);
+  expect(state.info).toMatchObject({ index: 0, width: 4096, deepZoom: true, format: 'IIIF Image API 3' });
+  expect(state.info.service.id).toMatch(/\/examples\/images\/iiif\/survey-map$/);
+  // No placeholder model for a manifest without a Scene.
+  expect(await page.evaluate(() => document.body.textContent.includes('No 3D model found'))).toBe(false);
+  await expect(page.locator('#viewerImagePanel')).toContainText('1 / 4');
+
+  await page.evaluate(() => window.Viewer.imageState.api.showImage(window.Viewer.imageState.root, 1));
+  state = await shown();
+  expect(state.info).toMatchObject({ index: 1, width: 4096, height: 3072, deepZoom: true, format: 'TIFF (8-bit, JPEG, 4 levels)' });
+  await page.evaluate(() => window.Viewer.imageState.api.showImage(window.Viewer.imageState.root, 2));
+  state = await shown();
+  expect(state.info).toMatchObject({ index: 2, format: 'PNG', width: 1200, height: 750, dpi: 300 });
+});
+
+test('relit images: a PTM and an RTI (HSH) relit on the GPU as their light moves; the light dragged on its disc, saved in a manifest', async ({ page }) => {
+  test.slow();
+  // The relit image's mean brightness on its left and right halves.
+  const halves = () => page.evaluate(() => {
+    const { root, api } = window.Viewer.imageState;
+    const { pixels, width, height } = api.getImageState(root).relighter.pixels(128);
+    const sums = [0, 0];
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const i = (y * width + x) * 4;
+        sums[x < width / 2 ? 0 : 1] += pixels[i] + pixels[i + 1] + pixels[i + 2];
+      }
+    }
+    return sums.map((sum) => sum / (width * height * 1.5));
+  });
+  // Lit from the right, low: the right half of each letter's relief is
+  // bright, its left in shadow - over the image, both halves alike; but
+  // darker in all than from straight above.
+  for (const [file, format] of [['seal.ptm', 'PTM (LRGB)'], ['seal.rti', 'RTI (HSH, 9 terms)']]) {
+    await openViewer(page, `/examples/images/${file}`);
+    await waitForModel(page, 30_000);
+    await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.imageState?.api);
+    const info = await page.evaluate(() => window.Viewer.imageState.root.userData.imageInfo);
+    expect(info).toMatchObject({ format, relight: true });
+    await expect(page.locator('#viewerImagePanel canvas.viewer-image-panel_light-pad')).toBeVisible();
+    const overhead = await page.evaluate(() => {
+      window.Viewer.updateImageSettings((s) => { s.lightAzimuth = 0; s.lightElevation = 90; });
+      return window.Viewer.imageState.root.userData.image.lightElevation;
+    });
+    expect(overhead).toBe(90);
+    const above = await halves();
+    await page.evaluate(() => window.Viewer.updateImageSettings((s) => { s.lightAzimuth = 0; s.lightElevation = 12; }));
+    const raking = await halves();
+    // Raking light: darker overall than from straight above.
+    expect(raking[0] + raking[1]).toBeLessThan((above[0] + above[1]) * 0.8);
+  }
+
+  // The disc: dragged to its left edge, the light comes from the left, low.
+  const pad = page.locator('#viewerImagePanel canvas.viewer-image-panel_light-pad');
+  const box = await pad.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 6, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const light = await page.evaluate(() => {
+    const s = window.Viewer.imageState.root.userData.image;
+    return [Math.round(s.lightAzimuth), Math.round(s.lightElevation)];
+  });
+  expect(Math.abs(light[0] - 180)).toBeLessThanOrEqual(2);
+  expect(light[1]).toBeLessThan(20);
+  // Arrow keys turn it.
+  await pad.focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  expect(await page.evaluate(() => Math.round(window.Viewer.imageState.root.userData.image.lightAzimuth))).toBe((light[0] + 10) % 360);
+
+  // From a manifest: its light.
+  await loadExampleManifest(page, 'images-aim3d-seal-relit.json');
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.imageState?.api && window.Viewer.imageState.root.userData.imageInfo?.relight);
+  expect(await page.evaluate(() => window.Viewer.getImageForExport())).toEqual({ lightAzimuth: 20, lightElevation: 14, sharpen: 0.3 });
+  const saved = await page.evaluate(() => window.Viewer.build3IFManifest());
+  expect(saved.AIM3DViewer.image).toMatchObject({ lightAzimuth: 20, lightElevation: 14 });
   expect(validateAIM3DManifest(saved).errors).toEqual([]);
 });
 
@@ -13660,6 +13824,114 @@ test('one-tile: instances, a skinned mesh at rest, KTX2 textures, and a texture 
     const seen = await shown();
     expect(seen.images).toBe(true);
     expect(seen.files.every((file) => file.sources === 1)).toBe(true);
+    expect(await page.evaluate(() => window.viewer.errors ?? [])).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one-tile --gltfpack: a texture that repeats written once as KTX2 and linked into every packed tile; the viewer transcodes it once, from the container', async ({ page }) => {
+  test.setTimeout(180_000);
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-tile-ktx2-'));
+  try {
+    // A real KTX2 (ETC1S) for the stand-in gltfpack to put in place of
+    // every texture: compressed.glb's first.
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptDecoder } = await import('meshoptimizer');
+    await MeshoptDecoder.ready;
+    const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+    const compressed = await io.read('viewer/examples/compressed.glb');
+    const ktx2 = compressed.getRoot().listTextures().find((texture) => texture.getMimeType() === 'image/ktx2').getImage();
+    fs.writeFileSync(path.join(dir, 'fake.ktx2'), ktx2);
+    const fake = path.resolve('tests/fake-gltfpack.mjs');
+    fs.chmodSync(fake, 0o755);
+    const log = path.join(dir, 'gltfpack.log');
+    const model = await mixedGlb();
+    fs.writeFileSync(path.join(dir, 'mixed.glb'), model.bytes);
+    const out = path.join(dir, 'mixed.one4d');
+    const env = { ...process.env, FAKE_KTX2: path.join(dir, 'fake.ktx2'), FAKE_GLTFPACK_LOG: log };
+    const printed = execFileSync(process.execPath, ['scripts/one-tile.mjs', path.join(dir, 'mixed.glb'), '-o', out, '--triangles', '1500', '--gltfpack', fake, '--etc1s-correct'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(printed).toMatch(/textures taken whole, once each beside the tiles: [1-9]/);
+    const runs = fs.readFileSync(log, 'utf8').trim().split('\n');
+    // The tiles with the paving taken out (the ground, under every tile)
+    // keep their extras and floats for their texture coordinates.
+    const tileRuns = runs.filter((run) => run.includes('-cc'));
+    expect(tileRuns.length).toBeGreaterThan(3);
+    expect(tileRuns.every((run) => run.includes('-ke -kv -vtf'))).toBe(true);
+    // The paving packed alone, once a size; --etc1s-correct: each ETC1S
+    // image packed once more first.
+    const alone = runs.filter((run) => /^-i -o -tc( -tu)?$/.test(run.trim()));
+    expect(alone.length).toBeGreaterThan(1);
+
+    const bytes = new Uint8Array(fs.readFileSync(out));
+    const one = await openOneContainer(bufferSource(bytes));
+    const shared = Object.keys(one.manifest.files).filter((name) => name.startsWith('tiles/textures/'));
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.every((name) => /\.ktx2$/.test(name))).toBe(true);
+    expect(Buffer.from(await one.readFile(shared[0])).equals(Buffer.from(ktx2))).toBe(true);
+    const tileset = await one.readJSON('tiles/tileset.json');
+    const named = new Set();
+    const visit = async (tile) => {
+      const glb = await one.readFile(`tiles/${tile.content.uri}`);
+      const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true))));
+      for (const material of json.materials || []) {
+        expect(material.extras?.oneShared).toBeUndefined();
+        if (material.name !== 'paving') continue;
+        const texture = json.textures[material.pbrMetallicRoughness.baseColorTexture.index];
+        const image = json.images[texture.extensions.KHR_texture_basisu.source];
+        expect(image).toMatchObject({ mimeType: 'image/ktx2' });
+        expect(image.uri).toMatch(/^\.\.\/textures\/\d{4}\.ktx2$/);
+        expect(json.samplers[texture.sampler]).toEqual({ wrapS: 10497, wrapT: 10497 });
+        expect(json.extensionsRequired).toContain('KHR_texture_basisu');
+      }
+      for (const image of json.images || []) if (image.uri) named.add(image.uri);
+      for (const child of tile.children || []) await visit(child);
+    };
+    await visit(tileset.root);
+    expect([...named].map((name) => `tiles/${name.slice(3)}`).sort()).toEqual(shared.sort());
+
+    // The viewer: the paving's KTX2 read from the container (no request for
+    // it by its own address), transcoded once for every tile that shows it.
+    const outsideRequests = [];
+    page.on('request', (request) => { if (/\.ktx2/.test(request.url())) outsideRequests.push(request.url()); });
+    await page.route('**/examples/mixed.one4d', (route) => {
+      const [, from, to] = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || '') || [];
+      if (from === undefined) return route.fulfill({ status: 200, body: Buffer.from(bytes) });
+      const end = to ? Number(to) : bytes.length - 1;
+      return route.fulfill({ status: 206, body: Buffer.from(bytes.subarray(Number(from), end + 1)), headers: { 'Content-Range': `bytes ${from}-${end}/${bytes.length}` } });
+    });
+    await page.addInitScript(() => { window.__E2E__ = true; });
+    await page.goto('/?e2eModel=%2Fexamples%2Fmixed.one4d&ui=classic');
+    await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 60_000 });
+    await page.waitForTimeout(6000);
+    await page.evaluate(() => {
+      const controls = window.Viewer.controls;
+      controls.autoRotate = false;
+      controls.enableDamping = false;
+      const box = new window.THREE.Box3().setFromObject(window.Viewer.resolveObjectByTargetId('m0:root'));
+      const middle = box.getCenter(new window.THREE.Vector3());
+      const across = box.getSize(new window.THREE.Vector3()).x;
+      controls.target.copy(middle);
+      window.viewer.camera.position.set(middle.x, middle.y + across * 0.12, middle.z + across * 0.18);
+      window.viewer.camera.lookAt(middle);
+      controls.update?.();
+    });
+    const shown = () => page.evaluate(() => {
+      const meshes = [];
+      window.viewer.scene.traverse((object) => {
+        const map = object.material?.map;
+        if (object.isMesh && map?.isCompressedTexture && object.material.name === 'paving') meshes.push(map.source.uuid);
+      });
+      return { meshes: meshes.length, sources: new Set(meshes).size };
+    });
+    await expect.poll(async () => (await shown()).meshes, { timeout: 60_000 }).toBeGreaterThan(1);
+    const seen = await shown();
+    expect(seen.sources).toBeLessThanOrEqual(shared.length);
+    expect(outsideRequests).toEqual([]);
     expect(await page.evaluate(() => window.viewer.errors ?? [])).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -53,6 +53,10 @@ const EXTENSION_KINDS = {
   dicom: "volume",
   ...Object.fromEntries(AUDIO_EXTENSIONS.map((extension) => [extension, "audio"])),
   ...Object.fromEntries(IMAGE_EXTENSIONS.map((extension) => [extension, "image"])),
+  // Relit images (rti-relight.js).
+  ptm: "image",
+  rti: "image",
+  hsh: "image",
 };
 
 export function modelKindFromExtension(extension) {

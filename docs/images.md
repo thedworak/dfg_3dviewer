@@ -4,9 +4,12 @@ The viewer opens 2D images the way it opens models: dropped on it, from the
 upload panel, by URL or from the example list. It can open one image, or a
 set of them:
 
-- **one image**: JPEG, PNG, WebP, AVIF, GIF or BMP;
-- **a set**: a `.zip` of images, or several images dropped together (in
-  natural name order: `img2` before `img10`).
+- **one image**: JPEG, PNG, WebP, AVIF, GIF or BMP; a TIFF of one page
+  or a pyramidal TIFF ([below](#tiff)); a PTM or an RTI, relit
+  ([below](#relit-images-ptm-rti));
+- **a set**: a `.zip` of images, several images dropped together (in
+  natural name order: `img2` before `img10`), or an IIIF Presentation
+  manifest of images ([below](#a-manifest-of-images-iiif-presentation-3)).
 
 A `.zip` of slices, as micro-CT software exports them, stays a volume
 ([conversion](conversion-pipeline.md), `viewer/image-slices-reader.js`).
@@ -105,6 +108,73 @@ screen (a fraction of the view's height), rather than a size in the scene:
 zoomed in on a detail of a map thousands of pixels across, a marker sized
 for the whole image would cover it.
 
+## TIFF
+
+A TIFF is a 2D image unless it holds a stack of planes, which stays a
+volume ([conversion](conversion-pipeline.md)): an OME-TIFF or ImageJ stack of several Z
+planes, slices one file each, or pages all of one size
+(`viewer/tiff-image.js`, `viewer/tiff-reader.js`).
+
+- **One page**: read whole (geotiff.js: every compression, BigTIFF, tiles
+  or strips), at most the size of a texture; larger ones as a pyramid,
+  below, from their one level.
+- **A pyramid**: the image and its reduced copies - the pages after the
+  first (GDAL, libvips, slide scanners) or the first page's SubIFDs
+  (OME-TIFF). Shown as an IIIF service is: the whole image 1024 across
+  first, then tiles of 512 of the level the zoom needs, each read from the
+  nearest level above it - from the File, or by HTTP range requests, only
+  the TIFF's tiles or strips under it.
+- **Pixels**: 8-bit RGB, grey, palette, YCbCr, CMYK and CIELab as they are;
+  16-bit, 32-bit and float values mapped to 8 bits between the extremes of
+  the whole image read first (0.05 % left out at each end), the same for
+  every tile.
+- The resolution (`XResolution`) gives the ruler its scale, as a PNG's.
+- In a manifest it is an `Image` of `image/tiff`; a TIFF in a set is shown
+  as an image too.
+
+The examples, made by `scripts/build-tiff-samples.py`: `survey-map.tif`
+(the survey map as a JPEG pyramid of four levels, 2 MB, its tiles read by
+range) and `scan-16bit.tif` (a page of 16 bits, 600 dpi).
+
+## A manifest of images (IIIF Presentation 3)
+
+A IIIF Presentation 3 manifest (or 2) of Canvases painted with images and
+no Scene - a book, an album, a series of photographs - opens as a set
+(`viewer/IIIF/image-manifest.js`): a Canvas an image, its label the
+image's name, its thumbnail the filmstrip's. An Image with an image service
+is shown from its tiles (its `info.json` read when it is shown; its file if
+the service fails), any other by its file, a TIFF as above. Relative ids
+are read against the page, as a 3D manifest's.
+
+The example, *Images as a set: deep zoom, TIFF* in the IIIF manifests
+(`viewer/manifesto/examples/images-iiif-album.json`): the survey map from
+its service and as a pyramidal TIFF, the inscription and the rock art.
+
+## Relit images (PTM, RTI)
+
+Reflectance Transformation Imaging keeps a surface photographed under many
+lights as a few numbers a pixel, from which the image under any light is
+computed: raking light brings out worn inscriptions, tool marks, coins and
+seals. Read (`viewer/rti-relight.js`):
+
+- **PTM** (Polynomial Texture Maps), `PTM_FORMAT_LRGB` (a luminance
+  polynomial and a colour) and `PTM_FORMAT_RGB` (one a colour); not the
+  JPEG-compressed variants.
+- **RTI** of hemispherical harmonics (HSH, from RTIBuilder), 4 or 9 terms
+  (orders 2 and 3).
+
+The image is relit on the graphics card into the texture every tool works
+on: the filters, the comparison, the histogram (again once the light
+rests) and *Save the image*. The panel's **Light** section has a disc to
+drag it on (the centre lights from straight above, the rim rakes; arrow
+keys turn and raise it, Shift by 10°), and its direction and height as
+sliders. `AIM3DViewer.image` keeps them: `lightAzimuth` (degrees, 0: the
+right, 90: the top) and `lightElevation` (degrees above the surface).
+
+The examples, made by `scripts/build-rti-samples.py` (a synthetic seal
+with raised letters, its coefficients fitted to 64 renders): `seal.ptm`
+and `seal.rti`, and the manifest *Worn seal - relit under raking light*.
+
 ## The tools
 
 The toolbar's image button opens the *Image* window
@@ -200,9 +270,7 @@ set of photographs is opened in the browser, dropped or by URL.
 
 ## Next
 
-- Deep zoom for very large images: tiles from a IIIF Image API service or a
-  pyramidal TIFF, instead of one texture.
-- IIIF Presentation 3 manifests of images (Canvases) as a set.
-- RTI / PTM (Reflectance Transformation Imaging): the light moved over the
-  object in the browser.
-- A single-page TIFF as a 2D image (now it is read as a volume).
+- RTI of other bases (PTM's JPEG variants, RBF and the WebRTI/Relight
+  formats of tiles), and HSH of order 4.
+- A manifest of images saved again from the viewer as such (now a 3D
+  manifest of the image shown).

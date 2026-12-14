@@ -3659,6 +3659,23 @@ export const Viewer = {
       // if an earlier manifest's tour already autostarted.
       if (loadedManifest.manifest?.AIM3DViewer?.viewer?.tour) Viewer.tourAutostartDone = false;
     }
+    // A manifest of images (Canvases painted with Images, no Scene): its
+    // images as a set (IIIF/image-manifest.js), the first opened as the
+    // model, the others with it (loaders.js takeManifestImageSet).
+    core.manifestImageSet = null;
+    if (!isAim3ifManifest && loadedManifest.modelUrls.length === 0) {
+      const { manifestImageItems, firstImageUrl } = await import("./IIIF/image-manifest.js");
+      const items = manifestImageItems(manifestJson, {
+        // Relative ids against the page, as the viewer reads a 3D manifest's.
+        baseUrl: baseUrl || window.location.href,
+        language: core.currentLanguage,
+      });
+      if (items) {
+        core.manifestImageSet = { url: firstImageUrl(items), items };
+        loadedManifest.modelUrls.push(core.manifestImageSet.url);
+        if (loadedManifest.placements) loadedManifest.placements.canvases = [];
+      }
+    }
     // A scene of Canvases only has no model to fall back on.
     if (loadedManifest.modelUrls.length === 0 && !loadedManifest.placements?.canvases?.length) { // no 3D model found, use example model
       loadedManifest.modelUrls.push('https://raw.githubusercontent.com/IIIF/3d/main/assets/astronaut/astronaut.glb');

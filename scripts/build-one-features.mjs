@@ -417,6 +417,7 @@ function writeManifests() {
       "Stela przed pagodą zmierzona w 2025 roku, porównana z pomiarem z 2019 roku - innym plikiem .one4d zapisanym w tym (compare.model). Przeciągnij linię podziału: przez sześć lat pochyliła się o prawie stopień.",
       "Die Stele vor der Pagode, vermessen 2025, verglichen mit der Vermessung von 2019 - einer anderen .one4d-Datei in dieser (compare.model). Den Teiler ziehen: In sechs Jahren hat sie sich fast um ein Grad weiter geneigt."),
     camera: { position: [3.6, 1.4, 2.2], target: [0, 1.05, 0.2], distance: 4.3 },
+    metadata: "./examples/pagoda/metadata.json",
   }));
   write("volumes-aim3d-amphora-one.json", manifestFor({
     file: "volumes/Amphora_CT.one4d",

@@ -32,7 +32,7 @@ const FORMAT_FLOAT = 3;
 const micronsPer = (unit) => (unit ? UNIT_TO_MICRONS[String(unit).trim().toLowerCase().replace("μ", "µ").replace("\\u00b5", "µ")] ?? null : null);
 const defaultColors = (count) => (count === 1 ? ["#ffffff"] : Array.from({ length: count }, (_v, i) => PALETTE[i % PALETTE.length]));
 
-function openTiffSource(source) {
+export function openTiffSource(source) {
   return source.file ? fromBlob(source.file) : fromUrl(source.url);
 }
 

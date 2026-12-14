@@ -56,7 +56,7 @@ The topics below used to live in this file; they now have their own page in [`do
 - [Publishing to production](docs/publishing.md) — what must be set before a release
 - [Bug reports and error tracking](docs/error-tracking.md) — the "Report a bug" button, self-hosted GlitchTip
 - [Audio files and sound](docs/audio.md) — WAV / Broadcast Wave, MP3, FLAC, Ogg, M4A: played with effects, drawn as a spectrogram landscape, with their tags and markers; sound sources in a model's scene (ambient, point, spot; IIIF `AmbientAudio` / `PointAudio` / `SpotAudio`); narrated annotations with captions in the guided tour; the room's acoustics - the sounds heard with the reverberation worked out from the model's geometry (auralization)
-- [2D images](docs/images.md) — JPEG, PNG, WebP, AVIF, GIF, BMP, one or a set (.zip, several dropped): levels, equalisation, relief, decorrelation stretch, false colour, before/after, saved as PNG; filmstrip and grid; measured in centimetres when the file gives its DPI
+- [2D images](docs/images.md) — JPEG, PNG, WebP, AVIF, GIF, BMP, a single-page or pyramidal TIFF (deep zoom by range requests), IIIF image services, PTM / RTI relit on the GPU, one or a set (.zip, several dropped, an IIIF Presentation 3 manifest of images): levels, equalisation, relief, decorrelation stretch, false colour, before/after, saved as PNG; filmstrip and grid; measured in centimetres when the file gives its DPI
 - [Live data](docs/live-data.md) — a table (CSV, JSON, a spreadsheet's link) drives the model: colours, labels and alerts on its parts follow the table as it changes, without loading anything again
 - [Live link](docs/live-link.md) — cooperation mode, a shared session (everyone with the link sees the scene as one of them moves it; a phone as the remote control of a screen), the manifest followed (only what changed is applied), the model's file followed (saved again, it takes the old one's place)
 - [The One (`.one4d`), draft](docs/one-format.md) — one file for a model: its levels of detail, point clouds, splats, timeline (4D), Level of Certainty and metadata, in a ZIP read part by part; saved from the viewer (File → Save as .one4d, or straight to the repository), uploaded and checked like any model; `scripts/one-pack.mjs` packs, inspects and verifies it; `scripts/one-refine.mjs` writes levels that refine one another (the full model not stored twice), or meshlets streamed by the camera (`--clusters`), and the worker writes one next to every converted model, which the viewer opens instead of the GLB; [measured](docs/one-format-benchmarks.md) with `scripts/one-bench.mjs`
@@ -106,7 +106,7 @@ The topics below used to live in this file; they now have their own page in [`do
 | Industrial CT: Volume Graphics .vgi, Nikon .xtekct, each with its .vol (in a .zip) | ✅ ¹⁴ | volume ¹⁴ |
 | DICOM series (.zip of a study, .dcm) - CT, MRI, micro-CT | ✅ ¹⁴ ¹⁵ | volume ¹⁴ |
 | Audio: WAV / Broadcast Wave, MP3, FLAC, Ogg Vorbis / Opus, M4A / AAC, WebM audio | ✅ ¹⁶ | – |
-| 2D images: JPEG, PNG, WebP, AVIF, GIF, BMP - one, or a set (.zip, several dropped) | ✅ ¹⁷ | – |
+| 2D images: JPEG, PNG, WebP, AVIF, GIF, BMP, TIFF (one page, or a pyramid), PTM / RTI (relit) - one, or a set (.zip, several dropped, a IIIF manifest of images) | ✅ ¹⁷ | – |
 
 > - ¹ via Blender (`scripts/convert.py`)
 > - ² via `IfcConvert` (+ metadata export, see below)

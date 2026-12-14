@@ -32,6 +32,16 @@ const IMAGE_FORMATS = {
   avif: "image/avif",
   gif: "image/gif",
   bmp: "image/bmp",
+  // Relit images (rti-relight.js): no registered media types.
+  ptm: "image/x-ptm",
+  rti: "image/x-rti",
+  hsh: "image/x-rti",
+};
+
+// Shown as an Image (tiff-image.js) or as a volume, by what the file holds.
+export const TIFF_FORMATS = {
+  tif: "image/tiff",
+  tiff: "image/tiff",
 };
 
 const extensionOf = (url) => String(url || "").split(/[?#]/)[0].split(".").pop().toLowerCase();
@@ -57,6 +67,7 @@ export function isShownMediaBody(type, url) {
   const kind = String(type || "").toLowerCase();
   const extension = extensionOf(url);
   if (kind === "sound" || kind === "audio") return Boolean(SOUND_FORMATS[extension]);
-  if (kind === "image") return Boolean(IMAGE_FORMATS[extension]);
+  // A TIFF: a 2D image, or a stack of planes the viewer shows as a volume.
+  if (kind === "image") return Boolean(IMAGE_FORMATS[extension] || TIFF_FORMATS[extension]);
   return false;
 }

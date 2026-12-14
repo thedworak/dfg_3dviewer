@@ -3024,6 +3024,26 @@ canvas.viewer-image-panel_histogram:focus-visible {
   outline-offset: 1px;
 }
 
+/* The light of a relit image (PTM, RTI): a disc it is dragged on. */
+.mainContainer canvas.viewer-image-panel_light-pad,
+canvas.viewer-image-panel_light-pad {
+  position: relative;
+  z-index: auto;
+  display: block;
+  width: 132px;
+  height: 132px;
+  margin: 4px auto 6px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+canvas.viewer-image-panel_light-pad:focus-visible {
+  outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
+  outline-offset: 2px;
+}
+
 /* Under it: its scale, its channels, the black and white points. */
 .viewer-image-panel_histogram-tools {
   display: flex;

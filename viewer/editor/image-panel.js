@@ -82,7 +82,8 @@ export function attachImagePanel(Viewer) {
         state.api = api;
         // Settings a manifest gave before the module was there.
         api.applyImageSettings(root);
-        state.unsubscribe = api.onImageChange(root, () => Viewer.onImageShown());
+        // A relit image's new statistics: its histogram again, not the window.
+        state.unsubscribe = api.onImageChange(root, (change) => (change === "statistics" ? Viewer.drawImageHistogram() : Viewer.onImageShown()));
         Viewer.createImagePanel();
         Viewer.createImageStrip();
         Viewer.updateEditorToolbarState?.();
@@ -596,6 +597,24 @@ export function attachImagePanel(Viewer) {
         () => t("image.levelsReset", "Reset the black and white points"));
       ui.body.appendChild(tools);
 
+      // A relit image (PTM, RTI): where its light is - dragged on a disc
+      // (the centre: from straight above; the rim: raking), or set by its
+      // direction and height.
+      if (info.relight) {
+        heading(() => t("image.light", "Light"));
+        ui.lightPad = el("canvas", "viewer-image-panel_light-pad");
+        ui.lightPad.width = 264;
+        ui.lightPad.height = 264;
+        ui.lightPad.tabIndex = 0;
+        ui.body.appendChild(ui.lightPad);
+        labels.push([ui.lightPad, () => t("image.lightPad", "Light: drag on the disc - the centre lights from above, the rim rakes; arrow keys move it")]);
+        Viewer.attachImageLightDrag(ui.lightPad);
+        ui.lightAzimuth = slider(0, 359, 1, Math.round(settings.lightAzimuth), (value) => Viewer.updateImageSettings((s) => { s.lightAzimuth = value; }));
+        row(() => t("image.lightAzimuth", { value: `${Math.round(live().lightAzimuth)}°` }, "Light from {value}"), ui.lightAzimuth);
+        ui.lightElevation = slider(1, 90, 1, Math.round(settings.lightElevation), (value) => Viewer.updateImageSettings((s) => { s.lightElevation = value; }));
+        row(() => t("image.lightElevation", { value: `${Math.round(live().lightElevation)}°` }, "Light height {value}"), ui.lightElevation);
+      }
+
       heading(() => t("image.adjust", "Adjust"));
       row(() => t("image.brightness", { value: `${Math.round(live().brightness * 200)}` }, "Brightness {value}"),
         slider(-100, 100, 1, Math.round(settings.brightness * 200), (value) => Viewer.updateImageSettings((s) => { s.brightness = value / 200; })));
@@ -705,7 +724,94 @@ export function attachImagePanel(Viewer) {
         if (element instanceof HTMLCanvasElement) element.setAttribute("aria-label", text());
         else element.textContent = text();
       });
+      [["lightAzimuth", ui.lightAzimuth], ["lightElevation", ui.lightElevation]].forEach(([key, input]) => {
+        if (input && document.activeElement !== input) fillRange(Object.assign(input, { value: String(Math.round(settings[key])) }));
+      });
       Viewer.drawImageHistogram();
+      Viewer.drawImageLightPad();
+    },
+
+    // The light of a relit image on its disc: a dot where it is seen from
+    // above the surface (the centre: overhead), a line from the centre.
+    drawImageLightPad() {
+      const state = Viewer.imageState;
+      const canvas = state?.ui?.lightPad;
+      if (!canvas?.isConnected) return;
+      const context = canvas.getContext("2d");
+      const { width, height } = canvas;
+      const settings = state.root.userData.image;
+      const radius = width / 2 - 8;
+      const cx = width / 2;
+      const cy = height / 2;
+      const style = getComputedStyle(canvas);
+      const accent = style.getPropertyValue("--viewer-gui-slider-fill").trim() || "#f5a524";
+      context.clearRect(0, 0, width, height);
+      const shade = context.createRadialGradient(cx - radius * 0.3, cy - radius * 0.3, radius * 0.1, cx, cy, radius);
+      shade.addColorStop(0, "rgba(255,255,255,0.18)");
+      shade.addColorStop(1, "rgba(255,255,255,0.04)");
+      context.fillStyle = shade;
+      context.beginPath();
+      context.arc(cx, cy, radius, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = "rgba(255,255,255,0.25)";
+      context.lineWidth = 2;
+      context.stroke();
+      [0.5].forEach((ring) => {
+        context.beginPath();
+        context.arc(cx, cy, radius * ring, 0, Math.PI * 2);
+        context.stroke();
+      });
+      const azimuth = THREE.MathUtils.degToRad(settings.lightAzimuth);
+      const reach = Math.cos(THREE.MathUtils.degToRad(settings.lightElevation));
+      const x = cx + Math.cos(azimuth) * reach * radius;
+      const y = cy - Math.sin(azimuth) * reach * radius;
+      context.strokeStyle = accent;
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(cx, cy);
+      context.lineTo(x, y);
+      context.stroke();
+      context.fillStyle = accent;
+      context.beginPath();
+      context.arc(x, y, 12, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = "rgba(0,0,0,0.5)";
+      context.lineWidth = 2;
+      context.stroke();
+    },
+
+    // Dragging the light on its disc; arrow keys turn it (left, right) and
+    // raise or lower it (up, down), Shift by 10°.
+    attachImageLightDrag(canvas) {
+      const place = (event) => {
+        const box = canvas.getBoundingClientRect();
+        const radius = box.width / 2 - (8 * box.width) / canvas.width;
+        const dx = (event.clientX - box.left - box.width / 2) / radius;
+        const dy = -(event.clientY - box.top - box.height / 2) / radius;
+        const reach = Math.min(1, Math.hypot(dx, dy));
+        Viewer.updateImageSettings((s) => {
+          s.lightAzimuth = Math.round(((THREE.MathUtils.radToDeg(Math.atan2(dy, dx)) + 360) % 360) * 10) / 10;
+          s.lightElevation = Math.round(THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.acos(reach)), 1, 90) * 10) / 10;
+        });
+      };
+      canvas.addEventListener("pointerdown", (event) => {
+        canvas.setPointerCapture(event.pointerId);
+        place(event);
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (canvas.hasPointerCapture(event.pointerId)) place(event);
+      });
+      canvas.addEventListener("keydown", (event) => {
+        const step = event.shiftKey ? 10 : 2;
+        const turn = { ArrowLeft: step, ArrowRight: -step }[event.key] || 0;
+        const raise = { ArrowUp: step, ArrowDown: -step }[event.key] || 0;
+        if (!turn && !raise) return;
+        event.preventDefault();
+        Viewer.updateImageSettings((s) => {
+          s.lightAzimuth = (s.lightAzimuth + turn + 360) % 360;
+          s.lightElevation = THREE.MathUtils.clamp(s.lightElevation + raise, 1, 90);
+        });
+      });
     },
 
     // How the histogram is shown (not a setting of the image): its scale

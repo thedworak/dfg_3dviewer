@@ -19,6 +19,11 @@
 //                          dark colours of a photo towards purple (in
 //                          shadow, 2 to 4 levels of 255 on a fifth of the
 //                          pixels, whatever its quality)
+//     [--etc1s-correct]    with --gltfpack, the other way: ETC1S, each
+//                          texture encoded twice - the first encoding's
+//                          error (read back) is taken off the image before
+//                          the second, which cancels most of that shift at
+//                          ETC1S's size; textures take twice as long
 //
 // The triangles are split in space, the longest side first, four ways a
 // level, until a tile holds `--triangles`. The leaves are the model's own
@@ -30,9 +35,11 @@
 // that repeat (an island over more than its texture) or are moved
 // (KHR_texture_transform) are taken whole: written once a size beside the
 // tiles (textures/), an outside image of every tile that uses it, which the
-// viewer draws from one texture (viewer/tiles-outside-files.js). With
-// --gltfpack (KTX2) they are again in every tile, which the tool warns of
-// when that is most of the model (a building drawn by hand):
+// viewer draws from one texture (viewer/tiles-outside-files.js) - WebP, or
+// with --gltfpack KTX2 (gltfpack on the texture alone; the tiles packed
+// without it, keeping their materials' extras and texture coordinates,
+// and it linked in after). A model mostly of such textures (a building
+// drawn by hand) still has its tiles' own atlases small:
 // scripts/one-shell.mjs and levels suit it better. Scans and
 // photogrammetry, each place with its own piece of the atlas, are what
 // this is for.
@@ -65,12 +72,12 @@ const option = (name, fallback) => {
   return index >= 0 ? args[index + 1] : fallback;
 };
 // Flags that take no value.
-const FLAGS = new Set(["--uastc"]);
+const FLAGS = new Set(["--uastc", "--etc1s-correct"]);
 const input = args.find((arg, index) => !arg.startsWith("-") && !(args[index - 1]?.startsWith("-") && !FLAGS.has(args[index - 1])));
 const output = option("-o", null);
 const folder = option("--dir", null);
 if (!input || (!output && !folder)) {
-  console.error("usage: node scripts/one-tile.mjs model.glb -o model.one4d [--dir tiles/] [--triangles 40000] [--texture 1024] [--quality 82] [--gltfpack path [--uastc]]");
+  console.error("usage: node scripts/one-tile.mjs model.glb -o model.one4d [--dir tiles/] [--triangles 40000] [--texture 1024] [--quality 82] [--gltfpack path [--uastc | --etc1s-correct]]");
   process.exit(2);
 }
 const number = (name, fallback, min) => {
@@ -87,6 +94,8 @@ const QUALITY = Math.min(100, number("--quality", 82, 1));
 const GLTFPACK = option("--gltfpack", process.env.GLTFPACK_BIN || "");
 const UASTC = args.includes("--uastc");
 if (UASTC && !GLTFPACK) console.warn("warning: --uastc is for KTX2 textures (--gltfpack): left out");
+const CORRECT = args.includes("--etc1s-correct") && Boolean(GLTFPACK) && !UASTC;
+if (args.includes("--etc1s-correct") && !CORRECT) console.warn("warning: --etc1s-correct is for ETC1S textures (--gltfpack, without --uastc): left out");
 // Pixels round a texture island, against its neighbours' colour.
 const PAD = 2;
 // An island may be this many textures wide (a little over one: its edge
@@ -120,30 +129,43 @@ const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 // KTX2 textures as PNG: sharp reads no KTX2. three.js' BasisU transcoder
 // (ETC1S and UASTC), RGBA at full size, the colour values as they are.
 
-async function decodeKTX2(document) {
-  const textures = document.getRoot().listTextures().filter((texture) => texture.getMimeType() === "image/ktx2");
-  if (!textures.length) return;
+let basisModule = null;
+async function basisTranscoder() {
+  if (basisModule) return basisModule;
   const require = createRequire(import.meta.url);
   const folder = dirname(require.resolve("three/examples/jsm/libs/basis/basis_transcoder.js"));
   // An Emscripten script (CommonJS) in a package of ES modules.
   const module = { exports: {} };
   new Function("module", "exports", "require", "__dirname", readFileSync(join(folder, "basis_transcoder.js"), "utf8"))(module, module.exports, require, folder);
-  const basis = await module.exports({ wasmBinary: readFileSync(join(folder, "basis_transcoder.wasm")) });
-  basis.initializeBasis();
+  basisModule = await module.exports({ wasmBinary: readFileSync(join(folder, "basis_transcoder.wasm")) });
+  basisModule.initializeBasis();
+  return basisModule;
+}
+
+// A KTX2 image's pixels: { data (RGBA), width, height }.
+async function ktx2Pixels(bytes, name = "") {
+  const basis = await basisTranscoder();
   const RGBA32 = 13;
+  const file = new basis.KTX2File(bytes);
+  try {
+    if (!file.isValid() || !file.startTranscoding()) throw new Error(`KTX2 texture "${name}" cannot be read`);
+    const [width, height] = [file.getWidth(), file.getHeight()];
+    const pixels = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, RGBA32));
+    if (!file.transcodeImage(pixels, 0, 0, 0, RGBA32, 0, -1, -1)) throw new Error(`KTX2 texture "${name}" cannot be decoded`);
+    return { data: pixels, width, height };
+  } finally {
+    file.close();
+    file.delete();
+  }
+}
+
+async function decodeKTX2(document) {
+  const textures = document.getRoot().listTextures().filter((texture) => texture.getMimeType() === "image/ktx2");
+  if (!textures.length) return;
   for (const texture of textures) {
-    const file = new basis.KTX2File(texture.getImage());
-    try {
-      if (!file.isValid() || !file.startTranscoding()) throw new Error(`KTX2 texture "${texture.getName()}" cannot be read`);
-      const [width, height] = [file.getWidth(), file.getHeight()];
-      const pixels = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, RGBA32));
-      if (!file.transcodeImage(pixels, 0, 0, 0, RGBA32, 0, -1, -1)) throw new Error(`KTX2 texture "${texture.getName()}" cannot be decoded`);
-      const png = await sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
-      texture.setImage(new Uint8Array(png)).setMimeType("image/png");
-    } finally {
-      file.close();
-      file.delete();
-    }
+    const { data, width, height } = await ktx2Pixels(texture.getImage(), texture.getName());
+    const png = await sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+    texture.setImage(new Uint8Array(png)).setMimeType("image/png");
   }
   document.getRoot().listExtensionsUsed().find((extension) => extension.extensionName === "KHR_texture_basisu")?.dispose();
   console.log(`${textures.length} KTX2 texture(s) decoded`);
@@ -495,10 +517,13 @@ async function pixels(texture, level) {
   }
   return hit;
 }
-// WebP; for gltfpack to compress again, nothing lost before.
-const encode = (image, slot) => (GLTFPACK
-  ? image.png({ compressionLevel: 1 }).toBuffer()
-  : image.webp({ quality: slot === "Normal" ? Math.max(QUALITY, 90) : QUALITY }).toBuffer());
+// WebP; for gltfpack to compress again, nothing lost before (PNG; its
+// ETC1S error taken off first with --etc1s-correct).
+const encode = async (image, slot) => {
+  if (!GLTFPACK) return image.webp({ quality: slot === "Normal" ? Math.max(QUALITY, 90) : QUALITY }).toBuffer();
+  const png = await image.png({ compressionLevel: 1 }).toBuffer();
+  return CORRECT && slot !== "Normal" ? corrected(png, slot) : png;
+};
 const IMAGE_TYPE = GLTFPACK ? "image/png" : "image/webp";
 // The compressed formats are made of blocks of 4 x 4.
 const blocks = (value) => Math.max(4, Math.round(value / 4) * 4);
@@ -659,8 +684,8 @@ async function tileTextures(id, vertices, indices, limit, shrink) {
     const [width, height] = texture.getSize() || [side, side];
     const scale = Math.min(1, side / Math.max(width, height));
     const size = [blocks(width * scale), blocks(height * scale)];
-    // WebP: one file beside the tiles, which every tile names.
-    images.set(slot, GLTFPACK ? await encode(resized(texture, size), slot) : { uri: await sharedImage(texture, slot, size) });
+    // One file beside the tiles, which every tile names: WebP, or KTX2.
+    images.set(slot, { uri: await sharedImage(texture, slot, size) });
   }
   return { images, uv: null, shrink: Math.max(1, Math.max(fullWidth, fullHeight) / side) };
 }
@@ -674,8 +699,9 @@ let sharedPixels = 0;
 function sharedImage(texture, slot, size) {
   const key = `${root.listTextures().indexOf(texture)}/${slot}/${size.join("x")}`;
   if (!sharedImages.has(key)) {
-    const uri = `textures/${String(sharedImages.size).padStart(4, "0")}.webp`;
-    sharedImages.set(key, encode(resized(texture, size), slot).then((bytes) => {
+    const uri = `textures/${String(sharedImages.size).padStart(4, "0")}.${GLTFPACK ? "ktx2" : "webp"}`;
+    const bytes = encode(resized(texture, size), slot);
+    sharedImages.set(key, (GLTFPACK ? bytes.then((png) => packImage(png, slot, uri)) : bytes).then((bytes) => {
       files[uri] = new Uint8Array(bytes);
       sharedPixels += size[0] * size[1];
       return uri;
@@ -688,20 +714,14 @@ function sharedImage(texture, slot, size) {
 // image of one pixel (named "shared:<path>") written in, its place in the
 // JSON given the path from the tile's folder ("../textures/...").
 const STAND_IN = new Uint8Array(await sharp({ create: { width: 1, height: 1, channels: 4, background: { r: 128, g: 128, b: 128, alpha: 1 } } }).png().toBuffer());
-function linkSharedImages(glb) {
-  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
-  const jsonLength = view.getUint32(12, true);
-  const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength)));
-  let changed = false;
-  for (const image of json.images || []) {
-    if (!image.name?.startsWith("shared:")) continue;
-    image.uri = `../${image.name.slice("shared:".length)}`;
-    image.name = basename(image.uri);
-    delete image.bufferView;
-    delete image.mimeType;
-    changed = true;
-  }
-  if (!changed) return glb;
+const glbJson = (glb) => {
+  const length = new DataView(glb.buffer, glb.byteOffset, glb.byteLength).getUint32(12, true);
+  return JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + length)));
+};
+
+// A GLB with another JSON chunk, its binary chunk as it was.
+function withJson(glb, json) {
+  const jsonLength = new DataView(glb.buffer, glb.byteOffset, glb.byteLength).getUint32(12, true);
   let text = new TextEncoder().encode(JSON.stringify(json));
   const padded = new Uint8Array((text.length + 3) & ~3).fill(0x20);
   padded.set(text);
@@ -716,6 +736,110 @@ function linkSharedImages(glb) {
   out.set(text, 20);
   out.set(rest, 20 + text.length);
   return out;
+}
+
+// The first image of a GLB, its bytes (in the binary chunk).
+function firstImage(glb) {
+  const json = glbJson(glb);
+  const jsonLength = new DataView(glb.buffer, glb.byteOffset, glb.byteLength).getUint32(12, true);
+  const bin = glb.subarray(20 + jsonLength + 8);
+  const image = json.images?.[0];
+  const view = json.bufferViews?.[image?.bufferView];
+  if (!view || (view.buffer || 0) !== 0) throw new Error("gltfpack wrote no image in its binary chunk");
+  return bin.slice(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
+}
+
+// gltfpack on an image alone (a triangle that shows it, in the slot it is
+// for: normal maps are UASTC), its KTX2.
+async function packImage(png, slot, name) {
+  const document = new Document().setLogger(quiet);
+  const buffer = document.createBuffer();
+  const accessor = (type, array) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const material = document.createMaterial("image");
+  material[`set${slot}Texture`](document.createTexture("image").setImage(new Uint8Array(png)).setMimeType("image/png"));
+  const prim = document.createPrimitive()
+    .setAttribute("POSITION", accessor("VEC3", new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])))
+    .setAttribute("NORMAL", accessor("VEC3", new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1])))
+    .setAttribute("TEXCOORD_0", accessor("VEC2", new Float32Array([0, 0, 1, 0, 0, 1])))
+    .setMaterial(material);
+  document.createScene().addChild(document.createNode().setMesh(document.createMesh().addPrimitive(prim)));
+  const out = await gltfpack(await io.writeBinary(document), `image-${name}`, ["-tc", ...(UASTC || slot === "Normal" ? ["-tu"] : [])]);
+  return firstImage(out);
+}
+
+// --etc1s-correct: the image less its ETC1S error (encoded once and read
+// back), at most 24 levels a channel - encoded again, its error mostly
+// cancels.
+async function corrected(png, slot) {
+  const ktx2 = await packImage(png, slot, `correct-${correctedCount++}`);
+  const decoded = await ktx2Pixels(ktx2, "correction");
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (decoded.width !== info.width || decoded.height !== info.height) return png;
+  const out = Buffer.from(data);
+  for (let i = 0; i < out.length; i += 4) {
+    for (let c = 0; c < 3; c += 1) {
+      const error = Math.max(-24, Math.min(24, data[i + c] - decoded.data[i + c]));
+      out[i + c] = Math.max(0, Math.min(255, data[i + c] + error));
+    }
+  }
+  return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+}
+let correctedCount = 0;
+
+// A tile packed by gltfpack: its shared textures (taken out before, kept
+// in its materials' extras, `oneShared`) linked in as outside KTX2 images.
+const SLOT_PATHS = {
+  BaseColor: ["pbrMetallicRoughness", "baseColorTexture"],
+  MetallicRoughness: ["pbrMetallicRoughness", "metallicRoughnessTexture"],
+  Normal: [null, "normalTexture"],
+  Occlusion: [null, "occlusionTexture"],
+  Emissive: [null, "emissiveTexture"],
+};
+function linkSharedKtx2(glb) {
+  const json = glbJson(glb);
+  let changed = false;
+  for (const material of json.materials || []) {
+    const shared = material.extras?.oneShared;
+    if (!shared) continue;
+    for (const [slot, link] of Object.entries(shared)) {
+      json.images ??= [];
+      json.textures ??= [];
+      json.samplers ??= [];
+      const image = json.images.push({ uri: `../${link.uri}`, mimeType: "image/ktx2", name: basename(link.uri) }) - 1;
+      const sampler = json.samplers.push({ wrapS: link.wrapS, wrapT: link.wrapT }) - 1;
+      const texture = json.textures.push({ sampler, extensions: { KHR_texture_basisu: { source: image } } }) - 1;
+      const info = { index: texture, ...(link.texCoord ? { texCoord: link.texCoord } : {}), ...(link.extra || {}) };
+      if (link.transform) {
+        info.extensions = { KHR_texture_transform: link.transform };
+        json.extensionsUsed = [...new Set([...(json.extensionsUsed || []), "KHR_texture_transform"])];
+      }
+      const [parent, key] = SLOT_PATHS[slot];
+      if (parent) (material[parent] ??= {})[key] = info;
+      else material[key] = info;
+    }
+    delete material.extras.oneShared;
+    if (!Object.keys(material.extras).length) delete material.extras;
+    changed = true;
+  }
+  if (!changed) return glb;
+  json.extensionsUsed = [...new Set([...(json.extensionsUsed || []), "KHR_texture_basisu"])];
+  json.extensionsRequired = [...new Set([...(json.extensionsRequired || []), "KHR_texture_basisu"])];
+  return withJson(glb, json);
+}
+
+function linkSharedImages(glb) {
+  const json = glbJson(glb);
+  let changed = false;
+  for (const image of json.images || []) {
+    if (!image.name?.startsWith("shared:")) continue;
+    image.uri = `../${image.name.slice("shared:".length)}`;
+    image.name = basename(image.uri);
+    delete image.bufferView;
+    delete image.mimeType;
+    changed = true;
+  }
+  if (!changed) return glb;
+  return withJson(glb, json);
 }
 
 // How big a texel of a material's full texture is in the model's space.
@@ -775,21 +899,29 @@ async function drain() {
   await Promise.all(running);
   if (failed) throw failed;
 }
-async function packTile(bytes, uri) {
+async function gltfpack(bytes, uri, flags) {
   const name = uri.replace(/\W/g, "-");
   const from = join(work, `${name}.in.glb`);
   const to = join(work, `${name}.glb`);
   writeFileSync(from, bytes);
   try {
-    // UV at 16 bits: 12 (its default) are a whole pixel of a 4096 px atlas.
-    await promisify(execFile)(GLTFPACK, ["-i", from, "-o", to, "-cc", "-km", "-vp", "16", "-vt", "16", "-tc", ...(UASTC ? ["-tu"] : ["-tu", "normal"]), "-tj", "2"]);
+    await promisify(execFile)(GLTFPACK, ["-i", from, "-o", to, ...flags]);
     return new Uint8Array(readFileSync(to));
   } catch (error) {
-    throw new Error(`gltfpack on tile ${uri}: ${`${error.stdout || ""}${error.stderr || ""}`.trim() || error.message}`);
+    throw new Error(`gltfpack on ${uri}: ${`${error.stdout || ""}${error.stderr || ""}`.trim() || error.message}`);
   } finally {
     rmSync(from, { force: true });
     rmSync(to, { force: true });
   }
+}
+// A tile: UV at 16 bits (12, its default, are a whole pixel of a 4096 px
+// atlas). One with shared textures (taken out, `shared`): its extras and
+// its texture coordinates kept, as floats - no texture of its own to
+// carry their dequantization.
+async function packTile(bytes, uri, shared) {
+  const flags = ["-cc", "-km", "-vp", "16", ...(shared ? ["-ke", "-kv", "-vtf"] : ["-vt", "16"]), "-tc", ...(UASTC ? ["-tu"] : ["-tu", "normal"]), "-tj", "2"];
+  const packed = await gltfpack(bytes, `tile ${uri}`, flags);
+  return shared ? linkSharedKtx2(packed) : packed;
 }
 
 async function buildTile(node) {
@@ -802,6 +934,7 @@ async function buildTile(node) {
   document.createScene().addChild(document.createNode().setMesh(mesh));
   let error = result.error * MESH_WEIGHT;
 
+  let sharedInTile = false;
   const byMaterial = new Map();
   for (let i = 0; i < result.indices.length; i += 3) {
     const id = materialOf[own.vertices[result.indices[i]]];
@@ -841,6 +974,29 @@ async function buildTile(node) {
     if (materials[id]) {
       const material = copyToDocument(document, source, [materials[id]]).get(materials[id]);
       for (const [slot, image] of textures.images) {
+        // gltfpack: a shared texture is not in the tile it packs, but in
+        // its material's extras (linkSharedKtx2).
+        if (image.uri && GLTFPACK) {
+          const { info } = slotsOf(materials[id]).find((entry) => entry.slot === slot);
+          const transform = info.getExtension("KHR_texture_transform");
+          const extras = material.getExtras() || {};
+          extras.oneShared = {
+            ...extras.oneShared,
+            [slot]: {
+              uri: image.uri,
+              wrapS: info.getWrapS(),
+              wrapT: info.getWrapT(),
+              texCoord: info.getTexCoord(),
+              ...(slot === "Normal" ? { extra: { scale: materials[id].getNormalScale() } } : {}),
+              ...(slot === "Occlusion" ? { extra: { strength: materials[id].getOcclusionStrength() } } : {}),
+              ...(transform ? { transform: { offset: transform.getOffset(), scale: transform.getScale(), rotation: transform.getRotation() } } : {}),
+            },
+          };
+          material.setExtras(extras);
+          material[`set${slot}Texture`](null);
+          sharedInTile = true;
+          continue;
+        }
         material[`set${slot}Texture`](image.uri
           ? document.createTexture(`shared:${image.uri}`).setImage(STAND_IN).setMimeType("image/png")
           : document.createTexture(`${materials[id].getName() || id}-${slot}`).setImage(new Uint8Array(image)).setMimeType(IMAGE_TYPE));
@@ -873,7 +1029,7 @@ async function buildTile(node) {
     level.bytes += bytes.byteLength;
     progress(node, result.indices.length / 3, bytes.byteLength);
   };
-  if (GLTFPACK) await queue(async () => finish(await packTile(plain, uri)));
+  if (GLTFPACK) await queue(async () => finish(await packTile(plain, uri, sharedInTile)));
   else finish(plain);
 
   const children = [];
@@ -933,6 +1089,6 @@ const modelPixels = [...new Set([...slotTextures.values()].flat().map(({ texture
 if (modelPixels) console.log(`  the leaves' textures: ${(leafPixels / modelPixels).toFixed(2)} times the model's pixels`);
 if (sharedImages.size) console.log(`  textures taken whole, once each beside the tiles: ${sharedImages.size} file(s), ${(sharedPixels / 1e6).toFixed(1)} Mpx`);
 if (wholeTextures && leafPixels > modelPixels * 2) {
-  console.warn(`warning: the leaves hold the model's textures ${(leafPixels / modelPixels).toFixed(1)} times over (textures that repeat cannot be cut, and KTX2 ones are not shared): the viewer may run out of memory for the finest tiles. Larger tiles (--triangles) copy them less; WebP tiles (without --gltfpack) share them; scripts/one-shell.mjs may suit this model better.`);
+  console.warn(`warning: the leaves hold the model's textures ${(leafPixels / modelPixels).toFixed(1)} times over: the viewer may run out of memory for the finest tiles. Larger tiles (--triangles) copy them less; scripts/one-shell.mjs may suit this model better.`);
 }
 console.log(`done in ${seconds()}`);

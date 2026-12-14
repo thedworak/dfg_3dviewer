@@ -13,8 +13,11 @@ import THREE from "./init.js";
 //   a tile's ImageBitmaps when it drops the tile, which would close it for
 //   every other tile.
 //
-// Outside KTX2 images are not covered: three.js' KTX2 extension loads them
-// itself.
+// - an outside KTX2 image (KHR_texture_basisu: one-tile.mjs --gltfpack
+//   writes a texture that repeats once, as textures/*.ktx2; other tilers
+//   write a tile's images beside it) read the same way, transcoded once and
+//   shared as above: three.js' KTX2 extension would fetch it by its address
+//   itself (not from a .one4d) and transcode it again for every tile.
 
 const IMAGE = /^(?!data:|blob:)[^?#]*\.(?:webp|png|jpe?g|avif)(?:[?#].*)?$/i;
 const TYPES = { webp: "image/webp", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", avif: "image/avif" };
@@ -78,13 +81,44 @@ export function outsideFiles(fetchData) {
     };
   };
 
+  // A GLTFLoader plugin: KTX2 images named by their address go through a
+  // loader of their own (beforeRoot: before any texture is asked for),
+  // which reads them as above and transcodes each once (the tiles' KTX2
+  // loader), a copy for each tile; KTX2 images inside a tile as before.
+  const ktx2 = new Map();
+  const ktx2Plugin = (parser) => ({
+    name: "ONE4D_OUTSIDE_KTX2",
+    beforeRoot() {
+      const loader = parser.options.ktx2Loader;
+      const outsideKtx2 = (parser.json.images || []).some((image) => image.uri && !image.uri.startsWith("data:") && /\.ktx2(?:[?#]|$)/i.test(image.uri));
+      if (!loader || !outsideKtx2) return null;
+      parser.options.ktx2Loader = {
+        isKTX2Loader: true,
+        parse: (buffer, onLoad, onError) => loader.parse(buffer, onLoad, onError),
+        load(address, onLoad, _onProgress, onError) {
+          const url = plain(address);
+          if (!ktx2.has(url)) {
+            const pending = read(url).then((bytes) => new Promise((resolve, reject) => loader.parse(bytes, resolve, reject)));
+            ktx2.set(url, pending);
+            pending.catch(() => ktx2.delete(url));
+          }
+          ktx2.get(url).then((texture) => onLoad(texture.clone()), onError);
+        },
+      };
+      return null;
+    },
+  });
+
   return {
     pattern: IMAGE,
     imageLoader,
     bufferPlugin,
+    ktx2Plugin,
     dispose() {
       images.forEach((pending) => pending.then((texture) => texture.dispose(), () => {}));
       images.clear();
+      ktx2.forEach((pending) => pending.then((texture) => texture.dispose(), () => {}));
+      ktx2.clear();
     },
   };
 }

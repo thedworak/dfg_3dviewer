@@ -1,7 +1,7 @@
 import THREE from "./init.js";
 import { core } from "./core.js";
 import { readImageMetadata } from "./image-metadata.js";
-import { BASE_SIZE, tilesOver, wholeImageUrl } from "./IIIF/image-service.js";
+import { BASE_SIZE, readImageInfo, tilesOver, wholeImageUrl } from "./IIIF/image-service.js";
 
 // 2D images (JPEG, PNG, WebP, AVIF, GIF, BMP): one image, or a set of them
 // (a .zip of photos, several files dropped at once), shown as a plane facing
@@ -61,6 +61,10 @@ export const IMAGE_FILTER_DEFAULTS = Object.freeze({
   edges: 0,
   dstretch: false,
   falseColor: "none",
+  // The light of a relit image (PTM, RTI): from (degrees, 0: the right, 90:
+  // the top), and its height above the surface (degrees).
+  lightAzimuth: 135,
+  lightElevation: 45,
   black: 0,
   white: 1,
   compare: false,
@@ -440,6 +444,35 @@ function maxTextureSize() {
   return Math.min(MAX_TEXTURE, core.renderer?.capabilities?.maxTextureSize || 4096);
 }
 
+// The whole image of a service that reads its own pixels: at most BASE_SIZE
+// across when tiles follow, else at most the texture size.
+async function readerImage(reader) {
+  const limit = reader.tiles.length ? Math.min(BASE_SIZE, maxTextureSize()) : maxTextureSize();
+  const bitmap = await reader.readWhole(limit);
+  return { bitmap, width: reader.width, height: reader.height };
+}
+
+// A PTM or RTI relit under the settings' light: a texture rendered at its
+// size (rti-relight.js).
+async function relitImage(state, bytes) {
+  const { readRelightable, createRelighter } = await import("./rti-relight.js");
+  const data = readRelightable(bytes);
+  const relighter = createRelighter(core.renderer, data);
+  relighter.render(relightDirection(state.root.userData.image));
+  return { relighter, width: data.width, height: data.height, format: data.format };
+}
+
+function relightDirection(settings) {
+  const azimuth = THREE.MathUtils.degToRad(settings.lightAzimuth);
+  const elevation = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(settings.lightElevation, 1, 90));
+  return [Math.cos(elevation) * Math.cos(azimuth), Math.cos(elevation) * Math.sin(azimuth), Math.sin(elevation)];
+}
+
+function relitStatistics(relighter) {
+  const { pixels } = relighter.pixels(STATS_SIZE);
+  return imageStatistics(pixels);
+}
+
 // The image decoded, upright (EXIF orientation), at most the texture size.
 async function decode(blob) {
   const options = { imageOrientation: "from-image", premultiplyAlpha: "none", colorSpaceConversion: "none" };
@@ -473,12 +506,40 @@ function statisticsOf(bitmap) {
   return imageStatistics(context.getImageData(0, 0, width, height).data);
 }
 
+const extensionOf = (item) => String(item.file?.name || item.url || item.name || "").split(/[?#]/)[0].split(".").pop().toLowerCase();
+
+// An item read as a service when it is shown: an image service's info.json
+// (a manifest's Image: IIIF/image-manifest.js; its file when the service
+// fails), or a TIFF read a region at a time (tiff-image.js).
+async function serviceItem(item) {
+  if (item.iiif) return;
+  if (item.infoUrl) {
+    try {
+      item.iiif = await readImageInfo(item.infoUrl);
+      return;
+    } catch (error) {
+      if (!item.url) throw error;
+      console.warn(`${item.name}: its image service failed, its file shown`, error);
+      delete item.infoUrl;
+    }
+  }
+  if (!/^tiff?$/.test(extensionOf(item))) return;
+  const { tiffImageInfo } = await import("./tiff-image.js");
+  item.iiif = await tiffImageInfo(item.file ? { file: item.file } : { url: item.url }, item.name, null, { image: true });
+}
+
 // A small JPEG of the image for the filmstrip (a data: URL).
 export async function imageThumbnail(item) {
   if (item.thumbnail) return item.thumbnail;
-  const url = item.iiif ? wholeImageUrl(item.iiif, THUMBNAIL_SIZE * 2).url : item.url;
-  const blob = item.file || await (await fetch(url)).blob();
-  const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  await serviceItem(item);
+  let bitmap;
+  if (item.iiif?.readWhole) {
+    bitmap = await item.iiif.readWhole(THUMBNAIL_SIZE * 2);
+  } else {
+    const url = item.iiif ? wholeImageUrl(item.iiif, THUMBNAIL_SIZE * 2).url : item.url;
+    const blob = (item.iiif ? null : item.file) || await (await fetch(url)).blob();
+    bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  }
   const factor = Math.min(1, THUMBNAIL_SIZE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * factor));
@@ -531,33 +592,58 @@ export async function showImage(root, index, { onProgress = null } = {}) {
   const item = state.items[next];
   const token = {};
   state.loading = token;
-  const bytes = await itemBytes(item, onProgress);
-  const metadata = readImageMetadata(bytes, item.iiif ? "jpg" : item.name.split(".").pop());
-  const decoded = await decode(new Blob([bytes]));
-  const { bitmap } = decoded;
+  await serviceItem(item);
+  // A service that reads its own pixels (a TIFF: tiff-image.js) or one
+  // read by URL.
+  const reader = item.iiif?.readWhole ? item.iiif : null;
+  // PTM, RTI: relit on the GPU (rti-relight.js).
+  const relit = !item.iiif && /^(ptm|rti|hsh)$/.test(extensionOf(item));
+  const bytes = reader ? null : await itemBytes(item, onProgress);
+  let metadata;
+  let decoded;
+  if (relit) {
+    decoded = await relitImage(state, bytes);
+    metadata = { format: decoded.format, tags: {} };
+  } else {
+    metadata = reader ? { ...reader.metadata } : readImageMetadata(bytes, item.iiif ? "jpg" : extensionOf(item));
+    decoded = reader ? await readerImage(reader) : await decode(new Blob([bytes]));
+  }
+  const { bitmap, relighter } = decoded;
   // A service's image: its full size, not the size of the whole image read.
   const width = item.iiif ? item.iiif.width : decoded.width;
   const height = item.iiif ? item.iiif.height : decoded.height;
   if (state.loading !== token || !states.has(root)) {
-    bitmap.close();
+    bitmap?.close();
+    relighter?.dispose();
     return false;
   }
-  const stats = statisticsOf(bitmap);
-  const texture = new THREE.Texture(bitmap);
-  texture.flipY = false;
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = bitmap.width < width ? THREE.LinearFilter : THREE.NearestFilter;
-  texture.anisotropy = core.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
-  texture.needsUpdate = true;
+  let texture;
+  let stats;
+  if (relighter) {
+    texture = relighter.texture;
+    texture.anisotropy = core.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
+    stats = relitStatistics(relighter);
+  } else {
+    stats = statisticsOf(bitmap);
+    texture = new THREE.Texture(bitmap);
+    texture.flipY = false;
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = bitmap.width < width ? THREE.LinearFilter : THREE.NearestFilter;
+    texture.anisotropy = core.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
+    texture.needsUpdate = true;
+  }
   const previous = state.texture;
+  const previousRelighter = state.relighter;
   disposeDeepZoom(state);
+  state.relighter = relighter || null;
   state.texture = texture;
   state.stats = stats;
   state.index = next;
   state.loading = null;
-  if (previous) {
+  if (previousRelighter) previousRelighter.dispose();
+  else if (previous) {
     previous.image?.close?.();
     previous.dispose();
   }
@@ -571,23 +657,26 @@ export async function showImage(root, index, { onProgress = null } = {}) {
     name: item.name,
     index: next,
     count,
-    size: bytes.byteLength,
+    size: bytes?.byteLength ?? item.file?.size,
     width,
     height,
-    shown: [bitmap.width, bitmap.height],
+    shown: [texture.image.width, texture.image.height],
+    ...(relighter ? { relight: true } : {}),
     metersPerPixel,
-    ...(item.iiif ? {
+    ...(item.iiif && !reader ? {
       service: { id: item.iiif.id, version: item.iiif.version, level: item.iiif.level },
       deepZoom: true,
     } : {}),
+    ...(reader && item.iiif.tiles.length ? { deepZoom: true } : {}),
     ...metadata,
     tags: metadata.tags,
     // The service's image: its full size (the file read is its overview).
-    ...(item.iiif ? { width, height, size: undefined, format: `IIIF Image API ${item.iiif.version}` } : {}),
+    ...(item.iiif && !reader ? { width, height, size: undefined, format: `IIIF Image API ${item.iiif.version}` } : {}),
+    ...(reader ? { width, height } : {}),
   };
   const uniforms = state.material.uniforms;
   uniforms.map.value = texture;
-  uniforms.texel.value.set(1 / bitmap.width, 1 / bitmap.height);
+  uniforms.texel.value.set(1 / texture.image.width, 1 / texture.image.height);
   uniforms.levelLow.value.fromArray(stats.low);
   uniforms.levelHigh.value.fromArray(stats.high);
   uniforms.lut.value.image.data.set(stats.lut);
@@ -595,7 +684,7 @@ export async function showImage(root, index, { onProgress = null } = {}) {
   uniforms.dMean.value.fromArray(stats.dstretch.mean);
   const m = stats.dstretch.matrix;
   uniforms.dMatrix.value.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
-  if (item.iiif?.tiles.length) state.deep = createDeepZoom(state, item.iiif, bitmap.width);
+  if (item.iiif?.tiles.length) state.deep = createDeepZoom(state, item.iiif, texture.image.width);
   applyImageSettings(root);
   state.listeners.forEach((listener) => listener("image"));
   return true;
@@ -764,11 +853,16 @@ async function loadTile(state, deep, tile) {
   tile.abort = new AbortController();
   deep.active += 1;
   try {
-    const response = await fetch(tile.url, { signal: tile.abort.signal });
-    if (!response.ok) throw new Error(`${response.status}`);
-    const bitmap = await createImageBitmap(await response.blob(), {
-      imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none",
-    });
+    let bitmap;
+    if (deep.info.readTile) {
+      bitmap = await deep.info.readTile(tile, tile.abort.signal);
+    } else {
+      const response = await fetch(tile.url, { signal: tile.abort.signal });
+      if (!response.ok) throw new Error(`${response.status}`);
+      bitmap = await createImageBitmap(await response.blob(), {
+        imageOrientation: "none", premultiplyAlpha: "none", colorSpaceConversion: "none",
+      });
+    }
     if (deep.closed || !deep.tiles.has(tile.key)) {
       bitmap.close();
       return;
@@ -832,10 +926,35 @@ export function applyImageSettings(root) {
   u.falseColor.value = Math.max(0, FALSE_COLOR_MAPS.indexOf(s.falseColor));
   u.black.value = THREE.MathUtils.clamp(Number(s.black) || 0, 0, 0.99);
   u.white.value = THREE.MathUtils.clamp(Number.isFinite(s.white) ? s.white : 1, u.black.value + 0.01, 1);
+  if (state.relighter) relight(state, s);
   const line = s.compare && s.compareMode === "line";
   u.split.value = line ? s.split : -1;
   state.loupeOn = Boolean(s.compare && !line);
   showLoupe(state);
+}
+
+// A relit image under the settings' light; its statistics (the histogram,
+// auto levels) follow once the light rests.
+function relight(state, settings) {
+  const direction = relightDirection(settings);
+  const last = state.relighter.light;
+  if (last && direction.every((value, i) => Math.abs(value - last[i]) < 1e-6)) return;
+  state.relighter.render(direction);
+  clearTimeout(state.relitStats);
+  state.relitStats = setTimeout(() => {
+    if (!state.relighter || !states.has(state.root)) return;
+    const stats = relitStatistics(state.relighter);
+    state.stats = stats;
+    const u = state.material.uniforms;
+    u.levelLow.value.fromArray(stats.low);
+    u.levelHigh.value.fromArray(stats.high);
+    u.lut.value.image.data.set(stats.lut);
+    u.lut.value.needsUpdate = true;
+    u.dMean.value.fromArray(stats.dstretch.mean);
+    const m = stats.dstretch.matrix;
+    u.dMatrix.value.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
+    state.listeners.forEach((listener) => listener("statistics"));
+  }, 250);
 }
 
 // Where the loupe is (image2d's settings say whether there is one): `x`,
@@ -911,8 +1030,13 @@ export function disposeImage(root) {
   states.delete(root);
   state.loading = null;
   state.listeners.clear();
-  state.texture?.image?.close?.();
-  state.texture?.dispose();
+  clearTimeout(state.relitStats);
+  if (state.relighter) state.relighter.dispose();
+  else {
+    state.texture?.image?.close?.();
+    state.texture?.dispose();
+  }
+  state.relighter = null;
   state.material.uniforms.lut.value.dispose();
   state.material.dispose();
   state.plane.geometry.dispose();

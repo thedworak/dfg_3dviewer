@@ -35,6 +35,17 @@ export const loadVolume = async () => import("./volume.js");
 export const loadAudio = async () => import("./audio.js");
 // 2D images, one or a set (image2d.js).
 export const loadImage2D = async () => import("./image2d.js");
+
+// The images of a manifest of images (main.js setupManifesto), when the
+// model opened is its first one; taken once.
+function takeManifestImageSet(modelPath) {
+  const set = core.manifestImageSet;
+  if (!set) return null;
+  const url = new URL(modelPath, window.location.href).href;
+  if (url !== set.url) return null;
+  core.manifestImageSet = null;
+  return set.items;
+}
 // The One (.one4d) containers (one/one-viewer.js), with the first one.
 export const loadOne = async () => import("./one/one-viewer.js");
 // The surface volume the worker builds next to an uploaded splat model
@@ -1270,8 +1281,11 @@ export async function loadModel() {
       case "bmp":
       case "webp":
       case "avif":
-      case "gif": {
-        // A 2D image, or the images of a set (a .zip of photos, several
+      case "gif":
+      case "ptm":
+      case "rti":
+      case "hsh": {
+        // A 2D image (PTM, RTI: relit, rti-relight.js), or the images of a set (a .zip of photos, several
         // files dropped together: image2d.js) - unless they are the slices
         // of a scan (extract-helper.js), a volume: on to the case below.
         const file = core.localFiles.get(modelPath);
@@ -1279,11 +1293,12 @@ export async function loadModel() {
         if (!(fromArchive && core.archiveImageMode === "slices")) {
           const { buildImageModel } = await loadImage2D();
           const set = fromArchive && core.archiveImageMode === "set" ? core.archiveFiles : null;
-          const items = set
+          const manifestSet = file ? null : takeManifestImageSet(modelPath);
+          const items = manifestSet || (set
             ? set.map((item) => ({ name: item.name.split("/").pop(), file: item }))
             : [file
               ? { name: file.name, file }
-              : { name: core.fileObject.filename.split("/").pop(), url: new URL(modelPath, window.location.href).href }];
+              : { name: core.fileObject.filename.split("/").pop(), url: new URL(modelPath, window.location.href).href }]);
           // The download of the image shown first moves the progress.
           updateLoadingStage("loadingLog.preparingGeometry");
           const object = await buildImageModel(items, {
@@ -1324,6 +1339,33 @@ export async function loadModel() {
         // DICOM series.
         const { buildDirectVolumeModel } = await loadVolume();
         const file = core.localFiles.get(modelPath);
+        // A TIFF of one page, or a pyramid (its reduced copies after it):
+        // a 2D image, read a region at a time (tiff-image.js).
+        const manifestSet = /^tiff?$/i.test(core.fileObject.extension) && !file ? takeManifestImageSet(modelPath) : null;
+        if (manifestSet) {
+          const { buildImageModel } = await loadImage2D();
+          const object = await buildImageModel(manifestSet, { name: core.fileObject.basename || "Image", onProgress });
+          await afterLoad({ object });
+          break;
+        }
+        if (/^tiff?$/i.test(core.fileObject.extension)) {
+          const { tiffImageInfo } = await import("./tiff-image.js");
+          const fileName = file?.name || core.fileObject.filename;
+          const info = await tiffImageInfo(
+            file ? { file } : { url: new URL(modelPath, window.location.href).href },
+            fileName,
+            file && core.archiveFiles?.includes(file) ? core.archiveFiles : null,
+          );
+          if (info) {
+            const { buildImageModel } = await loadImage2D();
+            updateLoadingStage("loadingLog.preparingGeometry", 99);
+            const object = await buildImageModel([{ name: fileName.split("/").pop(), iiif: info, file }], {
+              name: core.fileObject.basename || "Image",
+            });
+            await afterLoad({ object });
+            break;
+          }
+        }
         const object = await buildDirectVolumeModel(
           core.fileObject.extension.toLowerCase(),
           file ? { file } : { url: new URL(modelPath, window.location.href).href },
@@ -1442,7 +1484,10 @@ export async function loadModel() {
           ]);
           updateLoadingStage("loadingLog.preparingGeometry", 99);
           const name = decodeURIComponent(info.id.split("/").pop() || "Image");
-          const object = await buildImageModel([{ name, iiif: info }], { name });
+          // The first image of a manifest's set: the set.
+          const manifestSet = takeManifestImageSet(modelPath);
+          if (manifestSet) manifestSet[0].iiif = info;
+          const object = await buildImageModel(manifestSet || [{ name, iiif: info }], { name: manifestSet ? core.fileObject.basename || name : name });
           await afterLoad({ object });
           break;
         }

@@ -1195,7 +1195,7 @@ export function isModelBody(body) {
 }
 
 // Media type of a model file, from its extension (null when unknown).
-export { modelFormatOf, contentTypeOf } from "./model-formats.js";
+export { modelFormatOf, contentTypeOf, TIFF_FORMATS } from "./model-formats.js";
 
 export function modelUrlOf(body) {
   const { resource } = resolveBody(body);

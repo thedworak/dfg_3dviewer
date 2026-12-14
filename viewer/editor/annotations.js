@@ -34,6 +34,7 @@ import {
   buildSpatialScale,
   modelFormatOf,
   contentTypeOf,
+  TIFF_FORMATS,
   buildViewCameraAnnotation,
   commentsToAnnotationEntries,
   addImportedLight,
@@ -1426,6 +1427,10 @@ export function attachAnnotations(Viewer) {
               type: contentTypeOf(url),
               format: modelFormatOf(url) || (slot === 0 ? core.fileObject.mimeType : undefined) || undefined,
             };
+          // A TIFF shown as a 2D image (tiff-image.js), not a volume.
+          if (!info && root.userData?.isImage2D && TIFF_FORMATS[url.split(/[?#]/)[0].split(".").pop().toLowerCase()]) {
+            Object.assign(body, { type: "Image", format: "image/tiff" });
+          }
           return buildModelAnnotation(
             sceneId,
             slot === 0 ? `${sceneId}/annotation/model` : `${sceneId}/annotation/model/${slot + 1}`,

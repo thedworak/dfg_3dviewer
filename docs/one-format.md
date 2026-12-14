@@ -864,12 +864,26 @@ at rest, its animations left out; KTX2 textures are decoded first
 
 `--gltfpack /path/to/gltfpack` makes the tiles' textures KTX2 (BasisU): a
 bigger file, but about a third of the graphics memory. Textures that
-repeat are then again in every tile (the viewer's KTX2 loader reads no
-shared file). gltfpack's ETC1S shifts the dark colours of a photo towards
-purple - the darkest shadows of Malbork Castle: on a photo darkened to
-shadow, 2 to 4 levels of 255 on a fifth of the pixels, whatever the
-quality level, against none with UASTC - so `--uastc` makes every texture
-UASTC (gltfpack's `-tu`), about twice the size.
+repeat are shared as KTX2 too (`tiles/textures/0000.ktx2`): gltfpack makes
+each from the texture alone, and packs the tiles without them, keeping
+their materials' extras (`-ke`, where the link waits) and texture
+coordinates (`-kv`, as floats: `-vtf`); the tool links them in after as
+outside images of `KHR_texture_basisu`. The viewer reads such an image the
+way it reads the tiles - from inside the `.one4d` too - and transcodes it
+once for every tile that names it (`viewer/tiles-outside-files.js`, as it
+does any outside KTX2 image of another tiler's tiles).
+
+gltfpack's ETC1S shifts the dark colours of a photo towards purple - the
+darkest shadows of Malbork Castle: on a photo darkened to shadow, 2 to 4
+levels of 255 on a fifth of the pixels, whatever the quality level,
+against none with UASTC. Two ways round it: `--uastc` makes every texture
+UASTC (gltfpack's `-tu`), about twice the size; `--etc1s-correct` keeps
+ETC1S and encodes each texture twice - the first encoding read back, its
+error (at most 24 levels a channel) taken off the image, which the second
+encoding then mostly cancels - for twice the time on textures. (The tests
+run the tool's side of this with a stand-in for gltfpack,
+`tests/fake-gltfpack.mjs`; how far it takes the shift away is to be
+measured on a real photograph.)
 
 Malbork Castle (4.3 million triangles, six 8192 px textures, 272 MB as the
 original GLB) becomes 213 tiles on five levels: 224 MB with KTX2 textures

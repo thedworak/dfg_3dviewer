@@ -142,6 +142,7 @@
         "color": "#ffffff",
         "intensity": 1
       }
-    ]
+    ],
+    "metadata": "./examples/pagoda/metadata.json"
   }
 }

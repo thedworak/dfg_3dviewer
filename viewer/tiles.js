@@ -267,7 +267,7 @@ export async function loadTiledModel({ url, format, configureGLTFLoader, onModel
     ktxLoader: gltfDecoders.ktx2Loader,
     meshoptDecoder: gltfDecoders.meshoptDecoder,
     autoDispose: false,
-    plugins: [outside.bufferPlugin],
+    plugins: [outside.bufferPlugin, outside.ktx2Plugin],
   }));
   pointCloudPlugin = format === "potree"
     ? new plugins.PotreePlugin({

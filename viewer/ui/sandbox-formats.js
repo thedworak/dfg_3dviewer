@@ -22,7 +22,7 @@ const FORMAT_GROUPS = [
   { id: "volume", extensions: ["lif", "tif", "tiff", "lsm", "nrrd", "nhdr", "nii", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct"] },
   { id: "dicom", extensions: ["dcm", "dicom"] },
   { id: "audio", extensions: ["wav", "wave", "bwf", "mp3", "ogg", "oga", "opus", "flac", "m4a", "aac", "weba"] },
-  { id: "image", extensions: ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"] },
+  { id: "image", extensions: ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "ptm", "rti", "hsh"] },
   { id: "archive", archives: true },
 ];
 
