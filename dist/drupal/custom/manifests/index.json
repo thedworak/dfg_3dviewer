@@ -182,6 +182,40 @@
       "excludeFromMobile": true
     },
     {
+      "url": "./manifests/pagoda-aim3d-local-one-features.json",
+      "name": {
+        "en": "Pagoda - The One Features: signed, a leaning stele, certainty by area, two scenes (localhost)",
+        "pl": "Pagoda - The One Features: podpis, pochylająca się stela, pewność fragmentami, dwie sceny (localhost)",
+        "de": "Pagode - The One Features: signiert, eine sich neigende Stele, Gewissheit nach Bereichen, zwei Szenen (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Features: signed, a leaning stele, certainty by area, two scenes",
+        "pl": "The One Features: podpis, pochylająca się stela, pewność fragmentami, dwie sceny",
+        "de": "The One Features: signiert, eine sich neigende Stele, Gewissheit nach Bereichen, zwei Szenen"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
+      "url": "./manifests/pagoda-aim3d-local-one-compare.json",
+      "name": {
+        "en": "Pagoda - The One Compare: two surveys of the stele, one file inside the other (localhost)",
+        "pl": "Pagoda - The One Compare: dwa pomiary steli, jeden plik w drugim (localhost)",
+        "de": "Pagode - The One Compare: zwei Vermessungen der Stele, eine Datei in der anderen (localhost)"
+      },
+      "group": "pagoda",
+      "variant": {
+        "en": "The One Compare: two surveys of the stele",
+        "pl": "The One Compare: dwa pomiary steli",
+        "de": "The One Compare: zwei Vermessungen der Stele"
+      },
+      "logo": "./examples/one/the-one-mark.png",
+      "featured": true,
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/pagoda-aim3d-local-compare-parts.json",
       "name": {
         "en": "Pagoda - comparing its parts: the top and the interior (localhost)",
@@ -1588,6 +1622,21 @@
         "pl": "Rdzeń wiertniczy, wycieczka: przekrój, pory, podziałka",
         "de": "Bohrkern, Rundgang: Schnitt, Poren, Skala"
       }
+    },
+    {
+      "url": "./manifests/volumes-aim3d-amphora-one.json",
+      "name": {
+        "en": "Amphora CT - The One: a volume in a .one4d (localhost)",
+        "pl": "Amfora CT - The One: wolumen w pliku .one4d (localhost)",
+        "de": "Amphore CT - The One: ein Volumen in einer .one4d-Datei (localhost)"
+      },
+      "group": "volumes",
+      "variant": {
+        "en": "Amphora CT in a .one4d",
+        "pl": "Amfora CT w pliku .one4d",
+        "de": "Amphore CT in einer .one4d-Datei"
+      },
+      "logo": "./examples/one/the-one-mark.png"
     }
   ]
 }

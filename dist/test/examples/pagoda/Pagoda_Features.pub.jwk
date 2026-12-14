@@ -1,0 +1,7 @@
+{
+  "kty": "EC",
+  "crv": "P-256",
+  "x": "aTL1gTSJQDn-t7_rVIlcmcaP89HGVsG9uEDhCGej124",
+  "y": "pdZK572cnGtZUkW3nKBaGsldA4vTCkTDcCvHUG09JoM",
+  "kid": "0a0xKUz23U6GGchWKCBoJMhXv4CWJSJVPLdEeIhDnI8"
+}

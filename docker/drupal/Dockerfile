@@ -3,6 +3,11 @@
 # module mounted from this checkout.
 FROM drupal:11-apache
 
+# Debian's security updates newer than the base image (Apache, glibc...).
+RUN apt-get update \
+ && apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
+
 # drush: the module runs its conversion queue with it.
 RUN composer require --no-interaction --no-progress drush/drush \
  && ln -s /opt/drupal/vendor/bin/drush /usr/local/bin/drush

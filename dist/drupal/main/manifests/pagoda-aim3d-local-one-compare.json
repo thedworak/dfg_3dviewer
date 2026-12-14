@@ -1,0 +1,147 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/pagoda/Stele_Compare.one4d/manifest-compare.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Stele Compare - The One: two surveys of the stele, one file inside the other (AIM3D, localhost)"
+    ],
+    "pl": [
+      "Stele Compare - The One: dwa pomiary steli, jeden plik w drugim (AIM3D, localhost)"
+    ],
+    "de": [
+      "Stele Compare - The One: zwei Vermessungen der Stele, eine Datei in der anderen (AIM3D, localhost)"
+    ]
+  },
+  "summary": {
+    "en": [
+      "The stele in front of the pagoda as surveyed in 2025, compared with the survey of 2019 - another .one4d kept inside this one (compare.model). Drag the divider: it has leant almost a degree further in six years."
+    ],
+    "pl": [
+      "Stela przed pagodą zmierzona w 2025 roku, porównana z pomiarem z 2019 roku - innym plikiem .one4d zapisanym w tym (compare.model). Przeciągnij linię podziału: przez sześć lat pochyliła się o prawie stopień."
+    ],
+    "de": [
+      "Die Stele vor der Pagode, vermessen 2025, verglichen mit der Vermessung von 2019 - einer anderen .one4d-Datei in dieser (compare.model). Den Teiler ziehen: In sechs Jahren hat sie sich fast um ein Grad weiter geneigt."
+    ]
+  },
+  "rights": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/pagoda/Stele_Compare.one4d/scene",
+      "type": "Scene",
+      "spatialScale": {
+        "type": "Quantity",
+        "quantityValue": 1,
+        "unit": "m"
+      },
+      "label": {
+        "en": [
+          "Stele Compare"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/pagoda/Stele_Compare.one4d/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/pagoda/Stele_Compare.one4d/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/pagoda/Stele_Compare.one4d",
+                "type": "Model"
+              },
+              "target": {
+                "id": "./examples/pagoda/Stele_Compare.one4d/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/pagoda/Stele_Compare.one4d/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": []
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-12-13T00:00:00.000Z",
+    "camera": {
+      "position": [
+        3.6,
+        1.4,
+        2.2
+      ],
+      "target": [
+        0,
+        1.05,
+        0.2
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 45,
+      "zoom": 1,
+      "distance": 4.3,
+      "perspectiveMode": "perspective",
+      "aspect": 1.7277,
+      "orientation": "landscape"
+    },
+    "viewer": {
+      "container": "DFG_3DViewer",
+      "theme": "dark",
+      "language": "en",
+      "environmentMap": {
+        "intensity": 1,
+        "preset": "neutral",
+        "enabled": true
+      },
+      "rendering": {
+        "toneMapping": "neutral",
+        "exposure": 1,
+        "postprocessing": {
+          "enabled": false,
+          "antialias": "msaa"
+        }
+      },
+      "performance": "high-performance"
+    },
+    "lights": [
+      {
+        "type": "AmbientLight",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "color": "#404040",
+        "intensity": 1
+      },
+      {
+        "type": "DirectionalLight",
+        "position": [
+          15,
+          30,
+          20
+        ],
+        "target": [
+          0,
+          9.5,
+          0
+        ],
+        "color": "#ffffff",
+        "intensity": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/volumes/Amphora_CT.one4d/manifest-volume.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Amphora CT - The One: a volume in a .one4d (AIM3D, localhost)"
+    ],
+    "pl": [
+      "Amphora CT - The One: wolumen w pliku .one4d (AIM3D, localhost)"
+    ],
+    "de": [
+      "Amphore CT - The One: ein Volumen in einer .one4d-Datei (AIM3D, localhost)"
+    ]
+  },
+  "summary": {
+    "en": [
+      "The CT scan of an amphora as a part of kind volume: opened from the container with the volume tools, as the NRRD file would be on its own."
+    ],
+    "pl": [
+      "Tomografia amfory jako część rodzaju volume: otwierana z kontenera z narzędziami wolumenu, tak jak sam plik NRRD."
+    ],
+    "de": [
+      "Der CT-Scan einer Amphore als Teil der Art volume: aus dem Container mit den Volumenwerkzeugen geöffnet, wie die NRRD-Datei allein."
+    ]
+  },
+  "rights": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/volumes/Amphora_CT.one4d/scene",
+      "type": "Scene",
+      "spatialScale": {
+        "type": "Quantity",
+        "quantityValue": 1,
+        "unit": "m"
+      },
+      "label": {
+        "en": [
+          "Amphora CT"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/volumes/Amphora_CT.one4d/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/volumes/Amphora_CT.one4d/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/volumes/Amphora_CT.one4d",
+                "type": "Model"
+              },
+              "target": {
+                "id": "./examples/volumes/Amphora_CT.one4d/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/volumes/Amphora_CT.one4d/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": []
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-12-13T00:00:00.000Z"
+  }
+}

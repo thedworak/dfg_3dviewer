@@ -287,9 +287,10 @@ cmd_deploy() {
     check_ports_free "$target"
     # viewer-test first, on its own: a minified viewer build with source
     # maps takes about 4 GB, two at once more than a small server has
-    # (viewer-sandbox reuses its build from the cache).
-    compose "$target" build viewer-test
-    compose "$target" build
+    # (viewer-sandbox reuses its build from the cache). --pull: the newest
+    # base images, with their security updates, not the cached ones.
+    compose "$target" build --pull viewer-test
+    compose "$target" build --pull
     compose "$target" up -d --remove-orphans
     health "$target"
     go_live "$target"

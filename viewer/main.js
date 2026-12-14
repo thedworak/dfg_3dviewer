@@ -274,7 +274,7 @@ const SHORTCUT_ICONS = {
 // terminate". So the calls still waiting on Spark's workers are let go
 // first - they never settle, and the sort they belong to goes no further.
 // Uses Spark's sorting / sortDirty / sortTimeoutId and its workers' messages
-// (@sparkjsdev/spark is pinned to 2.2.0).
+// (@sparkjsdev/spark is pinned to 2.4.0).
 function sparkWorkerCalls(spark) {
   return [spark.sortWorker, spark.lodWorker].flatMap((worker) => Object.values(worker?.messages ?? {}));
 }
@@ -282,9 +282,9 @@ function sparkWorkerCalls(spark) {
 function disposeSparkRenderer(spark) {
   if (!spark) return;
   spark.removeFromParent();
-  if (spark.sortTimeoutId !== undefined && spark.sortTimeoutId !== -1) {
+  if (spark.sortTimeoutId !== undefined) {
     clearTimeout(spark.sortTimeoutId);
-    spark.sortTimeoutId = -1;
+    spark.sortTimeoutId = undefined;
   }
   spark.sortDirty = false;
   const started = performance.now();

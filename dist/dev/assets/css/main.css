@@ -1,23 +1,23 @@
-@import "./fonts.css?v=309ab572";
-@import "./editor-toolbar.css?v=309ab572";
-@import "./embed-configurator.css?v=309ab572";
-@import "./upload-panel.css?v=309ab572";
-@import "./models-panel.css?v=309ab572";
-@import "./gallery.css?v=309ab572";
-@import "./validation-report.css?v=309ab572";
-@import "./manifest-preview.css?v=309ab572";
-@import "./ground-panel.css?v=309ab572";
-@import "./event-log.css?v=309ab572";
-@import "./ai.css?v=309ab572";
-@import "./admin-panel.css?v=309ab572";
-@import "./login-panel.css?v=309ab572";
-@import "./ifc-properties.css?v=309ab572";
-@import "./viewer-tools.css?v=309ab572";
-@import "./materials-panel.css?v=309ab572";
-@import "./look-panels.css?v=309ab572";
-@import "./assistant.css?v=309ab572";
-@import "./menu-toolbar.css?v=309ab572";
-@import "./context-menu.css?v=309ab572";
+@import "./fonts.css?v=b9f4c04c";
+@import "./editor-toolbar.css?v=b9f4c04c";
+@import "./embed-configurator.css?v=b9f4c04c";
+@import "./upload-panel.css?v=b9f4c04c";
+@import "./models-panel.css?v=b9f4c04c";
+@import "./gallery.css?v=b9f4c04c";
+@import "./validation-report.css?v=b9f4c04c";
+@import "./manifest-preview.css?v=b9f4c04c";
+@import "./ground-panel.css?v=b9f4c04c";
+@import "./event-log.css?v=b9f4c04c";
+@import "./ai.css?v=b9f4c04c";
+@import "./admin-panel.css?v=b9f4c04c";
+@import "./login-panel.css?v=b9f4c04c";
+@import "./ifc-properties.css?v=b9f4c04c";
+@import "./viewer-tools.css?v=b9f4c04c";
+@import "./materials-panel.css?v=b9f4c04c";
+@import "./look-panels.css?v=b9f4c04c";
+@import "./assistant.css?v=b9f4c04c";
+@import "./menu-toolbar.css?v=b9f4c04c";
+@import "./context-menu.css?v=b9f4c04c";
 
 #cboxLoadedContent.iipmooviewer {
   position: absolute;
@@ -923,7 +923,7 @@ a.wisski-inline-iip > div#wisski-iip-cont > img {
 
 .hand-drag-animate {
   animation: fadeIn 2.5s ease forwards;
-  transform: translateX(var(--hand-x));
+  transform: translateX(var(--hand-x, 0px)) scale(var(--hand-scale, 1));
   will-change: transform;
 }
 

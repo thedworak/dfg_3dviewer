@@ -1,0 +1,148 @@
+{
+  "@context": "http://iiif.io/api/presentation/4/context.json",
+  "id": "./examples/pagoda/Pagoda_Features.one4d/manifest-features.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Pagoda Features - The One: a signed file, a stele leaning over time, its certainty by area, two scenes (AIM3D, localhost)"
+    ],
+    "pl": [
+      "Pagoda Features - The One: podpisany plik, stela pochylająca się w czasie, jej pewność fragmentami, dwie sceny (AIM3D, localhost)"
+    ],
+    "de": [
+      "Pagode Features - The One: eine signierte Datei, eine Stele, die sich mit der Zeit neigt, ihre Gewissheit nach Bereichen, zwei Szenen (AIM3D, localhost)"
+    ]
+  },
+  "summary": {
+    "en": [
+      "One signed .one4d with the pagoda and a stone stele in front of it (an invented story). Play the timeline: the stele leans forward from 1615 to today - one mesh moved by a vertex animation texture. The Level of Certainty view paints the stele area by area: the surveyed shaft, the top put back after a photograph, a weathered edge not assessed. Two scenes: the pagoda with the stele, and the stele close up."
+    ],
+    "pl": [
+      "Jeden podpisany plik .one4d z pagodą i kamienną stelą przed nią (zmyślona historia). Odtwórz oś czasu: stela pochyla się do przodu od 1615 roku do dziś - jedna siatka poruszana teksturą animacji wierzchołków. Widok poziomu pewności maluje stelę fragmentami: zmierzony trzon, zwieńczenie osadzone według fotografii, zwietrzała krawędź bez oceny. Dwie sceny: pagoda ze stelą i stela z bliska."
+    ],
+    "de": [
+      "Eine signierte .one4d-Datei mit der Pagode und einer Steinstele davor (eine erfundene Geschichte). Die Zeitleiste abspielen: Die Stele neigt sich von 1615 bis heute nach vorn - ein Netz, bewegt von einer Vertex-Animationstextur. Die Ansicht der Gewissheit färbt die Stele nach Bereichen: der vermessene Schaft, die nach einer Fotografie wieder aufgesetzte Spitze, eine verwitterte Kante ohne Bewertung. Zwei Szenen: die Pagode mit der Stele und die Stele aus der Nähe."
+    ]
+  },
+  "rights": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "./examples/pagoda/Pagoda_Features.one4d/scene",
+      "type": "Scene",
+      "spatialScale": {
+        "type": "Quantity",
+        "quantityValue": 1,
+        "unit": "m"
+      },
+      "label": {
+        "en": [
+          "Pagoda Features"
+        ]
+      },
+      "items": [
+        {
+          "id": "./examples/pagoda/Pagoda_Features.one4d/scene/page/model",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "./examples/pagoda/Pagoda_Features.one4d/scene/annotation/model",
+              "type": "Annotation",
+              "motivation": [
+                "painting"
+              ],
+              "body": {
+                "id": "./examples/pagoda/Pagoda_Features.one4d",
+                "type": "Model"
+              },
+              "target": {
+                "id": "./examples/pagoda/Pagoda_Features.one4d/scene",
+                "type": "Scene"
+              }
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "./examples/pagoda/Pagoda_Features.one4d/scene/page/annotations",
+          "type": "AnnotationPage",
+          "items": []
+        }
+      ]
+    }
+  ],
+  "AIM3DViewer": {
+    "version": "1.4",
+    "generatedAt": "2026-12-13T00:00:00.000Z",
+    "camera": {
+      "position": [
+        16,
+        9,
+        30
+      ],
+      "target": [
+        0,
+        6,
+        2
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "fov": 45,
+      "zoom": 1,
+      "distance": 30.6,
+      "perspectiveMode": "perspective",
+      "aspect": 1.7277,
+      "orientation": "landscape"
+    },
+    "viewer": {
+      "container": "DFG_3DViewer",
+      "theme": "dark",
+      "language": "en",
+      "environmentMap": {
+        "intensity": 1,
+        "preset": "neutral",
+        "enabled": true
+      },
+      "rendering": {
+        "toneMapping": "neutral",
+        "exposure": 1,
+        "postprocessing": {
+          "enabled": false,
+          "antialias": "msaa"
+        }
+      },
+      "performance": "high-performance"
+    },
+    "lights": [
+      {
+        "type": "AmbientLight",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "color": "#404040",
+        "intensity": 1
+      },
+      {
+        "type": "DirectionalLight",
+        "position": [
+          15,
+          30,
+          20
+        ],
+        "target": [
+          0,
+          9.5,
+          0
+        ],
+        "color": "#ffffff",
+        "intensity": 1
+      }
+    ],
+    "metadata": "./examples/pagoda/metadata.json"
+  }
+}
