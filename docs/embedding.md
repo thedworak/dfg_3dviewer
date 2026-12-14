@@ -54,6 +54,8 @@ Parameters:
 
 - `model` / `src` - the `.glb` or `.gltf` file
 - `autorotate` - `1` turns the model slowly
+- `autorotateSpeed` - how fast it turns: default `1` (a turn a minute), `0.5` half as fast
+- `fit` - the camera's distance as a multiple of the automatic framing: default `1`; `1.4` shows the model smaller, with more room round it (for a tall or narrow frame)
 - `bg` - the page's background, a CSS color (e.g. `%23202020` for `#202020`, `transparent`); default the viewer's grey gradient
 
 In an iframe, `ultra.html` tells the embedding page how loading goes, with `postMessage`: `{ source: "e4d-ultra", state, progress }`, where `state` is `"loading"`, `"loaded"` or `"error"` and `progress` is the model's download, 0 to 1 (left out when the server sends no length). The page can show its own loading bar with it:

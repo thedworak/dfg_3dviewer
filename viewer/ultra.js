@@ -6,6 +6,9 @@
 //
 //   ultra.html?model=<url of a .glb or .gltf>
 //     &autorotate=1     turn the model slowly
+//     &autorotateSpeed=<n>  how fast (default 1: a turn a minute; 0.5 half as fast)
+//     &fit=<n>          the camera's distance, a multiple of the framing's (default 1;
+//                       1.4 shows the model smaller, with more room round it)
 //     &bg=<css color>   the page's background (default: the viewer's gradient)
 //
 // The lighting matches the lightweight viewer's: its lights, the neutral
@@ -149,6 +152,12 @@ class UltraGLTFLoader extends GLTFLoader {
   }
 }
 
+// A positive number from the address, else the default.
+function positive(value, fallback) {
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 function start() {
   setState("loading");
   if (params.get("bg")) document.body.style.background = params.get("bg");
@@ -180,7 +189,7 @@ function start() {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.autoRotate = ["1", "true", "yes", "on"].includes((params.get("autorotate") || "").toLowerCase());
-  controls.autoRotateSpeed = 1;
+  controls.autoRotateSpeed = positive(params.get("autorotateSpeed"), 1);
 
   loadEnvironment(renderer)
     .then((texture) => {
@@ -220,7 +229,8 @@ function start() {
       const center = box.getCenter(new Vector3());
       const size = box.getSize(new Vector3()).length() || 1;
       controls.target.copy(center);
-      camera.position.copy(center).add(new Vector3(-0.45, 0.3, 0.75).multiplyScalar(size * 1.25));
+      const fit = positive(params.get("fit"), 1);
+      camera.position.copy(center).add(new Vector3(-0.45, 0.3, 0.75).multiplyScalar(size * 1.25 * fit));
       camera.near = size / 1000;
       camera.far = size * 100;
       camera.updateProjectionMatrix();
