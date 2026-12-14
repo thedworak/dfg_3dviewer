@@ -55,6 +55,7 @@
     {"url": "./examples/volumes/cells.ome.tif", "group": "cells", "name": "OME-TIFF", "app": false},
     {"url": "./examples/volumes/cells.lif", "group": "cells", "name": "Leica LIF", "app": false},
     {"url": "./examples/volumes/cells.lsm", "group": "cells", "name": "Zeiss LSM", "app": false},
+    {"url": "./examples/volumes/dividing-cell.ome.zarr", "group": "cells", "name": {"en": "Dividing cell, 10 time points (OME-Zarr 3, sharded)", "pl": "Dzieląca się komórka, 10 punktów czasowych (OME-Zarr 3, sharding)", "de": "Sich teilende Zelle, 10 Zeitpunkte (OME-Zarr 3, Sharding)"}, "app": false},
     {"url": "./examples/volumes/capsid.mrc", "group": "capsid", "name": "MRC", "app": false},
     {"url": "./examples/volumes/volume/drill-core.dfgvol", "group": "drillcore", "name": {"en": "Converted: overview + OME-Zarr pyramid", "pl": "Po konwersji: podgląd + piramida OME-Zarr", "de": "Konvertiert: Übersicht + OME-Zarr-Pyramide"}, "app": false},
     {"url": "./examples/volumes/volume/drill-core/core.ome.zarr", "group": "drillcore", "name": {"en": "OME-Zarr by its address", "pl": "OME-Zarr wprost z adresu", "de": "OME-Zarr über seine Adresse"}, "app": false},

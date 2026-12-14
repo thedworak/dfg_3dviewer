@@ -1885,7 +1885,7 @@ async function openOneMedia(one, { kind, parts }) {
   let object;
   if (kind === "volume") {
     const { buildDirectVolumeModel } = await loadVolume();
-    if (/\.zarr$|\.z(attrs|group)$/i.test(file)) {
+    if (/\.zarr\/*$|\.z(attrs|group)$|\.zarr\/zarr\.json$/i.test(file)) {
       const url = containerTilesUrl(one, file);
       const plugin = containerTilesPlugin(one);
       (await import("./volume-zarr.js")).setZarrFetch(one.tilesPrefix, (address, init) => plugin.fetchData(address, init));

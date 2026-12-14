@@ -5,8 +5,9 @@
 // An OME-Zarr is a folder: …/scan.ome.zarr, "zarr" (its .zattrs: "zattrs").
 const DOUBLE_EXTENSIONS = [[".nii.gz", "nii"], [".ome.zarr", "zarr"]];
 
-// A folder's address may end in "/" (…/scan.ome.zarr/).
-const withoutFolderSlash = (name) => String(name || "").replace(/\.zarr\/+(?=$|[?#])/i, ".zarr");
+// A folder's address may end in "/" (…/scan.ome.zarr/), or name its Zarr 3
+// group's zarr.json.
+const withoutFolderSlash = (name) => String(name || "").replace(/\.zarr(?:\/+zarr\.json)?\/*(?=$|[?#])/i, ".zarr");
 
 export function modelExtension(name) {
   const clean = withoutFolderSlash(name).split(/[?#]/)[0].split("/").pop().toLowerCase();

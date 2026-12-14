@@ -2,7 +2,7 @@ import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { getViewerSideStack } from "../ui/side-stack.js";
 import { attachToolPanelChrome, isToolPanelMinimized, PANEL_ICONS, isPhoneLayout, setToolPanelMinimized } from "../ui/tool-panel-chrome.js";
-import { filledRange } from "../ui/range-fill.js";
+import { fillRange, filledRange } from "../ui/range-fill.js";
 import { toastHelper } from "../viewer-utils.js";
 
 const VOLUME_KEYS = ["mode", "isoChannel", "iso", "density", "brightness", "sampling", "backdrop", "shade"];
@@ -152,8 +152,10 @@ export function attachVolumePanel(Viewer) {
       const settings = Viewer.volumeState?.api ? Viewer.volumeState.mesh.userData.volume : null;
       if (!settings) return undefined;
       const round = (value) => (typeof value === "number" ? Math.round(value * 1e5) / 1e5 : value);
+      const frames = Viewer.volumeState.api.volumeFrames?.(Viewer.volumeState.root);
       return {
         seriesIndex: settings.seriesIndex,
+        ...(frames ? { frame: frames.frame } : {}),
         ...Object.fromEntries(VOLUME_KEYS.map((key) => [key, round(settings[key])])),
         channels: (settings.channels || []).map(({ name: _name, ...channel }) => (
           Object.fromEntries(Object.entries(channel).map(([key, value]) => [key, round(value)]))
@@ -182,12 +184,91 @@ export function attachVolumePanel(Viewer) {
           Object.assign(own, given);
         });
       };
-      const apply = () => Viewer.volumeState === state && Viewer.updateVolumeSettings(merge, { rebuild: true });
+      const apply = () => {
+        if (Viewer.volumeState !== state) return;
+        Viewer.updateVolumeSettings(merge, { rebuild: true });
+        // A time point of a series (OME-Zarr t).
+        if (Number.isInteger(value.frame) && value.frame > 0) Viewer.showVolumeFrame(value.frame);
+      };
       const index = value.seriesIndex;
       if (Number.isInteger(index) && index >= 0 && index !== state.mesh.userData.volume.seriesIndex) {
         Promise.resolve(Viewer.showVolumeSeries(index)).then(apply);
       } else apply();
       return true;
+    },
+
+    // Time point `frame` of the series shown (from 0). Asked again while
+    // one is read, the last asked is read next.
+    async showVolumeFrame(frame) {
+      const state = Viewer.volumeState;
+      if (!state?.api?.volumeFrames?.(state.root)) return;
+      state.wantedFrame = frame;
+      if (state.frameLoading) return state.frameLoading;
+      state.frameLoading = (async () => {
+        try {
+          while (state.wantedFrame !== undefined && Viewer.volumeState === state) {
+            const next = state.wantedFrame;
+            state.wantedFrame = undefined;
+            await state.api.loadVolumeFrame(state.root, next);
+            Viewer.syncVolumeFrame();
+          }
+        } catch (error) {
+          console.error("Could not load the time point", error);
+          toastHelper("volumeSeriesError", "error");
+          Viewer.stopVolumePlay();
+        } finally {
+          state.frameLoading = null;
+        }
+      })();
+      return state.frameLoading;
+    },
+
+    // Plays the time points over and over (a time point a quarter of a
+    // second at least, longer while one is read); again: stops.
+    toggleVolumePlay() {
+      const state = Viewer.volumeState;
+      const frames = state?.api?.volumeFrames?.(state.root);
+      if (!frames) return;
+      if (state.playing) {
+        Viewer.stopVolumePlay();
+        return;
+      }
+      state.playing = true;
+      const step = async () => {
+        if (!state.playing || Viewer.volumeState !== state) return;
+        const started = performance.now();
+        const now = state.api.volumeFrames(state.root);
+        await Viewer.showVolumeFrame((now.frame + 1) % now.frames);
+        state.playTimer = setTimeout(step, Math.max(0, 250 - (performance.now() - started)));
+      };
+      Viewer.syncVolumeFrame();
+      step();
+    },
+
+    stopVolumePlay() {
+      const state = Viewer.volumeState;
+      if (!state) return;
+      state.playing = false;
+      clearTimeout(state.playTimer);
+      Viewer.syncVolumeFrame();
+    },
+
+    // The time slider, its number and the play button as the frame shown.
+    syncVolumeFrame() {
+      const state = Viewer.volumeState;
+      const ui = state?.ui?.frame;
+      const frames = state?.api?.volumeFrames?.(state.root);
+      if (!ui || !frames) return;
+      if (document.activeElement !== ui.slider) {
+        ui.slider.value = String(frames.frame);
+        fillRange(ui.slider);
+      }
+      ui.value.textContent = `${frames.frame + 1} / ${frames.frames}`;
+      const label = state.playing ? t("volume.pause", "Pause") : t("volume.play", "Play the time points");
+      ui.play.textContent = state.playing ? "❚❚" : "▶";
+      ui.play.title = label;
+      ui.play.setAttribute("aria-label", label);
+      ui.play.setAttribute("aria-pressed", state.playing ? "true" : "false");
     },
 
     async showVolumeSeries(index) {
@@ -305,6 +386,28 @@ export function attachVolumePanel(Viewer) {
         );
         seriesSelect.disabled = state.loading;
         row(() => t("volume.series", "Image stack"), seriesSelect);
+      }
+
+      // The time points of a series read one at a time (OME-Zarr t).
+      const frames = state.api.volumeFrames?.(state.root);
+      ui.frame = null;
+      if (frames) {
+        const line = document.createElement("span");
+        line.className = "viewer-volume-panel_frame";
+        const frameSlider = filledRange(Object.assign(document.createElement("input"), { type: "range", min: "0", max: String(frames.frames - 1), step: "1", value: String(frames.frame) }));
+        frameSlider.addEventListener("input", () => Viewer.showVolumeFrame(Number(frameSlider.value)));
+        const value = document.createElement("output");
+        const play = document.createElement("button");
+        play.type = "button";
+        play.className = "viewer-volume-panel_play";
+        play.addEventListener("click", (event) => {
+          event.preventDefault();
+          Viewer.toggleVolumePlay();
+        });
+        line.append(play, frameSlider, value);
+        row(() => t("volume.frame", "Time point"), line);
+        ui.labels.push([frameSlider, () => t("volume.frame", "Time point")]);
+        ui.frame = { slider: frameSlider, value, play };
       }
 
       row(() => t("volume.mode", "Rendering"), select(
@@ -488,10 +591,11 @@ export function attachVolumePanel(Viewer) {
       fact(() => t("volume.microscope", "Instrument"), [acquisition.system, acquisition.stand].filter(Boolean).join(", "));
       fact(() => t("volume.lasers", "Lasers"), acquisition.laserLinesNm?.map((nm) => `${nm} nm`).join(", "));
       fact(() => t("volume.acquired", "Acquired"), acquisition.acquired ? new Date(acquisition.acquired).toLocaleString() : "");
-      if (series.frames > 1) fact(() => t("volume.frames", "Time points"), t("volume.firstFrame", { total: series.frames }, "first of {total}"));
+      if (series.frames > 1 && !frames) fact(() => t("volume.frames", "Time points"), t("volume.firstFrame", { total: series.frames }, "first of {total}"));
       if (manifest.skipped?.length) fact(() => t("volume.skipped", "Not shown"), manifest.skipped.map((s) => s.name).join(", "));
       ui.body.appendChild(summary);
       Viewer.syncVolumePanel();
+      Viewer.syncVolumeFrame();
     },
 
     syncVolumePanel() {

@@ -819,8 +819,9 @@ opened: sounds and photos beside a model belong to the `scene`.
   MetaImage or NRRD header and its data file, the other files of a DICOM
   series, the other slices of a TIFF or image stack.
 - An OME-Zarr is a folder too; its `path` names its `.zattrs`
-  (`volume/core.ome.zarr/.zattrs`). Its chunks are read one by one from the
-  container, only those the view needs, as from a server.
+  (`volume/core.ome.zarr/.zattrs`), or for Zarr 3 its `zarr.json`. Its
+  chunks are read one by one from the container, only those the view needs,
+  as from a server (a shard of a Zarr 3 array is read whole, once).
 - Several `image` parts are one set, the primary one shown first.
 - `one-pack.mjs pack --volume scan.nrrd`, `--image photo.jpg` (repeated:
   a set), `--audio bell.ogg`.

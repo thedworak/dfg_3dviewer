@@ -18,6 +18,7 @@ import { getSemanticSettings, scoreSemantic, splitSemanticText } from '../viewer
 import { decideExposure, decideModelBase, evaluatePublishChecks, measureFraming, suggestUpAxis } from '../viewer/editor/publish-rules.js';
 import { MATERIAL_BASE, MATERIAL_PRESETS, resolveMaterialPreset, suggestMaterialPreset } from '../viewer/editor/material-presets.js';
 import { deviceTier, qualityForWeight } from '../viewer/editor/performance-rules.js';
+import { chunkDecoder } from '../viewer/zarr-codecs.js';
 import { materialFromName, schroederRT, sendGain, synthesizeImpulseResponse, traceRoom } from '../viewer/room-acoustics.js';
 import { chooseLevel, screenMeasure } from '../viewer/one/one-lod.js';
 import { buildDeformation, deformationBlend, glbPositions, readDeformation } from '../viewer/one/one-deformation.js';
@@ -4808,7 +4809,8 @@ function volumeDetail(page) {
     const u = mesh?.material.uniforms;
     return root && {
       ...root.userData.volumeDetail,
-      shader: u && { on: u.uHasDetail.value, min: u.uDetailMin.value.toArray(), max: u.uDetailMax.value.toArray(), dims: u.uDetailDims.value.toArray() },
+      // The finest brick's box.
+      shader: u && { on: u.uHasDetail.value, min: u.uDetailMin.value[0].toArray(), max: u.uDetailMax.value[0].toArray(), dims: u.uDetailDims.value[0].toArray() },
     };
   });
 }
@@ -4897,6 +4899,141 @@ test('OME-Zarr by its address: the coarsest level within 512 voxels drawn whole,
   });
   // The file's own label; its threshold (explora4d) as the isosurface's start.
   expect(channel).toMatchObject({ name: 'X-ray density', on: true });
+});
+
+test('Zarr chunks the browser has no stream for: Blosc (each codec, byte and bit shuffle), Zstandard and LZ4 decoded as numcodecs wrote them', async () => {
+  const folder = 'tests/fixtures/zarr-codecs';
+  const cases = JSON.parse(fs.readFileSync(`${folder}/cases.json`, 'utf8'));
+  expect(cases.length).toBe(22);
+  for (const [file, raw, id] of cases) {
+    const decoded = await chunkDecoder({ id })(new Uint8Array(fs.readFileSync(`${folder}/${file}`)));
+    expect(Buffer.compare(Buffer.from(decoded), fs.readFileSync(`${folder}/${raw}`)), file).toBe(0);
+  }
+  // Snappy has no decoder here: said so.
+  const snappy = new Uint8Array(fs.readFileSync(`${folder}/u2-lz4-shuffle.blosc`));
+  snappy[2] = (snappy[2] & 0x1f) | (2 << 5);
+  await expect(chunkDecoder({ id: 'blosc' })(snappy)).rejects.toThrow(/snappy/);
+  expect(() => chunkDecoder({ id: 'bz2' })).toThrow(/bz2 cannot be read/);
+});
+
+test('OME-Zarr in Zarr 3 (OME-NGFF 0.5): sharded chunks read by range, 16-bit with the file\'s windows, its time points one by one and played', async ({ page }) => {
+  test.setTimeout(180_000);
+  // Wide enough for the volume window to be open.
+  await page.setViewportSize({ width: 1000, height: 700 });
+  const requests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('dividing-cell.ome.zarr/')) requests.push([new URL(request.url()).pathname.split('dividing-cell.ome.zarr/')[1], request.headers().range ?? null]);
+  });
+  await openViewer(page, '/examples/volumes/dividing-cell.ome.zarr/');
+  await waitForModel(page, 60_000);
+  expect(await shownVolume(page)).toMatchObject({ name: 'Dividing cell', dims: [80, 80, 24], voxelSize: [0.5, 0.5, 1], unit: 'µm' });
+  const channels = await page.evaluate(() => window.Viewer.volumeState.mesh.userData.volume.channels.map((channel) => channel.name));
+  expect(channels).toEqual(['Nucleus', 'Membrane']);
+  // Each shard of the first time point: its index (the last 8 × 16 bytes and
+  // a checksum), then its chunks by range - never the whole file.
+  const shardReads = requests.filter(([path]) => /^0\/c\//.test(path));
+  expect(shardReads.length).toBe(2 * (1 + 8));
+  expect(shardReads.every(([path, range]) => path.startsWith('0/c/0/') && range)).toBe(true);
+  expect(shardReads.filter(([, range]) => range === 'bytes=-132').length).toBe(2);
+  // Not the coarser level: the finest fits whole.
+  expect(requests.some(([path]) => /^1\/c\//.test(path))).toBe(false);
+
+  const frames = () => page.evaluate(() => window.Viewer.volumeState.api.volumeFrames(window.Viewer.volumeState.root));
+  const voxelSum = () => page.evaluate(() => {
+    const data = window.Viewer.volumeState.mesh.material.uniforms.uVolume0.value.image.data;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 7) sum += data[i];
+    return sum;
+  });
+  expect(await frames()).toEqual({ frame: 0, frames: 10 });
+  const panel = page.locator('#viewerVolumePanel');
+  const slider = panel.locator('.viewer-volume-panel_frame input[type="range"]');
+  await expect(panel.locator('.viewer-volume-panel_frame output')).toHaveText('1 / 10');
+  await expect(slider).toHaveAttribute('max', '9');
+  const first = await voxelSum();
+
+  // The slider: time point 8, read from its own shards; the stack's
+  // settings (windows, colours) stay.
+  requests.length = 0;
+  await slider.fill('7');
+  await expect.poll(frames).toEqual({ frame: 7, frames: 10 });
+  await expect(panel.locator('.viewer-volume-panel_frame output')).toHaveText('8 / 10');
+  expect(requests.filter(([path]) => /^0\/c\//.test(path)).every(([path]) => path.startsWith('0/c/7/'))).toBe(true);
+  expect(await voxelSum()).not.toBe(first);
+  expect(await page.evaluate(() => window.Viewer.getVolumeForExport().frame)).toBe(7);
+
+  // Played: the time points go round until paused.
+  const play = panel.locator('.viewer-volume-panel_play');
+  await play.click();
+  await expect(play).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await frames()).frame, { timeout: 30_000 }).toBe(1);
+  await play.click();
+  await expect(play).toHaveAttribute('aria-pressed', 'false');
+  // A time point being read when paused still shows; none after it.
+  await expect.poll(() => page.evaluate(() => !window.Viewer.volumeState.frameLoading)).toBe(true);
+  const stopped = (await frames()).frame;
+  await page.waitForTimeout(800);
+  expect((await frames()).frame).toBe(stopped);
+
+  // A manifest's time point.
+  await page.evaluate(() => window.Viewer.apply3IFManifestVolume({ frame: 4 }));
+  await expect.poll(frames).toEqual({ frame: 4, frames: 10 });
+});
+
+test('OME-Zarr detail in bricks: near the point looked at the finest level, around it coarser ones, each read only where it is shown', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 400, height: 300 });
+  // A base of 128 voxels: three levels finer than it.
+  await page.route('**/viewer-settings.json', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, viewer: { ...(json.viewer || {}), volume: { baseMaxAxis: 128 } } } });
+  });
+  const chunks = [];
+  page.on('request', (request) => {
+    if (request.url().includes('core.ome.zarr/')) chunks.push(new URL(request.url()).pathname.split('core.ome.zarr/')[1]);
+  });
+  await openViewer(page, '/examples/volumes/volume/drill-core/core.ome.zarr/');
+  await waitForModel(page, 60_000);
+  await page.waitForFunction(() => window.viewer?.fullModelLoaded === true, null, { timeout: 120_000 });
+  await cheapVolume(page);
+  expect(await shownVolume(page)).toMatchObject({ dims: [128, 128, 32], voxelSize: [80, 80, 80] });
+  // Far: the base is as fine as the screen.
+  await page.waitForTimeout(1500);
+  expect((await volumeDetail(page)).bricks).toEqual([]);
+
+  const settled = async () => {
+    await expect.poll(async () => {
+      const d = await volumeDetail(page);
+      return d.bricks.length > 0 && !d.loading;
+    }, { timeout: 240_000 }).toBe(true);
+    await page.waitForTimeout(800);
+    await expect.poll(() => volumeDetail(page).then((d) => d.loading), { timeout: 240_000 }).toBe(false);
+    return volumeDetail(page);
+  };
+  chunks.length = 0;
+  await lookAt(page, [5128, 1280, -4777], [3372, 1280, -3141]);
+  const detail = await settled();
+  const levels = detail.bricks.map((brick) => brick.level);
+  // Finest first, each finer than the next, the finest at full resolution.
+  expect(levels.length).toBeGreaterThan(1);
+  expect(levels[0]).toBe(0);
+  expect(levels).toEqual([...levels].sort((a, b) => a - b));
+  expect(new Set(levels).size).toBe(levels.length);
+  expect(detail.shader.on).toBe(levels.length);
+  expect(detail.shader.dims).toEqual(detail.bricks[0].dims);
+  // The finer the brick, the smaller its part of the box; the finest round
+  // the point looked at (on the core's side, x high).
+  const extent = (brick) => brick.region.max[0] - brick.region.min[0];
+  for (let b = 1; b < levels.length; b += 1) expect(extent(detail.bricks[b - 1])).toBeLessThanOrEqual(extent(detail.bricks[b]) + 1e-9);
+  expect(detail.bricks[0].region.min[0]).toBeGreaterThan(0.4);
+  // Each level's chunks only where its brick is: whole chunks of its box.
+  for (const brick of detail.bricks) {
+    const read = chunks.filter((path) => path.startsWith(`${brick.level}/`) && !path.includes('.z'));
+    expect(read.length, `level ${brick.level}`).toBeLessThanOrEqual(brick.chunks);
+    expect(brick.dims.every((n) => n <= 448)).toBe(true);
+  }
+  expect(chunks.some((path) => /^[34]\//.test(path))).toBe(false);
 });
 
 test('AIM3D manifest of a volume: its rendering (AIM3DViewer.volume), the section and the tour, written back out', async ({ page }) => {

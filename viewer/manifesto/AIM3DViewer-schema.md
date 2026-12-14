@@ -860,6 +860,7 @@ stack read in the browser) is drawn - the settings of the Volume window:
 ```
 
 - `seriesIndex`: the stack shown, of a file with several (from 0)
+- `frame`: the time point shown, of an OME-Zarr time series (from 0)
 - `mode`: `mip` (maximum intensity), `dvr` (translucent), `iso` (surface)
 - `isoChannel` (from 0) and `iso` (0..1): the surface's channel and threshold
 - `density`, `brightness` (both above 0), `sampling` (steps per voxel)

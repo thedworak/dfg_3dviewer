@@ -492,6 +492,7 @@ A stack with an axis longer than `WORKER_VOLUME_MAX_SIZE` loses detail in the 8-
 - The stack's entry in the `.dfgvol` names it: `"multiscale": {"path", "dims", "levels", "chunk"}`.
 - `WORKER_VOLUME_ZARR=0` writes none; `WORKER_VOLUME_ZARR_MAX_SIZE` (default 8192) caps level 0's longest axis (longer stacks are reduced by an integer factor first).
 - Another viewer (napari, vizarr, Neuroglancer...) opens the folder as an ordinary OME-Zarr.
+- The viewer opens other OME-Zarrs by their address too, as they come from microscopes' converters (bioformats2raw, ome-zarr-py, zarr-python): OME-NGFF 0.4 (Zarr 2) and 0.5 (Zarr 3, `zarr.json`, sharded arrays read by range: a shard's index, then the chunks needed), chunks raw or compressed with zlib, gzip, Blosc (blosclz, LZ4, zlib or Zstandard; byte or bit shuffle), Zstandard or LZ4, 8- to 64-bit values; a time series one time point at a time (a slider and a play button in the volume window; `frame` in `AIM3DViewer.volume`). Sample: `viewer/examples/volumes/dividing-cell.ome.zarr/` (`scripts/build-volume-zarr3-sample.py`).
 
 #### Leica LIF
 

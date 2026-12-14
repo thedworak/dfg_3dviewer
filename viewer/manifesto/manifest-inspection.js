@@ -524,6 +524,7 @@ const AIM3D_BLOCK = obj({
   })),
   volume: tag("volume", obj({
     seriesIndex: leaf(number({ min: 0, integer: true })),
+    frame: leaf(number({ min: 0, integer: true })),
     mode: leaf(oneOf(["mip", "dvr", "iso"])),
     isoChannel: leaf(number({ min: 0, max: 3, integer: true })),
     iso: leaf(number({ min: 0, max: 1 })),

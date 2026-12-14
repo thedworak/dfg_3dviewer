@@ -2154,6 +2154,42 @@
   cursor: pointer;
 }
 
+.viewer-volume-panel_frame {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viewer-volume-panel_frame input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.viewer-volume-panel_frame output {
+  min-width: 4.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-volume-panel_play {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.viewer-volume-panel_play[aria-pressed="true"] {
+  background: var(--viewer-gui-slider-fill, #d9c3a0);
+  border-color: transparent;
+  color: #111;
+}
+
 .viewer-volume-panel_summary {
   display: grid;
   grid-template-columns: auto 1fr;

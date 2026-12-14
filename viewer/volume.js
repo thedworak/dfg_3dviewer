@@ -39,6 +39,8 @@ import { raycastVolume } from "./volume-pick.js";
 // stretch of the ray marched through - the inside shows at the cut.
 
 export const MAX_CHANNELS = 4;
+// Bricks of a large volume's detail at once (volume-zarr.js).
+const MAX_DETAIL_BRICKS = 3;
 export const VOLUME_MODES = ["mip", "dvr", "iso"];
 const MAX_STEPS = 2048;
 // One per world axis (editor/clipping.js).
@@ -86,16 +88,18 @@ const fragmentShader = /* glsl */ `
   uniform sampler3D uVolume1;
   uniform sampler3D uVolume2;
   uniform sampler3D uVolume3;
-  // The detail of the part in view (volume-zarr.js): a finer texture per
-  // channel over the box uDetailMin..uDetailMax (texture coordinates).
+  // The detail of the part in view (volume-zarr.js): up to
+  // ${MAX_DETAIL_BRICKS} bricks, finest first, each a texture of all channels
+  // (r, g, b, a) over the box uDetailMin..uDetailMax (texture coordinates)
+  // - near the point looked at finer, around it coarser. uHasDetail: how
+  // many there are.
   uniform sampler3D uDetail0;
   uniform sampler3D uDetail1;
   uniform sampler3D uDetail2;
-  uniform sampler3D uDetail3;
   uniform int uHasDetail;
-  uniform vec3 uDetailMin;
-  uniform vec3 uDetailMax;
-  uniform vec3 uDetailDims;
+  uniform vec3 uDetailMin[${MAX_DETAIL_BRICKS}];
+  uniform vec3 uDetailMax[${MAX_DETAIL_BRICKS}];
+  uniform vec3 uDetailDims[${MAX_DETAIL_BRICKS}];
   uniform int uChannelCount;
   uniform vec3 uColor[${MAX_CHANNELS}];
   uniform vec2 uWindow[${MAX_CHANNELS}];
@@ -153,17 +157,39 @@ const fragmentShader = /* glsl */ `
     return clamp((value - w.x) / max(w.y - w.x, 1e-4), 0.0, 1.0) * uOn[channel];
   }
 
-  bool inDetail(vec3 p) {
-    return uHasDetail == 1 && all(greaterThanEqual(p, uDetailMin)) && all(lessThanEqual(p, uDetailMax));
+  // The finest brick holding p, or -1 (unrolled: constant indices compile
+  // faster, software WebGL above all).
+  bool inBrick(vec3 p, vec3 lo, vec3 hi) {
+    return all(greaterThanEqual(p, lo)) && all(lessThanEqual(p, hi));
+  }
+  int brickAt(vec3 p) {
+    if (uHasDetail < 1) return -1;
+    if (inBrick(p, uDetailMin[0], uDetailMax[0])) return 0;
+    if (uHasDetail > 1 && inBrick(p, uDetailMin[1], uDetailMax[1])) return 1;
+    if (uHasDetail > 2 && inBrick(p, uDetailMin[2], uDetailMax[2])) return 2;
+    return -1;
+  }
+
+  vec4 detailAt(int b, vec3 p) {
+    if (b == 0) return texture(uDetail0, (p - uDetailMin[0]) / (uDetailMax[0] - uDetailMin[0]));
+    if (b == 1) return texture(uDetail1, (p - uDetailMin[1]) / (uDetailMax[1] - uDetailMin[1]));
+    return texture(uDetail2, (p - uDetailMin[2]) / (uDetailMax[2] - uDetailMin[2]));
+  }
+
+  vec3 brickDims(int b) {
+    if (b == 0) return uDetailDims[0] / max(uDetailMax[0] - uDetailMin[0], vec3(1e-6));
+    if (b == 1) return uDetailDims[1] / max(uDetailMax[1] - uDetailMin[1], vec3(1e-6));
+    return uDetailDims[2] / max(uDetailMax[2] - uDetailMin[2], vec3(1e-6));
   }
 
   float raw(int channel, vec3 p) {
-    if (inDetail(p)) {
-      vec3 q = (p - uDetailMin) / (uDetailMax - uDetailMin);
-      if (channel == 0) return texture(uDetail0, q).r;
-      if (channel == 1) return texture(uDetail1, q).r;
-      if (channel == 2) return texture(uDetail2, q).r;
-      return texture(uDetail3, q).r;
+    int b = brickAt(p);
+    if (b >= 0) {
+      vec4 v = detailAt(b, p);
+      if (channel == 0) return v.r;
+      if (channel == 1) return v.g;
+      if (channel == 2) return v.b;
+      return v.a;
     }
     if (channel == 0) return texture(uVolume0, p).r;
     if (channel == 1) return texture(uVolume1, p).r;
@@ -173,12 +199,13 @@ const fragmentShader = /* glsl */ `
 
   vec4 sampleAll(vec3 p) {
     vec4 v = vec4(0.0);
-    if (inDetail(p)) {
-      vec3 q = (p - uDetailMin) / (uDetailMax - uDetailMin);
-      v.x = windowed(texture(uDetail0, q).r, 0);
-      if (uChannelCount > 1) v.y = windowed(texture(uDetail1, q).r, 1);
-      if (uChannelCount > 2) v.z = windowed(texture(uDetail2, q).r, 2);
-      if (uChannelCount > 3) v.w = windowed(texture(uDetail3, q).r, 3);
+    int b = brickAt(p);
+    if (b >= 0) {
+      vec4 d = detailAt(b, p);
+      v.x = windowed(d.r, 0);
+      if (uChannelCount > 1) v.y = windowed(d.g, 1);
+      if (uChannelCount > 2) v.z = windowed(d.b, 2);
+      if (uChannelCount > 3) v.w = windowed(d.a, 3);
       return v;
     }
     v.x = windowed(texture(uVolume0, p).r, 0);
@@ -190,7 +217,20 @@ const fragmentShader = /* glsl */ `
 
   // Voxels across the whole box at the resolution of point p.
   vec3 dimsAt(vec3 p) {
-    return inDetail(p) ? uDetailDims / max(uDetailMax - uDetailMin, vec3(1e-6)) : uDims;
+    int b = brickAt(p);
+    return b >= 0 ? brickDims(b) : uDims;
+  }
+
+  // The step at p: a voxel of what is sampled there, times the sampling.
+  float brickStep0;
+  float brickStep1;
+  float brickStep2;
+  float stepAt(vec3 p, float baseStep) {
+    int b = brickAt(p);
+    if (b == 0) return brickStep0;
+    if (b == 1) return brickStep1;
+    if (b == 2) return brickStep2;
+    return baseStep;
   }
 
   vec3 colorOf(vec4 v) {
@@ -227,7 +267,9 @@ const fragmentShader = /* glsl */ `
     // detail; the opacity of a step is that of its length in base voxels.
     float baseStep = 1.0 / (length(direction * uDims) * uSampling);
     float baseVoxel = 1.0 / length(direction * uDims);
-    float detailStep = uHasDetail == 1 ? 1.0 / (length(direction * dimsAt(uDetailMin + 0.5 * (uDetailMax - uDetailMin))) * uSampling) : baseStep;
+    brickStep0 = uHasDetail > 0 ? 1.0 / (length(direction * brickDims(0)) * uSampling) : baseStep;
+    brickStep1 = uHasDetail > 1 ? 1.0 / (length(direction * brickDims(1)) * uSampling) : baseStep;
+    brickStep2 = uHasDetail > 2 ? 1.0 / (length(direction * brickDims(2)) * uSampling) : baseStep;
     float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     float t = bounds.x + baseStep * jitter;
     float stepSize = baseStep;
@@ -238,7 +280,7 @@ const fragmentShader = /* glsl */ `
         if (t > bounds.y) break;
         vec3 p = vOrigin + direction * t + 0.5;
         peak = max(peak, sampleAll(p));
-        t += inDetail(p) ? detailStep : baseStep;
+        t += stepAt(p, baseStep);
       }
       vec3 color = colorOf(peak) * uBrightness;
       float alpha = clamp(max(max(color.r, color.g), color.b), 0.0, 1.0);
@@ -253,7 +295,7 @@ const fragmentShader = /* glsl */ `
         if (t > bounds.y || sum.a > 0.98) break;
         vec3 p = vOrigin + direction * t + 0.5;
         vec4 v = sampleAll(p);
-        stepSize = inDetail(p) ? detailStep : baseStep;
+        stepSize = stepAt(p, baseStep);
         float strongest = max(max(v.x, v.y), max(v.z, v.w));
         if (strongest > 0.0) {
           vec3 color = colorOf(v) / strongest * uBrightness;
@@ -290,7 +332,7 @@ const fragmentShader = /* glsl */ `
 
     for (int i = 0; i < ${MAX_STEPS}; i++) {
       if (t > bounds.y) break;
-      stepSize = inDetail(vOrigin + direction * t + 0.5) ? detailStep : baseStep;
+      stepSize = stepAt(vOrigin + direction * t + 0.5, baseStep);
       float value = isoValue(vOrigin + direction * t + 0.5);
       if (value >= uIso && i > 0) {
         // The crossing, between the last step and this one.
@@ -337,11 +379,10 @@ function createMaterial() {
       uDetail0: { value: empty },
       uDetail1: { value: empty },
       uDetail2: { value: empty },
-      uDetail3: { value: empty },
       uHasDetail: { value: 0 },
-      uDetailMin: { value: new THREE.Vector3() },
-      uDetailMax: { value: new THREE.Vector3(1, 1, 1) },
-      uDetailDims: { value: new THREE.Vector3(1, 1, 1) },
+      uDetailMin: { value: Array.from({ length: MAX_DETAIL_BRICKS }, () => new THREE.Vector3()) },
+      uDetailMax: { value: Array.from({ length: MAX_DETAIL_BRICKS }, () => new THREE.Vector3(1, 1, 1)) },
+      uDetailDims: { value: Array.from({ length: MAX_DETAIL_BRICKS }, () => new THREE.Vector3(1, 1, 1)) },
       uChannelCount: { value: 1 },
       uColor: { value: Array.from({ length: MAX_CHANNELS }, () => new THREE.Color(0xffffff)) },
       uWindow: { value: Array.from({ length: MAX_CHANNELS }, () => new THREE.Vector2(0, 1)) },
@@ -601,10 +642,44 @@ export async function loadVolumeSeries(root, index, { onProgress } = {}) {
   state.iso = Math.min(0.9, otsu + (1 - otsu) * 0.25);
   // "µm", or "px" when the file does not say (editor/model-units.js).
   root.userData.volumeSeries = { name: series.name, dims: series.dims, voxelSize: series.voxelSize, unit: series.unit || "µm" };
+  state.frame = direct?.frame || 0;
+  if (direct?.frames > 1) root.userData.volumeSeries.frame = state.frame;
   applyVolumeSettings(root);
   watchBackground(root, mesh);
   await attachDetail(root, mesh, series, direct);
   return series;
+}
+
+// The time points of the stack shown, when its reader reads others than
+// the first (an OME-Zarr's t axis): { frame, frames }, else null.
+export function volumeFrames(root) {
+  const mesh = getVolumeMesh(root);
+  const direct = mesh && directReaders.get(mesh);
+  if (!(direct?.frames > 1)) return null;
+  return { frame: mesh.userData.volume.frame || 0, frames: direct.frames };
+}
+
+// Shows time point `frame` of the stack shown: its voxels in place of the
+// last one's, the settings kept (one scale for the whole series); the
+// detail in view read again for it.
+export async function loadVolumeFrame(root, frame, { onProgress } = {}) {
+  const mesh = getVolumeMesh(root);
+  const state = mesh?.userData.volume;
+  const direct = mesh && directReaders.get(mesh);
+  if (!direct || !(direct.frames > 1)) throw new Error("The volume has one time point");
+  const at = Math.max(0, Math.min(direct.frames - 1, Math.round(Number(frame) || 0)));
+  const series = state.manifest.series[state.seriesIndex];
+  const bytes = await direct.loadSeries(state.seriesIndex, { onProgress, frame: at });
+  const [nx, ny, nz] = series.dims;
+  const voxels = nx * ny * nz;
+  (textures.get(mesh) || []).forEach((texture, c) => {
+    texture.image.data = bytes.subarray(c * voxels, (c + 1) * voxels);
+    texture.needsUpdate = true;
+  });
+  state.frame = at;
+  if (root.userData.volumeSeries) root.userData.volumeSeries.frame = at;
+  details.get(mesh)?.setFrame(at);
+  return at;
 }
 
 // A stack with a full-resolution pyramid (the worker's OME-Zarr, or an
@@ -636,6 +711,8 @@ async function attachDetail(root, mesh, series, direct) {
     baseVoxel: series.voxelSize,
     channels: Math.min(series.channels.length, MAX_CHANNELS),
     mappers: direct?.mappers || [],
+    bricks: MAX_DETAIL_BRICKS,
+    frame: direct?.frame || 0,
     isMainCamera: (camera) => camera === core.camera || Boolean(camera?.isArrayCamera),
     focus: () => core.controls?.target || null,
     onChange: () => globalThis.window?.Viewer?.syncVolumePanel?.(),
@@ -652,10 +729,10 @@ function createVolumeRoot(manifest, url, name) {
   // Image planes flat, the stack's Z up.
   mesh.rotation.x = -Math.PI / 2;
   mesh.raycast = (raycaster, intersects) => raycastVolume(mesh, raycaster, intersects);
-  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+  mesh.onBeforeRender = (renderer, _scene, camera) => {
     clipVolumeRays(mesh);
     lightVolume(mesh, camera);
-    details.get(mesh)?.onRender(camera);
+    details.get(mesh)?.onRender(camera, renderer);
   };
   mesh.userData.isVolume = true;
   mesh.userData.volume = {
@@ -702,7 +779,9 @@ const DIRECT_READERS = {
   // By its address only: a folder of files.
   zarr: async (source, fileName) => {
     if (!source.url) throw new Error("An OME-Zarr is opened by its address (…/name.ome.zarr), not as a file");
-    return (await import("./volume-zarr.js")).openOmeZarr(source.url, fileName);
+    // viewer.volume.baseMaxAxis: the largest level drawn whole (512).
+    const baseMaxAxis = Number(core.CONFIG?.viewer?.volume?.baseMaxAxis);
+    return (await import("./volume-zarr.js")).openOmeZarr(source.url, fileName, { baseMaxAxis });
   },
 };
 const DIRECT_FORMATS = {

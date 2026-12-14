@@ -5,36 +5,46 @@
 //   - the worker's conversion (worker/ome_zarr.py): the .dfgvol's overview,
 //     at most 512 voxels along an axis, is drawn first, and a stack it
 //     reduced names its full-resolution pyramid ("multiscale");
-//   - an OME-Zarr opened by its address (…/scan.ome.zarr, or its .zattrs):
-//     openOmeZarr() reads its metadata and its coarsest level small enough
-//     to draw whole, and serves it as volume.js' readers do.
+//   - an OME-Zarr opened by its address (…/scan.ome.zarr, its .zattrs or
+//     its zarr.json): openOmeZarr() reads its metadata and its coarsest
+//     level small enough to draw whole (viewer.volume.baseMaxAxis), and
+//     serves it as volume.js' readers do.
 //
-// The format read: OME-NGFF 0.4 and earlier - Zarr version 2, a group with
+// The format read: OME-NGFF 0.4 and earlier (Zarr version 2: .zattrs,
+// .zarray) and 0.5 (Zarr version 3: zarr.json, the attributes under "ome";
+// chunk keys "c/…" or as Zarr 2's; the "bytes" codec's byte order; arrays
+// in shards, "sharding_indexed": a shard's index read by a range from its
+// end (or start), then each chunk by its range). A group with
 // "multiscales" (axes t, c, z, y, x, those present; a scale per level) and,
-// when there, "omero" (channel names, colours, windows). Chunks raw, zlib or
-// gzip ("deflate" / "gzip" streams of the browser); uint8, uint16, int8,
-// int16, uint32, int32, float32 and float64, either byte order. Other
-// compressors (Blosc, Zstandard) and Zarr 3 are refused with a message.
+// when there, "omero" (channel names, colours, windows). Chunks raw, zlib
+// or gzip (the browser's streams), Blosc, Zstandard or LZ4
+// (zarr-codecs.js); uint8, uint16, int8, int16, uint32, int32, float32 and
+// float64, either byte order. A time series (t) is shown a time point at a
+// time (loadSeries' frame), each mapped to bytes as the first read.
 //
 // Detail (VolumeDetail): a moment after the camera or a section plane last
 // moved, rays across the screen are cast through the box, cut by the
 // section planes and kept near the point the view turns around (as deep as
 // the view is wide there); the box around their stretches inside the volume
-// is the part in view. The finest level whose voxels of that part fit
-// DETAIL_MAX_AXIS along each axis and DETAIL_BUDGET in all is read, chunk by
-// chunk (DETAIL_REQUESTS at a time, the last chunks kept in a cache), into a
-// second texture per channel that the ray marcher samples inside that box.
-// None while the overview is as fine. Values that are not 8-bit are mapped
-// with each channel's window: the file's own ("omero"), else the 0.1 and
-// 99.95 percentiles of the level drawn whole.
+// is the part in view. Its bricks (chooseBricks): the finest level whose
+// voxels of that part fit DETAIL_MAX_AXIS along each axis and DETAIL_BUDGET
+// in all, then each finer level round the point looked at - up to three,
+// none finer than a screen pixel there - read chunk by chunk
+// (DETAIL_REQUESTS at a time, the last chunks kept in a cache), each into
+// one texture of its channels that the ray marcher samples inside its box,
+// the finest brick holding a point first. None while the overview is as
+// fine. Values that are not 8-bit are mapped with each channel's window:
+// the file's own ("omero"), else the 0.1 and 99.95 percentiles of the level
+// drawn whole.
 
 import THREE from "./init.js";
+import { chunkDecoder } from "./zarr-codecs.js";
 
 // Largest base (the level drawn whole), as the worker's overview.
 export const BASE_MAX_AXIS = 512;
 const DETAIL_MAX_AXIS = 448;
-// Voxels of the detail, all channels.
-const DETAIL_BUDGET = 72 * 1024 * 1024;
+// Voxels of a brick of the detail, all channels (up to three bricks).
+const DETAIL_BUDGET = 32 * 1024 * 1024;
 const DETAIL_REQUESTS = 8;
 const CACHE_BYTES = 256 * 1024 * 1024;
 // Quiet time after the last move before the detail is chosen again.
@@ -55,7 +65,7 @@ function joinUrl(base, path) {
 // itself or its .zattrs / .zgroup.
 export function zarrRoot(url) {
   const clean = String(url).split(/[?#]/)[0];
-  const root = clean.replace(/\/\.(zattrs|zgroup|zarray)$/i, "").replace(/\/+$/, "");
+  const root = clean.replace(/\/(\.zattrs|\.zgroup|\.zarray|zarr\.json)$/i, "").replace(/\/+$/, "");
   return `${root}/`;
 }
 
@@ -82,28 +92,19 @@ async function fetchJson(url, what) {
   return response.json();
 }
 
-async function inflate(bytes, format) {
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 const TYPED = {
   u1: Uint8Array, i1: Int8Array, u2: Uint16Array, i2: Int16Array, u4: Uint32Array, i4: Int32Array, f4: Float32Array, f8: Float64Array,
 };
+const V3_TYPES = { bool: "u1", uint8: "u1", int8: "i1", uint16: "u2", int16: "i2", uint32: "u4", int32: "i4", float32: "f4", float64: "f8" };
 
-// "<u2" -> { Array: Uint16Array, size: 2, little: true }.
-function dtypeOf(dtype) {
-  const match = /^([<>|])([uif])(\d)$/.exec(String(dtype));
+// "<u2" (Zarr 2) or "uint16" with its endianness (Zarr 3) ->
+// { Array: Uint16Array, size: 2, little: true }.
+function dtypeOf(dtype, little = true) {
+  const v3 = V3_TYPES[String(dtype)];
+  const match = v3 ? [null, little ? "<" : ">", v3[0], v3[1]] : /^([<>|])([uif])(\d)$/.exec(String(dtype));
   const Array = match && TYPED[`${match[2]}${match[3]}`];
   if (!Array) throw new Error(`OME-Zarr: data type ${dtype} is not supported`);
   return { Array, size: Number(match[3]), little: match[1] !== ">", key: `${match[2]}${match[3]}` };
-}
-
-function decoderOf(compressor) {
-  if (!compressor) return null;
-  if (compressor.id === "zlib") return "deflate";
-  if (compressor.id === "gzip") return "gzip";
-  throw new Error(`OME-Zarr: chunks compressed with ${compressor.id} cannot be read in the browser (zlib, gzip or none)`);
 }
 
 // Values of a chunk's bytes, in the machine's order.
@@ -117,21 +118,93 @@ function valuesOf(bytes, type) {
   return new type.Array(copy.buffer, 0, copy.length / type.size);
 }
 
-// One level of the pyramid (an array of the group).
+const isIdentity = (order) => !Array.isArray(order) || order.every((axis, i) => Number(axis) === i);
+
+// A Zarr 3 codec chain: { little, decoders (bytes to bytes, in the order
+// they are undone), shard (sharding_indexed: its own chain) }.
+function v3Chain(codecs, rank) {
+  const chain = { little: true, decoders: [], shard: null };
+  const after = [];
+  for (const codec of codecs || []) {
+    const name = codec.name;
+    const config = codec.configuration || {};
+    if (name === "transpose") {
+      if (!isIdentity(config.order)) throw new Error("OME-Zarr: transposed chunks are not read");
+    } else if (name === "bytes") {
+      chain.little = config.endian !== "big";
+    } else if (name === "sharding_indexed") {
+      const inner = v3Chain(config.codecs, rank);
+      if (inner.shard) throw new Error("OME-Zarr: shards within shards are not read");
+      const index = config.index_codecs || [];
+      chain.little = inner.little;
+      chain.shard = {
+        chunks: config.chunk_shape,
+        decoders: inner.decoders,
+        atStart: config.index_location === "start",
+        checksum: index.some((item) => item.name === "crc32c") ? 4 : 0,
+      };
+      if (index.some((item) => !["bytes", "crc32c"].includes(item.name))) throw new Error("OME-Zarr: a compressed shard index is not read");
+    } else {
+      after.push(chunkDecoder(codec));
+    }
+  }
+  chain.decoders = after.reverse();
+  if (chain.shard && rank !== chain.shard.chunks?.length) throw new Error("OME-Zarr: a shard's chunks do not match the array");
+  return chain;
+}
+
+// A range of a file: [start, start + length), or the last length bytes
+// when start is null. A server (or a container) that sends the whole file
+// is answered from it, kept in the cache.
+async function fetchRange(source, url, start, length, signal) {
+  const whole = source.cache.get(`${url}#whole`);
+  const cut = (bytes) => (start === null ? bytes.subarray(Math.max(0, bytes.length - length)) : bytes.subarray(start, start + length));
+  if (whole !== undefined) return whole && cut(whole);
+  const range = start === null ? `bytes=-${length}` : `bytes=${start}-${start + length - 1}`;
+  const response = await zarrFetch(url, { signal, headers: { Range: range } });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`OME-Zarr shard ${url}: HTTP ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (response.status === 206) return bytes;
+  source.cache.set(`${url}#whole`, bytes, bytes.byteLength);
+  return cut(bytes);
+}
+
+// One level of the pyramid (an array of the group), Zarr 2 or 3.
 class ZarrLevel {
   constructor(source, index, path, meta, scale) {
-    if (meta.zarr_format !== 2) throw new Error("OME-Zarr: only Zarr version 2 is read");
-    if (meta.order && meta.order !== "C") throw new Error("OME-Zarr: only C-ordered chunks are read");
-    if (meta.filters?.length) throw new Error("OME-Zarr: chunk filters are not supported");
     this.source = source;
     this.index = index;
     this.url = joinUrl(source.root, path);
     this.shape = meta.shape;
-    this.chunks = meta.chunks;
-    this.type = dtypeOf(meta.dtype);
-    this.decoder = decoderOf(meta.compressor);
-    this.separator = meta.dimension_separator || ".";
-    this.fill = Number(meta.fill_value) || 0;
+    if (meta.zarr_format === 3) {
+      if (meta.chunk_grid?.name && meta.chunk_grid.name !== "regular") throw new Error(`OME-Zarr: chunk grid ${meta.chunk_grid.name} is not read`);
+      const chain = v3Chain(meta.codecs, this.shape.length);
+      this.type = dtypeOf(meta.data_type, chain.little);
+      this.storedChunks = meta.chunk_grid.configuration.chunk_shape;
+      this.shard = chain.shard;
+      this.chunks = chain.shard ? chain.shard.chunks : this.storedChunks;
+      this.decoders = chain.shard ? chain.shard.decoders : chain.decoders;
+      const encoding = meta.chunk_key_encoding || { name: "default" };
+      const separator = encoding.configuration?.separator || (encoding.name === "v2" ? "." : "/");
+      this.keyOf = encoding.name === "v2"
+        ? (index) => index.join(separator)
+        : (index) => ["c", ...index].join(separator);
+      this.fill = Number(meta.fill_value) || 0;
+    } else if (meta.zarr_format === 2) {
+      if (meta.order && meta.order !== "C") throw new Error("OME-Zarr: only C-ordered chunks are read");
+      if (meta.filters?.length) throw new Error("OME-Zarr: chunk filters are not supported");
+      this.type = dtypeOf(meta.dtype);
+      this.chunks = meta.chunks;
+      this.storedChunks = meta.chunks;
+      this.shard = null;
+      this.decoders = meta.compressor ? [chunkDecoder(meta.compressor)] : [];
+      const separator = meta.dimension_separator || ".";
+      this.keyOf = (index) => index.join(separator);
+      this.fill = Number(meta.fill_value) || 0;
+    } else {
+      throw new Error(`OME-Zarr: Zarr version ${meta.zarr_format} is not read`);
+    }
     const { axes } = source;
     // x, y, z extent in voxels and the size of one, in µm (or voxels).
     this.dims = [axes.x, axes.y, axes.z].map((axis) => (axis >= 0 ? this.shape[axis] : 1));
@@ -139,45 +212,101 @@ class ZarrLevel {
     this.voxelSize = [axes.x, axes.y, axes.z].map((axis) => (axis >= 0 ? scale[axis] * source.unitScale[axis] : 1));
   }
 
-  chunkUrl(channel, [cx, cy, cz]) {
+  // The chunk's index along each axis of the array (read chunks: inner
+  // chunks in a sharded array).
+  chunkIndex(channel, frame, [cx, cy, cz]) {
     const { axes } = this.source;
     const index = this.shape.map(() => 0);
+    if (axes.t >= 0) index[axes.t] = Math.floor(frame / this.chunks[axes.t]);
     if (axes.c >= 0) index[axes.c] = Math.floor(channel / this.chunks[axes.c]);
     if (axes.x >= 0) index[axes.x] = cx;
     if (axes.y >= 0) index[axes.y] = cy;
     if (axes.z >= 0) index[axes.z] = cz;
-    return `${this.url}${index.join(this.separator)}`;
+    return index;
+  }
+
+  chunkUrl(channel, coords, frame = 0) {
+    return `${this.url}${this.keyOf(this.chunkIndex(channel, frame, coords))}`;
+  }
+
+  // A shard's index: (offset, length) of each of its chunks, C order.
+  shardIndex(url, signal) {
+    const key = `${url}#index`;
+    const cached = this.source.cache.get(key);
+    if (cached !== undefined) return cached;
+    const count = this.storedChunks.reduce((product, size, axis) => product * Math.ceil(size / this.chunks[axis]), 1);
+    const length = count * 16 + this.shard.checksum;
+    const promise = fetchRange(this.source, url, this.shard.atStart ? 0 : null, length, signal).then((bytes) => {
+      if (!bytes) return null;
+      if (bytes.length < length) throw new Error(`OME-Zarr shard ${url}: its index is cut short`);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, count * 16);
+      const entries = new Float64Array(count * 2);
+      for (let i = 0; i < count * 2; i += 1) {
+        const value = view.getBigUint64(i * 8, true);
+        entries[i] = value === 0xffffffffffffffffn ? -1 : Number(value);
+      }
+      return entries;
+    });
+    this.source.cache.set(key, promise, count * 16);
+    promise.catch(() => this.source.cache.delete(key));
+    return promise;
+  }
+
+  // The stored bytes of the chunk at index (decoded), or null (missing).
+  async chunkBytes(index, signal) {
+    if (!this.shard) {
+      const url = `${this.url}${this.keyOf(index)}`;
+      const response = await zarrFetch(url, { signal });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`OME-Zarr chunk ${url}: HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    const shardAt = index.map((i, axis) => Math.floor((i * this.chunks[axis]) / this.storedChunks[axis]));
+    const url = `${this.url}${this.keyOf(shardAt)}`;
+    const entries = await this.shardIndex(url, signal);
+    if (!entries) return null;
+    let inner = 0;
+    index.forEach((i, axis) => {
+      const per = Math.ceil(this.storedChunks[axis] / this.chunks[axis]);
+      inner = inner * per + (i - shardAt[axis] * per);
+    });
+    const offset = entries[inner * 2];
+    const length = entries[inner * 2 + 1];
+    if (offset < 0) return null;
+    return fetchRange(this.source, url, offset, length, signal);
   }
 
   // The chunk's values of one channel as a (z, y, x) block of chunkDims,
   // x fastest; null where the chunk is missing (all fill_value).
-  async chunk(channel, coords, signal) {
-    const url = this.chunkUrl(channel, coords);
-    const cached = this.source.cache.get(url);
+  async chunk(channel, coords, signal, frame = 0) {
+    const index = this.chunkIndex(channel, frame, coords);
+    const key = `${this.url}${this.keyOf(index)}${this.shard ? "#chunk" : ""}`;
+    const cacheKey = `${key}|${channel}|${frame}`;
+    const cached = this.source.cache.get(cacheKey);
     if (cached !== undefined) return cached;
-    const response = await zarrFetch(url, { signal });
+    let bytes = await this.chunkBytes(index, signal);
     let values = null;
-    if (response.ok) {
-      let bytes = new Uint8Array(await response.arrayBuffer());
-      if (this.decoder) bytes = await inflate(bytes, this.decoder);
+    if (bytes) {
+      for (const decode of this.decoders) bytes = await decode(bytes);
       values = valuesOf(bytes, this.type);
+      // A chunk spanning several time points or channels (axes before z,
+      // y and x): the part of this one.
       const { axes } = this.source;
-      // A chunk spanning several channels: the channel's part.
-      if (axes.c >= 0 && this.chunks[axes.c] > 1) {
-        const per = values.length / this.chunks[axes.c];
-        const at = (channel % this.chunks[axes.c]) * per;
+      const per = this.chunkDims[0] * this.chunkDims[1] * this.chunkDims[2];
+      const ct = axes.t >= 0 ? this.chunks[axes.t] : 1;
+      const cc = axes.c >= 0 ? this.chunks[axes.c] : 1;
+      if (ct > 1 || cc > 1) {
+        const at = ((frame % ct) * cc + (channel % cc)) * per;
         values = values.subarray(at, at + per);
       }
-    } else if (response.status !== 404) {
-      throw new Error(`OME-Zarr chunk ${url}: HTTP ${response.status}`);
     }
-    this.source.cache.set(url, values, values?.byteLength || 64);
+    this.source.cache.set(cacheKey, values, values?.byteLength || 64);
     return values;
   }
 
   // The 8-bit voxels of channel between voxel from (inclusive) and to
   // (exclusive), [x, y, z], into target (x fastest), mapped by toByte.
-  async readRegion(channel, from, to, target, toByte, { signal, onChunk } = {}) {
+  async readRegion(channel, from, to, target, toByte, { signal, onChunk, frame = 0 } = {}) {
     const size = [0, 1, 2].map((i) => to[i] - from[i]);
     const first = [0, 1, 2].map((i) => Math.floor(from[i] / this.chunkDims[i]));
     const last = [0, 1, 2].map((i) => Math.floor((to[i] - 1) / this.chunkDims[i]));
@@ -210,7 +339,7 @@ class ZarrLevel {
       while (next < jobs.length) {
         const coords = jobs[next++];
         if (signal?.aborted) return;
-        copy(coords, await this.chunk(channel, coords, signal));
+        copy(coords, await this.chunk(channel, coords, signal, frame));
         onChunk?.();
       }
     };
@@ -236,7 +365,15 @@ class ChunkCache {
     return entry.value;
   }
 
+  delete(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.entries.delete(key);
+    this.bytes -= entry.bytes;
+  }
+
   set(key, value, bytes) {
+    this.delete(key);
     this.entries.set(key, { value, bytes });
     this.bytes += bytes;
     for (const [oldKey, entry] of this.entries) {
@@ -256,22 +393,31 @@ export class OmeZarrSource {
 
   static async open(url) {
     const root = zarrRoot(url);
+    // Zarr 2 (NGFF 0.4 and earlier): .zattrs, each level's .zarray; Zarr 3
+    // (NGFF 0.5): zarr.json, the attributes under "ome".
+    let version = 2;
     const attrs = await fetchJson(`${root}.zattrs`, "OME-Zarr .zattrs").catch(async (error) => {
-      // Zarr 3 keeps its attributes in zarr.json.
-      const v3 = await zarrFetch(`${root}zarr.json`).catch(() => null);
-      if (v3?.ok) throw new Error("OME-Zarr: Zarr version 3 (OME-NGFF 0.5) is not read yet - only version 2 (NGFF 0.4)");
-      throw error;
+      const group = await fetchJson(`${root}zarr.json`, "OME-Zarr zarr.json").catch(() => null);
+      if (!group) throw error;
+      if (group.zarr_format !== 3) throw new Error(`OME-Zarr: Zarr version ${group.zarr_format} is not read`);
+      if (group.node_type === "array") throw new Error("OME-Zarr: an array, not an image group - open the group above it");
+      version = 3;
+      const own = group.attributes || {};
+      return { ...own, ...(own.ome || {}) };
     });
     const multiscale = attrs.multiscales?.[0];
-    if (!multiscale?.datasets?.length) throw new Error("OME-Zarr: no \"multiscales\" in .zattrs - not an image");
+    if (!multiscale?.datasets?.length) throw new Error("OME-Zarr: no \"multiscales\" in its attributes - not an image");
     const source = new OmeZarrSource(root, attrs, multiscale);
-    const metas = await Promise.all(multiscale.datasets.map((dataset) => fetchJson(joinUrl(root, `${dataset.path}/.zarray`), `OME-Zarr level ${dataset.path}`)));
+    source.version = version;
+    const metaFile = version === 3 ? "zarr.json" : ".zarray";
+    const metas = await Promise.all(multiscale.datasets.map((dataset) => fetchJson(joinUrl(root, `${dataset.path}/${metaFile}`), `OME-Zarr level ${dataset.path}`)));
     source.levels = multiscale.datasets.map((dataset, index) => (
       new ZarrLevel(source, index, `${dataset.path}/`, metas[index], source.scaleOf(dataset, metas[index].shape.length))
     ));
     // Finest first (NGFF lists them so; sorted in case a file does not).
     source.levels.sort((a, b) => a.voxelSize[0] - b.voxelSize[0]);
     source.channelCount = source.axes.c >= 0 ? source.levels[0].shape[source.axes.c] : 1;
+    source.frames = source.axes.t >= 0 ? source.levels[0].shape[source.axes.t] : 1;
     return source;
   }
 
@@ -301,9 +447,11 @@ export class OmeZarrSource {
     return scale;
   }
 
-  // The level drawn whole: the finest with no axis over BASE_MAX_AXIS.
-  baseLevel() {
-    return this.levels.find((level) => Math.max(...level.dims) <= BASE_MAX_AXIS) || this.levels[this.levels.length - 1];
+  // The level drawn whole: the finest with no axis over most voxels
+  // (BASE_MAX_AXIS unless given).
+  baseLevel(most = BASE_MAX_AXIS) {
+    const limit = Number.isFinite(most) && most >= 16 ? most : BASE_MAX_AXIS;
+    return this.levels.find((level) => Math.max(...level.dims) <= limit) || this.levels[this.levels.length - 1];
   }
 }
 
@@ -382,9 +530,9 @@ const identity = (value) => value;
 // An OME-Zarr opened by its address, as volume.js' readers: a manifest of
 // one stack (the base level drawn whole), loadSeries() its voxels; the
 // stack's "multiscale" is the group itself, for the detail.
-export async function openOmeZarr(url, fileName = "image.ome.zarr") {
+export async function openOmeZarr(url, fileName = "image.ome.zarr", { baseMaxAxis } = {}) {
   const source = await OmeZarrSource.open(url);
-  const base = source.baseLevel();
+  const base = source.baseLevel(baseMaxAxis);
   const omero = source.attrs.omero?.channels || [];
   const own = source.attrs.explora4d?.channels || [];
   const palette = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff0000", "#0000ff"];
@@ -421,7 +569,10 @@ export async function openOmeZarr(url, fileName = "image.ome.zarr") {
     manifest,
     source,
     mappers,
-    async loadSeries(_index, { onProgress } = {}) {
+    // The time points (frames) of the stack, the first shown at first.
+    frames: source.frames,
+    frame: 0,
+    async loadSeries(_index, { onProgress, frame = 0 } = {}) {
       const [nx, ny, nz] = base.dims;
       const voxels = nx * ny * nz;
       const out = new Uint8Array(voxels * channels.length);
@@ -430,24 +581,29 @@ export async function openOmeZarr(url, fileName = "image.ome.zarr") {
       for (let c = 0; c < channels.length; c += 1) {
         const window = omero[c]?.window;
         const ownRange = base.type.key === "u1" && own[c]?.range;
-        let toByte;
-        if (base.type.key === "u1" && (ownRange || !window || (window.start <= 0 && window.end >= 255))) {
+        // The map of the first time point read serves the others: a time
+        // series keeps one scale.
+        let toByte = mappers[c];
+        if (toByte) {
+          // Kept.
+        } else if (base.type.key === "u1" && (ownRange || !window || (window.start <= 0 && window.end >= 255))) {
           toByte = identity;
         } else if (window && Number(window.end) > Number(window.start)) {
           toByte = byteMapper(Number(window.start), Number(window.end));
         } else {
           // Raw values first, then their percentiles.
           const raw = new Float32Array(voxels);
-          await base.readRegion(c, [0, 0, 0], base.dims, raw, identity, { onChunk: () => onProgress?.({ loaded: ++done, total: total * 2 }) });
+          await base.readRegion(c, [0, 0, 0], base.dims, raw, identity, { frame, onChunk: () => onProgress?.({ loaded: ++done, total: total * 2 }) });
           const [low, high] = percentiles(raw);
           toByte = byteMapper(low, high);
           channels[c].range = [low, high];
         }
         mappers[c] = toByte;
         const target = out.subarray(c * voxels, (c + 1) * voxels);
-        await base.readRegion(c, [0, 0, 0], base.dims, target, toByte, { onChunk: () => onProgress?.({ loaded: ++done, total }) });
-        channels[c].threshold = Number(own[c]?.threshold) || otsu(target);
+        await base.readRegion(c, [0, 0, 0], base.dims, target, toByte, { frame, onChunk: () => onProgress?.({ loaded: ++done, total }) });
+        if (channels[c].threshold === undefined) channels[c].threshold = Number(own[c]?.threshold) || otsu(target);
       }
+      reader.frame = frame;
       return out;
     },
   };
@@ -492,11 +648,14 @@ function segmentInBox(origin, direction, planes) {
 }
 
 // The part of the box in view, in its texture coordinates (0..1 along x,
-// y, z): { min, max } or null when none of it is. focus: the point the view
-// turns around (the orbit target, world); each ray is kept within a depth
-// window around it as deep as the view is wide there - a ray crosses the
-// whole box, and what lies far behind the focus stays the overview's.
-export function visibleRegion(mesh, camera, planes = [], focus = null) {
+// y, z): { min, max, focus, pixel } or null when none of it is. focus: the
+// point the view turns around (the orbit target, world); each ray is kept
+// within a depth window around it as deep as the view is wide there - a ray
+// crosses the whole box, and what lies far behind the focus stays the
+// overview's. With it, the result's focus is that point (texture
+// coordinates) and pixel the size of a screen pixel there along each axis
+// of the box (pixels: the screen's height in pixels).
+export function visibleRegion(mesh, camera, planes = [], focus = null, pixels = 0) {
   inverse.copy(mesh.matrixWorld).invert();
   const min = new THREE.Vector3(Infinity, Infinity, Infinity);
   const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
@@ -507,6 +666,8 @@ export function visibleRegion(mesh, camera, planes = [], focus = null) {
   const forward = camera.getWorldDirection(new THREE.Vector3());
   const eye = camera.getWorldPosition(new THREE.Vector3());
   let window = null;
+  let focusAt = null;
+  let pixel = null;
   if (focus) {
     // The view's width and height at the focus's depth.
     const z = focus.clone().project(camera).z;
@@ -517,6 +678,12 @@ export function visibleRegion(mesh, camera, planes = [], focus = null) {
     const half = Math.max(left.distanceTo(right), bottom.distanceTo(top)) / 2;
     const depth = focus.clone().sub(eye).dot(forward);
     window = [depth - half, depth + half];
+    focusAt = focus.clone().applyMatrix4(inverse).addScalar(0.5);
+    if (pixels > 0) {
+      const world = bottom.distanceTo(top) / pixels;
+      const scale = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld);
+      pixel = [world / scale.x, world / scale.y, world / scale.z];
+    }
   }
   let any = false;
   for (let i = 0; i < RAY_GRID; i += 1) {
@@ -556,24 +723,33 @@ export function visibleRegion(mesh, camera, planes = [], focus = null) {
   return {
     min: min.add(half).clampScalar(0, 1),
     max: max.add(half).clampScalar(0, 1),
+    focus: focusAt,
+    pixel,
   };
 }
 
-// The level and voxels to read for a region of the box (texture
-// coordinates): the finest level holding all of it within the limits, else
-// the middle of it at the coarsest level finer than the base; null when the
-// base is as fine. extent: the box's size
-// in µm (or voxels), [x, y, z]; baseVoxel: the base's voxel size.
-export function chooseDetail(levels, region, extent, baseVoxel, channels) {
-  const center = [0, 1, 2].map((i) => (region.min[["x", "y", "z"][i]] + region.max[["x", "y", "z"][i]]) / 2);
-  // The voxels of the region at a level, whole chunks; cropped around its
+// The bricks to read for a region of the box (texture coordinates), finest
+// first; none when the base is as fine. A level that holds the whole region
+// within the limits makes one brick; past it, each finer level adds a brick
+// of the middle of the region (round the focus, when inside it) - half as
+// wide as the one before at twice the detail, so what is near the point
+// looked at is sharp and what is around it less so. No level finer than a
+// screen pixel there (region.pixel) is read, and none at all when the base's
+// voxels are nearly as small. extent: the box's size in µm (or voxels), [x, y, z];
+// baseVoxel: the base's voxel size; bricks: how many at most.
+export function chooseBricks(levels, region, extent, baseVoxel, channels, bricks = 1) {
+  const axes = ["x", "y", "z"];
+  const inside = region.focus && axes.every((axis) => region.focus[axis] >= region.min[axis] && region.focus[axis] <= region.max[axis]);
+  const center = axes.map((axis) => (inside ? region.focus[axis] : (region.min[axis] + region.max[axis]) / 2));
+  const pixel = region.pixel && [0, 1, 2].map((i) => region.pixel[i] * extent[i]);
+  const perAxis = Math.min(DETAIL_MAX_AXIS, Math.floor(Math.cbrt(DETAIL_BUDGET / channels)));
+  // The voxels of the region at a level, whole chunks; cropped around the
   // centre to the limits.
   const regionAt = (level, crop, unlimited = false) => {
     const from = [];
     const to = [];
-    const perAxis = Math.min(DETAIL_MAX_AXIS, Math.floor(Math.cbrt(DETAIL_BUDGET / channels)));
     for (let i = 0; i < 3; i += 1) {
-      const axis = ["x", "y", "z"][i];
+      const axis = axes[i];
       const voxels = level.dims[i];
       const chunk = level.chunkDims[i];
       let lo = Math.floor((region.min[axis] * extent[i]) / level.voxelSize[i]);
@@ -595,27 +771,55 @@ export function chooseDetail(levels, region, extent, baseVoxel, channels) {
   };
   // Levels finer than the base: no coarser along any axis (a pyramid halves
   // z too, where the base may have kept it whole), finer along one.
-  const finer = levels.filter((level) => (
+  const coarsestVoxel = (voxel) => Math.max(...voxel);
+  // The base as good as the screen there (its voxels at most half again a
+  // pixel): nothing read.
+  if (pixel && coarsestVoxel(baseVoxel) <= 1.5 * Math.min(...pixel)) return [];
+  let finer = levels.filter((level) => (
     [0, 1, 2].every((i) => level.voxelSize[i] <= baseVoxel[i] * 1.01)
     && [0, 1, 2].some((i) => level.voxelSize[i] <= baseVoxel[i] * FINER)
   ));
-  for (const level of finer) {
-    const whole = regionAt(level, false);
-    if (whole) return whole;
+  // As fine as a pixel at the focus, no finer: the coarsest level whose
+  // voxels are no larger (the finest, when none is).
+  if (pixel) {
+    const enough = finer.findLastIndex((level) => coarsestVoxel(level.voxelSize) <= Math.min(...pixel));
+    if (enough > 0) finer = finer.slice(enough);
   }
-  // None holds the whole part in view: its middle, at the coarsest of them,
-  // when that is at least half of it along each axis (a far view keeps the
-  // overview rather than a sharp patch in its middle).
-  if (!finer.length) return null;
-  const coarsest = finer[finer.length - 1];
-  const middle = regionAt(coarsest, true);
-  const all = regionAt(coarsest, false, true);
-  return middle && [0, 1, 2].every((i) => middle.size[i] * 2 >= all.size[i]) ? middle : null;
+  let chosen = [];
+  for (let k = finer.length - 1; k >= 0; k -= 1) {
+    const whole = regionAt(finer[k], false);
+    if (whole) {
+      chosen = [whole];
+      continue;
+    }
+    const middle = regionAt(finer[k], true);
+    if (!chosen.length && !region.pixel) {
+      // Without a pixel's size, a far view keeps the overview rather than a
+      // sharp patch in its middle: a patch is at least half of the region.
+      const all = regionAt(finer[k], false, true);
+      if (![0, 1, 2].every((i) => middle.size[i] * 2 >= all.size[i])) continue;
+    }
+    chosen.push(middle);
+    if (chosen.length === bricks) break;
+  }
+  return chosen.reverse();
 }
 
-function detailTexture(data, [x, y, z]) {
-  const texture = new THREE.Data3DTexture(data, x, y, z);
-  texture.format = THREE.RedFormat;
+// One texture of a brick's channels: r, g, b, a.
+function brickTexture(data, [x, y, z]) {
+  const count = data.length;
+  const width = count === 1 ? 1 : count === 2 ? 2 : 4;
+  let bytes = data[0];
+  if (count > 1) {
+    const voxels = x * y * z;
+    bytes = new Uint8Array(voxels * width);
+    for (let c = 0; c < count; c += 1) {
+      const channel = data[c];
+      for (let i = 0; i < voxels; i += 1) bytes[i * width + c] = channel[i];
+    }
+  }
+  const texture = new THREE.Data3DTexture(bytes, x, y, z);
+  texture.format = width === 1 ? THREE.RedFormat : width === 2 ? THREE.RGFormat : THREE.RGBAFormat;
   texture.type = THREE.UnsignedByteType;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -625,26 +829,33 @@ function detailTexture(data, [x, y, z]) {
   return texture;
 }
 
+const holds = (outer, inner) => outer.level === inner.level && [0, 1, 2].every((i) => outer.from[i] <= inner.from[i] && outer.to[i] >= inner.to[i]);
+const same = (a, b) => a.level === b.level && [0, 1, 2].every((i) => a.from[i] === b.from[i] && a.to[i] === b.to[i]);
+
 // The detail of one volume mesh: follows the camera and the section planes,
-// reads the part in view and hands its textures to the material.
+// reads the part in view and hands its bricks to the material.
 export class VolumeDetail {
-  // mappers: each channel's map to bytes (identity for the worker's own).
-  constructor(mesh, source, { extent, baseVoxel, channels, mappers = [], isMainCamera = () => true, focus = null, onChange = null }) {
-    Object.assign(this, { mesh, source, extent, baseVoxel, channels, mappers, isMainCamera, focus, onChange });
-    this.state = { levels: source.levels.length, level: null, region: null, dims: null, chunks: 0, loading: false, failed: null, updates: 0 };
+  // mappers: each channel's map to bytes (identity for the worker's own);
+  // bricks: how many the material takes; frame: the time point shown.
+  constructor(mesh, source, { extent, baseVoxel, channels, mappers = [], bricks = 1, frame = 0, isMainCamera = () => true, focus = null, onChange = null }) {
+    Object.assign(this, { mesh, source, extent, baseVoxel, channels, mappers, bricks, frame, isMainCamera, focus, onChange });
+    this.state = { levels: source.levels.length, level: null, region: null, dims: null, chunks: 0, loading: false, failed: null, updates: 0, bricks: [] };
     this.lastView = "";
     this.timer = null;
     this.abort = null;
-    this.textures = [];
+    // Shown: { level, from, to, size, texture, chunks, frame }, finest first.
+    this.current = [];
+    this.pending = null;
   }
 
   // From the mesh's onBeforeRender.
-  onRender(camera) {
+  onRender(camera, renderer) {
     if (!this.isMainCamera(camera)) return;
     const uniforms = this.mesh.material.uniforms;
     const clip = uniforms.uClip.value.slice(0, uniforms.uClipCount.value).map((plane) => plane.toArray().map((v) => v.toFixed(4)).join(","));
     const focus = this.focus?.();
-    const view = `${focus ? focus.toArray().map((v) => v.toFixed(4)).join(",") : ""}|${camera.matrixWorld.elements.map((v) => v.toFixed(4)).join(",")}|${camera.projectionMatrix.elements.map((v) => v.toFixed(4)).join(",")}|${clip.join(";")}|${this.mesh.matrixWorld.elements.join(",")}`;
+    this.pixels = renderer?.domElement?.height || 0;
+    const view = `${focus ? focus.toArray().map((v) => v.toFixed(4)).join(",") : ""}|${camera.matrixWorld.elements.map((v) => v.toFixed(4)).join(",")}|${camera.projectionMatrix.elements.map((v) => v.toFixed(4)).join(",")}|${clip.join(";")}|${this.mesh.matrixWorld.elements.join(",")}|${this.pixels}`;
     if (view === this.lastView) return;
     this.lastView = view;
     this.camera = camera;
@@ -652,38 +863,59 @@ export class VolumeDetail {
     this.timer = setTimeout(() => this.update(), SETTLE_MS);
   }
 
+  // Another time point: the bricks in view read again for it.
+  setFrame(frame) {
+    if (frame === this.frame) return;
+    this.frame = frame;
+    this.update();
+  }
+
   async update() {
     const uniforms = this.mesh.material.uniforms;
     const planes = uniforms.uClip.value.slice(0, uniforms.uClipCount.value);
-    const region = this.camera ? visibleRegion(this.mesh, this.camera, planes, this.focus?.() || null) : null;
-    const choice = region && chooseDetail(this.source.levels, region, this.extent, this.baseVoxel, this.channels);
-    const current = this.current;
-    if (!choice) {
+    const region = this.camera ? visibleRegion(this.mesh, this.camera, planes, this.focus?.() || null, this.pixels) : null;
+    const choice = region ? chooseBricks(this.source.levels, region, this.extent, this.baseVoxel, this.channels, this.bricks) : [];
+    const frame = this.frame;
+    if (!choice.length) {
       this.abort?.abort();
-      this.show(null);
+      this.show([]);
       return;
     }
-    // Already read: the same level holding the region.
-    if (current && current.level === choice.level && [0, 1, 2].every((i) => current.from[i] <= choice.from[i] && current.to[i] >= choice.to[i])) return;
-    if (this.pending && this.pending.level === choice.level && [0, 1, 2].every((i) => this.pending.from[i] === choice.from[i] && this.pending.to[i] === choice.to[i])) return;
+    const shown = this.current.filter((brick) => brick.frame === frame);
+    // Already read: each brick held by one shown, of the same level.
+    if (shown.length === this.current.length && choice.every((wanted) => shown.some((brick) => holds(brick, wanted)))) return;
+    if (this.pending && this.pending.frame === frame && this.pending.choice.length === choice.length && choice.every((wanted, i) => same(this.pending.choice[i], wanted))) return;
     this.abort?.abort();
     const abort = new AbortController();
     this.abort = abort;
-    this.pending = choice;
+    this.pending = { choice, frame };
     this.state.loading = true;
     this.onChange?.(this.state);
-    const [sx, sy, sz] = choice.size;
     try {
-      let chunks = 0;
-      const data = [];
-      for (let c = 0; c < this.channels; c += 1) {
-        const target = new Uint8Array(sx * sy * sz);
-        chunks += await choice.level.readRegion(c, choice.from, choice.to, target, this.mappers[c] || identity, { signal: abort.signal });
-        data.push(target);
+      // Coarsest first, each shown when read (with those of the last view
+      // still held: right where they are), the part in view sharpening from
+      // around its edges to its middle.
+      const ready = choice.map((wanted) => shown.find((brick) => holds(brick, wanted)) || null);
+      for (let b = choice.length - 1; b >= 0; b -= 1) {
+        if (ready[b]) continue;
+        const wanted = choice[b];
+        const [sx, sy, sz] = wanted.size;
+        let chunks = 0;
+        const data = [];
+        for (let c = 0; c < this.channels; c += 1) {
+          const target = new Uint8Array(sx * sy * sz);
+          chunks += await wanted.level.readRegion(c, wanted.from, wanted.to, target, this.mappers[c] || identity, { signal: abort.signal, frame });
+          data.push(target);
+        }
+        if (abort.signal.aborted) return;
+        ready[b] = { ...wanted, texture: brickTexture(data, wanted.size), chunks, frame };
+        if (b > 0) {
+          const now = ready.filter(Boolean);
+          const old = shown.filter((brick) => !now.includes(brick));
+          this.show([...now, ...old].slice(0, this.bricks).sort((x, y) => x.level.index - y.level.index));
+        }
       }
-      if (abort.signal.aborted) return;
-      this.state.chunks = chunks;
-      this.show(choice, data);
+      this.show(ready);
     } catch (error) {
       if (error?.name === "AbortError") return;
       this.state.failed = error.message || String(error);
@@ -698,35 +930,39 @@ export class VolumeDetail {
     }
   }
 
-  // Hands the detail to the material (none: choice null).
-  show(choice, data) {
+  // Hands the bricks (finest first; none: []) to the material.
+  show(bricks) {
     const uniforms = this.mesh.material.uniforms;
-    this.textures.forEach((texture) => texture.dispose());
-    this.textures = [];
-    this.current = choice;
-    if (!choice) {
-      uniforms.uHasDetail.value = 0;
-      Object.assign(this.state, { level: null, region: null, dims: null });
+    for (const brick of this.current) {
+      if (!bricks.includes(brick)) brick.texture.dispose();
+    }
+    this.current = bricks;
+    uniforms.uHasDetail.value = bricks.length;
+    if (!bricks.length) {
+      Object.assign(this.state, { level: null, region: null, dims: null, bricks: [] });
       this.onChange?.(this.state);
       return;
     }
-    this.textures = data.map((bytes) => detailTexture(bytes, choice.size));
-    this.textures.forEach((texture, c) => {
-      uniforms[`uDetail${c}`].value = texture;
+    const boxes = bricks.map((brick, b) => {
+      const { level, from, to } = brick;
+      const min = [0, 1, 2].map((i) => (from[i] * level.voxelSize[i]) / this.extent[i]);
+      const max = [0, 1, 2].map((i) => (to[i] * level.voxelSize[i]) / this.extent[i]);
+      uniforms[`uDetail${b}`].value = brick.texture;
+      uniforms.uDetailMin.value[b].fromArray(min);
+      uniforms.uDetailMax.value[b].fromArray(max);
+      uniforms.uDetailDims.value[b].fromArray(brick.size);
+      return { level: level.index, region: { min, max }, dims: brick.size, voxelSize: level.voxelSize, chunks: brick.chunks };
     });
-    const { level, from, to } = choice;
-    const min = [0, 1, 2].map((i) => (from[i] * level.voxelSize[i]) / this.extent[i]);
-    const max = [0, 1, 2].map((i) => (to[i] * level.voxelSize[i]) / this.extent[i]);
-    uniforms.uDetailMin.value.fromArray(min);
-    uniforms.uDetailMax.value.fromArray(max);
-    uniforms.uDetailDims.value.fromArray(choice.size);
-    uniforms.uHasDetail.value = 1;
     this.state.updates += 1;
+    const [finest] = boxes;
     Object.assign(this.state, {
-      level: level.index,
-      region: { min, max },
-      dims: choice.size,
-      voxelSize: level.voxelSize,
+      level: finest.level,
+      region: finest.region,
+      dims: finest.dims,
+      voxelSize: finest.voxelSize,
+      chunks: finest.chunks,
+      bricks: boxes,
+      frame: this.frame,
       failed: null,
     });
     this.onChange?.(this.state);
@@ -735,7 +971,7 @@ export class VolumeDetail {
   dispose() {
     clearTimeout(this.timer);
     this.abort?.abort();
-    this.textures.forEach((texture) => texture.dispose());
-    this.textures = [];
+    this.current.forEach((brick) => brick.texture.dispose());
+    this.current = [];
   }
 }

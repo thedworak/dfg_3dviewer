@@ -105,6 +105,7 @@ The topics below used to live in this file; they now have their own page in [`do
 | MRC / CCP4 maps (.mrc, .rec, .ccp4) - cryo-EM, electron tomography | ✅ ¹⁴ | volume ¹⁴ |
 | Industrial CT: Volume Graphics .vgi, Nikon .xtekct, each with its .vol (in a .zip) | ✅ ¹⁴ | volume ¹⁴ |
 | DICOM series (.zip of a study, .dcm) - CT, MRI, micro-CT | ✅ ¹⁴ ¹⁵ | volume ¹⁴ |
+| OME-Zarr by its address (…/scan.ome.zarr/) - OME-NGFF 0.4 (Zarr 2) and 0.5 (Zarr 3, sharded); raw, zlib, gzip, Blosc, Zstandard or LZ4 chunks; time series | ✅ ¹⁴ | volume ¹⁴ |
 | Audio: WAV / Broadcast Wave, MP3, FLAC, Ogg Vorbis / Opus, M4A / AAC, WebM audio | ✅ ¹⁶ | – |
 | 2D images: JPEG, PNG, WebP, AVIF, GIF, BMP, TIFF (one page, or a pyramid), PTM / RTI (relit) - one, or a set (.zip, several dropped, a IIIF manifest of images) | ✅ ¹⁷ | – |
 
