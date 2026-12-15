@@ -48,7 +48,9 @@ import {
   viewportDepthTexture,
 } from "three/tsl";
 import { SkyMesh } from "three/examples/jsm/objects/SkyMesh.js";
-import { markTSL } from "../log.js";
+import { createLogger } from "../log.js";
+
+const log = createLogger("weather");
 
 // The weather (editor/weather.js) for three's WebGPU renderer: the same
 // rain, splashes, snow, sky and surfaces as its GLSL, in TSL. Loaded with the
@@ -114,7 +116,7 @@ function surfaceAt(u, height, xz) {
 // Corners: x across (-1..1), y along the streak (0 head, 1 tail). Gone once
 // it has reached a roof or the ground.
 export function rainMaterial(u, height) {
-  markTSL("Weather rain", "node material, falling streaks");
+  log.tsl("Weather rain", "node material, falling streaks")();
   const seed = attribute("aSeed", "vec4");
   const fall = u.uFall.mul(seed.w.mul(0.3).add(0.85));
   const head = fallen(u, seed, fall);
@@ -145,7 +147,7 @@ function landing(u, height, seed) {
 
 // Corners -1..1 lying on the surface: a ring widening after a drop lands.
 export function splashMaterial(u, height) {
-  markTSL("Weather splashes", "ground quads");
+  log.tsl("Weather splashes", "ground quads")();
   const seed = attribute("aSeed", "vec4");
   const { ground, since } = landing(u, height, seed);
   const progress = varying(select(since.greaterThanEqual(0), since.div(u.uDuration), float(2)));
@@ -162,7 +164,7 @@ export function splashMaterial(u, height) {
 // Drops bouncing off where the rain lands: thrown up and out, back down
 // within uDuration. Corners -1..1 turned to the camera.
 export function sprayMaterial(u, height) {
-  markTSL("Weather spray", "node material");
+  log.tsl("Weather spray", "node material")();
   const seed = attribute("aSeed", "vec4");
   const { ground, since } = landing(u, height, seed);
   const angle = fract(seed.x.mul(7.13).add(seed.z.mul(3.7))).mul(6.2832);
@@ -186,7 +188,7 @@ export function sprayMaterial(u, height) {
 // Corners -1..1 turned to the camera (uRight, uUp): a soft flake, swaying,
 // settled once on a roof or the ground.
 export function snowMaterial(u, height) {
-  markTSL("Weather snow", "camera-facing quads");
+  log.tsl("Weather snow", "camera-facing quads")();
   const seed = attribute("aSeed", "vec4");
   const fall = u.uFall.mul(seed.w.mul(0.6).add(0.7));
   const t = u.uTime.mul(seed.w.add(0.6)).add(seed.x.mul(40));
@@ -207,7 +209,7 @@ export function snowMaterial(u, height) {
 // snow, each turning as it falls - a flat ellipse (uFlat 1) or a soft round
 // grain (0), in a colour between uColor and uColorB.
 export function leafMaterial(u, height) {
-  markTSL("Weather leaves", "node material");
+  log.tsl("Weather leaves", "node material")();
   const seed = attribute("aSeed", "vec4");
   const fall = u.uFall.mul(seed.w.mul(0.6).add(0.7));
   const t = u.uTime.mul(seed.w.add(0.6)).add(seed.x.mul(40));
@@ -236,7 +238,7 @@ export function leafMaterial(u, height) {
 // The height map (weather.js HEIGHT_FRAGMENT): the model's height in the
 // precipitation's box, 0..1.
 export function heightMaterial(u) {
-  markTSL("Weather height map", "occlusion depth for precipitation");
+  log.tsl("Weather height map", "occlusion depth for precipitation")();
   const material = new MeshBasicNodeMaterial({ side: DoubleSide, fog: false });
   material.colorNode = vec4(positionWorld.y.sub(u.uGround).div(u.uTop.sub(u.uGround)).clamp(0, 1), 0, 0, 1);
   return material;
@@ -245,7 +247,7 @@ export function heightMaterial(u) {
 // The mist (weather.js MIST_FRAGMENT): raymarched through its box up to the
 // scene's depth (the viewport's depth texture), clumps from the 3D noise.
 export function mistMaterial(u, noise, steps) {
-  markTSL("Weather mist", "ray-marched volume");
+  log.tsl("Weather mist", "ray-marched volume")();
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
@@ -329,7 +331,7 @@ export function mistMaterial(u, noise, steps) {
 // three's SkyMesh, hazed towards (and below) the horizon in the fog colour;
 // its uniforms gathered under the names of Sky's (weather.js sets them).
 export function createSky() {
-  markTSL("Weather sky (SkyMesh)", "haze and gain");
+  log.tsl("Weather sky (SkyMesh)", "haze and gain")();
   const sky = new SkyMesh();
   sky.cloudScale.value = 0.0003;
   const haze = uniform(0);
@@ -373,7 +375,7 @@ export const surfaceUniforms = { weatherWet: uniform(0), weatherSnow: uniform(0)
 // under snow. Returns the roughness and metalness nodes to use. The
 // geometry's normal: the material's own (normalWorld) is not set up yet.
 export function setupWeatherSurface(material) {
-  markTSL("Weather surfaces", "wet and snow on model materials");
+  log.tsl("Weather surfaces", "wet and snow on model materials")();
   const up = normalWorldGeometry.y;
   const cover = surfaceUniforms.weatherSnow.mul(smoothstep(0.3, 0.75, up));
   const wetness = surfaceUniforms.weatherWet.mul(up.clamp(0, 1).mul(0.45).add(0.55)).mul(cover.oneMinus());

@@ -3,7 +3,9 @@ import { attribute, builtinAOContext, float, mix, mrt, normalView, pass, screenU
 import { ao as gtao } from "three/examples/jsm/tsl/display/GTAONode.js";
 import { core } from "./core.js";
 import { AO_RADIUS, AO_THICKNESS } from "./rendering-ao.js";
-import { markTSL } from "./log.js";
+import { createLogger } from "./log.js";
+
+const log = createLogger("renderer");
 
 // Post-processing and ambient occlusion for the WebGPU renderer
 // (renderer-backend.js): the same settings as the WebGL chain in
@@ -50,7 +52,7 @@ function build(renderer, scene, camera, { antialias, ao, aoIntensity }) {
     scenePass.contextNode = builtinAOContext(mix(float(1), occlusion, intensity));
   }
   pipeline.outputNode = scenePass;
-  markTSL(ao ? "Render pipeline + GTAO" : "Render pipeline", `${antialias === "none" ? "no" : "multisampled"} scene pass${ao ? ", ambient occlusion on indirect light" : ""}`);
+  log.tsl(ao ? "Render pipeline + GTAO" : "Render pipeline", `${antialias === "none" ? "no" : "multisampled"} scene pass${ao ? ", ambient occlusion on indirect light" : ""}`)();
   state = { pipeline, scene, camera, aoNode, intensity, key: `${antialias}|${ao}`, modelSize: 0 };
 }
 
@@ -172,7 +174,7 @@ export async function captureWebGPUFrame(renderer, width, height) {
 export function createFaceIdMaterial({ objectId, encodeFace, side, clippingPlanes }) {
   const id = encodeFace ? attribute("faceId", "float").round().add(1) : float(objectId);
   const byte = (shift) => id.div(shift).floor().mod(256).div(255);
-  markTSL("Face ID material", "area selection picking buffer");
+  log.tsl("Face ID material", "area selection picking buffer")();
   const material = new MeshBasicNodeMaterial({ side });
   material.colorNode = vec4(vec3(byte(1), byte(256), byte(65536)), 1);
   material.toneMapped = false;

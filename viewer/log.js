@@ -19,8 +19,10 @@
 // styles them already, and the event log keeps the text.
 //
 // Lines from code built on three's TSL (node materials, the WebGPU render
-// pipeline) carry a TSL badge: createLogger(scope, { tsl: true }), or
-// markTSL() once per feature as it is first built.
+// pipeline) carry a TSL badge: createLogger(scope, { tsl: true }), or, once
+// per feature as it is first built, `log.tsl(feature, detail)()` - a
+// function the caller calls, so DevTools links the line to the module that
+// built the feature (a call inside this file would link to here).
 
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 const BUILD = (typeof __BUILD__ !== "undefined") ? __BUILD__ : "";
@@ -79,8 +81,12 @@ function styledPrefix(scope, tsl) {
   return [parts.join(""), ...styles];
 }
 
+// TSL features in use, in the order they were first built.
+const tslFeatures = new Map();
+
 export function createLogger(scope, { tsl = false } = {}) {
   const styled = styledPrefix(scope, tsl);
+  const tslStyled = styledPrefix(scope, true);
   const plain = `[${scope}${tsl ? " · TSL" : ""}]`;
   const seen = new Set();
   const logger = {
@@ -102,6 +108,15 @@ export function createLogger(scope, { tsl = false } = {}) {
       seen.add(key);
       return logger[level];
     },
+    // Marks, once per page, a part of the viewer built with TSL (a node
+    // material, the render pipeline): `feature` names it, `detail` says
+    // what it does. Returns console.info bound with the line, to call:
+    //   log.tsl("Weather rain", "node material")();
+    tsl(feature, detail = "") {
+      if (tslFeatures.has(feature)) return noop;
+      tslFeatures.set(feature, detail);
+      return enabled("info") ? console.info.bind(console, ...tslStyled, detail ? `${feature} — ${detail}` : feature) : noop;
+    },
     // A collapsed group of label/value rows, for details nobody needs at a glance.
     details(title, rows, level = "debug") {
       if (!enabled(level)) return;
@@ -116,18 +131,6 @@ export function createLogger(scope, { tsl = false } = {}) {
     },
   };
   return logger;
-}
-
-// TSL features in use, in the order they were first built.
-const tslFeatures = new Map();
-const tslLog = createLogger("renderer", { tsl: true });
-
-// Marks, once, a part of the viewer built with TSL (a node material, the
-// render pipeline): `feature` names it, `detail` says what it does.
-export function markTSL(feature, detail = "") {
-  if (tslFeatures.has(feature)) return;
-  tslFeatures.set(feature, detail);
-  tslLog.info(detail ? `${feature} — ${detail}` : feature);
 }
 
 export function tslFeaturesInUse() {

@@ -1,7 +1,7 @@
 import THREE from "./init.js";
 import { core, setCore } from "./core.js";
 import { modelExtension } from "./model-extension.js";
-import { createLogger, markTSL } from "./log.js";
+import { createLogger } from "./log.js";
 
 const log = createLogger("renderer");
 // Why the WebGL renderer was used when WebGPU was asked for (logRenderer).
@@ -125,7 +125,7 @@ function registerViewerMaterials(renderer, webgpu, weather) {
     renderer.library.materialNodes.delete(type);
     renderer.library.addMaterial(nodeClass, type);
   });
-  markTSL("Standard/Physical node materials", "damped direct specular, weather wet and snow");
+  log.tsl("Standard/Physical node materials", "damped direct specular, weather wet and snow")();
 }
 
 // three sets `swizzle: "rgba"` (the identity) on every texture view;

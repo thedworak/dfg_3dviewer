@@ -1,4 +1,4 @@
-import { createLogger, markTSL } from "../log.js";
+import { createLogger } from "../log.js";
 import THREE from "../init.js";
 import { core } from "../core.js";
 
@@ -76,7 +76,7 @@ function makeWebGPUMaterial(options) {
   })();
   // The same shape as the WebGL side's uniforms ({ value }).
   material.userData.hatch = uniforms;
-  markTSL("Section fill hatch", "screen-space hatch on cut faces");
+  log.tsl("Section fill hatch", "screen-space hatch on cut faces")();
   return material;
 }
 
