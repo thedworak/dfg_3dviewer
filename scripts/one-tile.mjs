@@ -53,7 +53,7 @@
 // node --max-old-space-size=16000 scripts/one-tile.mjs ...
 
 import { execFile } from "node:child_process";
-import { createRequire } from "node:module";
+import { ktx2Pixels } from "./lib/ktx2-pixels.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -128,36 +128,6 @@ const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 // ---------------------------------------------------------------------------
 // KTX2 textures as PNG: sharp reads no KTX2. three.js' BasisU transcoder
 // (ETC1S and UASTC), RGBA at full size, the colour values as they are.
-
-let basisModule = null;
-async function basisTranscoder() {
-  if (basisModule) return basisModule;
-  const require = createRequire(import.meta.url);
-  const folder = dirname(require.resolve("three/examples/jsm/libs/basis/basis_transcoder.js"));
-  // An Emscripten script (CommonJS) in a package of ES modules.
-  const module = { exports: {} };
-  new Function("module", "exports", "require", "__dirname", readFileSync(join(folder, "basis_transcoder.js"), "utf8"))(module, module.exports, require, folder);
-  basisModule = await module.exports({ wasmBinary: readFileSync(join(folder, "basis_transcoder.wasm")) });
-  basisModule.initializeBasis();
-  return basisModule;
-}
-
-// A KTX2 image's pixels: { data (RGBA), width, height }.
-async function ktx2Pixels(bytes, name = "") {
-  const basis = await basisTranscoder();
-  const RGBA32 = 13;
-  const file = new basis.KTX2File(bytes);
-  try {
-    if (!file.isValid() || !file.startTranscoding()) throw new Error(`KTX2 texture "${name}" cannot be read`);
-    const [width, height] = [file.getWidth(), file.getHeight()];
-    const pixels = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, RGBA32));
-    if (!file.transcodeImage(pixels, 0, 0, 0, RGBA32, 0, -1, -1)) throw new Error(`KTX2 texture "${name}" cannot be decoded`);
-    return { data: pixels, width, height };
-  } finally {
-    file.close();
-    file.delete();
-  }
-}
 
 async function decodeKTX2(document) {
   const textures = document.getRoot().listTextures().filter((texture) => texture.getMimeType() === "image/ktx2");

@@ -884,7 +884,10 @@ error (at most 24 levels a channel) taken off the image, which the second
 encoding then mostly cancels - for twice the time on textures. (The tests
 run the tool's side of this with a stand-in for gltfpack,
 `tests/fake-gltfpack.mjs`; how far it takes the shift away is to be
-measured on a real photograph.)
+measured on a real photograph.) `scripts/ktx2-colour-shift.mjs` measures
+it: given the same model tiled with ETC1S, with `--etc1s-correct` and with
+`--uastc` (the last, the reference), it prints for each KTX2 file the mean
+shift of each channel in the dark places and how far they lean to purple.
 
 Malbork Castle (4.3 million triangles, six 8192 px textures, 272 MB as the
 original GLB) becomes 213 tiles on five levels: 224 MB with KTX2 textures
