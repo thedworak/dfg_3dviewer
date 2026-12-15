@@ -42,6 +42,8 @@ const EXTENSION_KINDS = {
   nhdr: "volume",
   nii: "volume",
   hdr: "volume",
+  czi: "volume",
+  ims: "volume",
   mha: "volume",
   mhd: "volume",
   mrc: "volume",

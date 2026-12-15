@@ -30,7 +30,7 @@ const SUPPORTED_EXTENSIONS = [
   "gltf", "3ds", "pcd", "xyz", "amf", "kmz", "vox", "lwo",
   "las", "laz", "e57",
   "spz", "splat", "ksplat", "sog", "rad",
-  "lif", "tif", "tiff", "lsm", "nrrd", "nhdr", "nii", "hdr", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct", "dcm", "dicom",
+  "lif", "tif", "tiff", "lsm", "nrrd", "nhdr", "nii", "hdr", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct", "dcm", "dicom", "czi", "ims",
   "wav", "wave", "bwf", "mp3", "ogg", "oga", "opus", "flac", "m4a", "aac", "weba",
   "jpg", "jpeg", "png", "webp", "avif", "gif", "bmp",
   "zip",

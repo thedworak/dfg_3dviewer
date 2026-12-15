@@ -99,6 +99,7 @@ The topics below used to live in this file; they now have their own page in [`do
 | E57 (point clouds) | – | Potree 2 / 3D Tiles ¹¹ |
 | Gaussian splats: SPZ / SPLAT / KSPLAT / SOG, PLY of splats | ✅ ¹³ | – |
 | LIF (Leica microscope image stacks) | ✅ ¹⁴ | volume ¹⁴ |
+| Zeiss CZI, Imaris IMS (microscope image stacks) | – | volume ¹⁴ |
 | TIFF / OME-TIFF image stacks, Zeiss LSM, .zip of TIFF slices (microscopy, CT) | ✅ ¹⁴ | volume ¹⁴ |
 | .zip of PNG / JPEG / BMP slices (micro-CT exports; voxel size from a SkyScan `_rec.log`) | ✅ ¹⁴ | volume ¹⁴ |
 | NRRD / NIfTI (.nii, .nii.gz, .hdr + .img) / Analyze 7.5 / MetaImage (.mha, .mhd) volumes (CT, MRI) | ✅ ¹⁴ | volume ¹⁴ |

@@ -106,10 +106,12 @@ import admin_watch
 import ai
 import audit
 import cloudflare
+import czi
 import geonames
 import dicom_series
 import example_thumbnails
 import image_slices
+import ims
 import lif
 import live_sessions
 import raw_volume
@@ -241,6 +243,10 @@ VOLUME_CONVERTERS = {
     **{ext: raw_volume.convert for ext in raw_volume.FORMATS},
     **{ext: dicom_series.convert for ext in dicom_series.FORMATS},
     **{ext: image_slices.convert for ext in image_slices.FORMATS},
+    # Only here, not in the viewer: Zeiss and Imaris files need their
+    # libraries (pylibCZIrw, h5py).
+    **{ext: czi.convert for ext in czi.FORMATS},
+    **{ext: ims.convert for ext in ims.FORMATS},
 }
 VOLUME_FORMATS = set(VOLUME_CONVERTERS)
 SUPPORTED_FORMATS = (

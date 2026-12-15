@@ -16,11 +16,12 @@
 ## Someday
 
 
-- [ ] **Volumes: Zeiss CZI, Nikon ND2, Imaris IMS (worker only)** - when real users bring such files; `pylibCZIrw`, `nd2`, `h5py`
+- [ ] **Volumes: Nikon ND2 (worker only)** - when real users bring such files (the `nd2` library only reads: no file to test it on); CZI and IMS done
 - [ ] **Volumes: LAS X 4 `.xlef` / `.lof`** - LIF successor (XML + separate image files)
 
 ## Done
 
+- [x] ~~**Volumes: Zeiss CZI and Imaris IMS (worker only)**~~ (2026-12-15) - `worker/czi.py` (pylibCZIrw: each scene that is a Z stack, mosaics composed, the voxel size from Metadata/Scaling, channel names and colours, colour pixels as luminance) and `worker/ims.py` (h5py: resolution level 0, the chunk padding cut off, the voxel size from the extents, channel names and colours); tested on files written by the same libraries (`worker/tests/test_czi_ims.py`)
 - [x] ~~**Volumes: DICOM in the browser - compressed and multi-frame**~~ (2026-12-15) - `viewer/dicom-codecs.js`: encapsulated pixel data (the Basic Offset Table, fragments), RLE Lossless, JPEG Lossless (processes 14 and 14 SV1, `jpeg-lossless-decoder-js`) and 8-bit JPEG baseline (the browser's decoder); a multi-frame file read as a stack, its frames placed by the per-frame functional groups and its orientation, pixel spacing and rescale from the shared ones (`dicom-reader.js`); JPEG 2000, JPEG-LS, 12-bit JPEG and deflated data sets stay with the worker. Fixtures `tests/fixtures/dicom/` (`scripts/build-dicom-codec-fixtures.py`, with a small JPEG Lossless encoder)
 - [x] ~~**Volumes: orientation from direction cosines**~~ (2026-12-15) - an oblique stack drawn turned as it lies: NRRD space directions, NIfTI sform (else qform), MetaImage TransformMatrix, DICOM Image Orientation (series and multi-frame) give the tilt from the nearest axis-aligned orientation as the series' `orientation` (worker `volumes.oblique_rotation()`, viewer `volume-orientation.js`); flips and axis swaps stay as stored, under half a degree is none, a shear is taken as the nearest rotation (not drawn sheared)
 - [x] ~~**Volumes: NIfTI .hdr/.img pairs and Analyze 7.5**~~ (2026-12-15) - a `.hdr` with the `.img` (or `.img.gz`) of the same name: NIfTI-1/-2 pairs (`ni1`/`ni2`) and Analyze 7.5 (no magic, `vox_units`, SPM's scale factor), in the worker (`raw_volume.py`) and the viewer (`raw-volume-reader.js`: from the same `.zip`, or looked for beside the URL); example `amphora-ct-analyze.zip` (big-endian int16)

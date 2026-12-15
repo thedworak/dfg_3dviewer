@@ -227,7 +227,8 @@ RUN { build-lod 2>&1 || true; } | grep -q "Usage: build-lod"
 # zstd...) reads TIFF and OME-TIFF for tiff_stack.py; pydicom DICOM series
 # for dicom_series.py, with pylibjpeg's plugins for JPEG (baseline,
 # lossless, JPEG-LS) and JPEG 2000. Last, so adding them does not rebuild the
-# Blender and PotreeConverter layers above. numpy is held at the apt
+# Blender and PotreeConverter layers above. pylibCZIrw (Zeiss' libCZI) reads
+# .czi for czi.py, h5py Imaris .ims for ims.py. numpy is held at the apt
 # package's version (pip cannot replace a Debian package): pip then picks
 # the newest versions of the others that work with it.
 RUN pip install --no-cache-dir \
@@ -236,7 +237,9 @@ RUN pip install --no-cache-dir \
     pydicom \
     pylibjpeg \
     pylibjpeg-libjpeg \
-    pylibjpeg-openjpeg
+    pylibjpeg-openjpeg \
+    pylibCZIrw \
+    h5py
 
 # Check python dependencies
 RUN python -c "import numpy, PIL, trimesh, shapely, ifcopenshell, openskp; print('Python dependencies OK')"
