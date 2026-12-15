@@ -1,3 +1,4 @@
+import { createLogger } from "./log.js";
 import { truncateString } from "./utils.js";
 import { setupObject, setupCamera, toastHelper } from './viewer-utils.js';
 import { core, isStaleModelLoad } from './core.js';
@@ -8,6 +9,8 @@ import { workerSettingsUrl } from "./worker-model.js";
 import { attachManifestTreeEditor } from "./manifesto/manifest-tree-editor.js";
 import { isSynthetic, metadataRows, syntheticNote } from "./manifesto/manifest-metadata.js";
 import { exampleManifestOption, getExampleManifests, groupExampleOptions, refreshExampleManifests } from "./example-manifests.js";
+
+const log = createLogger("metadata");
 
 // Below this distance (px) from its default glued corner, drag movement is
 // absorbed rather than moved - the panel only actually detaches from the
@@ -705,7 +708,7 @@ async function fetchEntityMetadata() {
   }
 
   const entityComponent = core.CONFIG.entity.id == null ? "" : encodeURIComponent(core.CONFIG.entity.id);
-  console.log("Fetching entity metadata for ID:", entityComponent);
+  log.debug("Fetching entity metadata for ID:", entityComponent);
   if (!entityComponent) {
     console.warn("Entity ID is missing or invalid. Skipping metadata fetch.");
     return "";
@@ -730,7 +733,7 @@ async function fetchEntityMetadata() {
         return "";
       }
 
-      console.log("Processing JSON metadata:", record);
+      log.debug("JSON metadata:", record);
 
       const jsonFieldMap = {
         title: "title",
@@ -1064,7 +1067,7 @@ export async function settingsHandler(object, data) {
 
 async function loadMetadataData(metadataUrl) {
   if (metadataUrl === null || metadataUrl === '') {
-    console.log("No metadata found due to null or empty metadata URL", metadataUrl);
+    log.debug("No metadata: the metadata URL is empty", metadataUrl);
     return null;
   }
 
@@ -1130,7 +1133,7 @@ export async function fetchSettings(object) {
 
   // Skip metadata fetch for blob URLs (drag & drop files)
   if (core.fileObject.filename.startsWith('blob:')) {
-    console.log("Skipping metadata fetch for local file");
+    log.debug("Metadata fetch skipped for a local file");
   } else if (core.CONFIG.metadataUrl && core.fileObject.uri && core.fileObject.filename) {
     const metadataPrefix = new URL(core.CONFIG.metadataUrl).href.replace(/\/+$/, '') || '';
     // core.fileObject.uri can be a relative path (e.g. a manifest's own model
@@ -1152,9 +1155,9 @@ export async function fetchSettings(object) {
       `/${filePath}/metadata/${core.fileObject.filename}_viewer.json`,
       metadataBase
     ).href;
-    console.log("Fetched metadata from:", metadataUrl);
+    log.debug("Metadata from:", metadataUrl);
   } else {
-    console.warn("Metadata URL or file information is missing. Skipping metadata fetch.");
+    log.debug("Metadata fetch skipped: no metadata URL or file information.");
   }
 
   // A model uploaded to the worker: its settings saved there ("Save
@@ -1162,7 +1165,7 @@ export async function fetchSettings(object) {
   const savedSettingsUrl = core.CONFIG.entity?.metadata?.sourceType === "IIIF" || metadataUrl ? null : workerSettingsUrl();
 
   if (core.CONFIG.entity.metadata.sourceType === "IIIF") {
-    console.log("Fetching IIIF metadata from ", core.objectsConfig);
+    log.debug("IIIF metadata from", core.objectsConfig);
     await handleMetadataResponse( core.CONFIG.model, metadata, object);
   }
   else if (pendingSettings) {
@@ -1185,7 +1188,7 @@ export async function fetchSettings(object) {
     await handleMetadataResponse(data, metadata, object);
   }
   else if (metadataUrl) {
-    console.log("Loading metadata from URL:", metadataUrl);
+    log.debug("Loading metadata from", metadataUrl);
     if (core.CONFIG.entity.proxyPath !== undefined || core.isLightweight) {
       metadataUrl = core.getProxyPath(metadataUrl, core.CONFIG);
       const data = await loadMetadataData(metadataUrl);

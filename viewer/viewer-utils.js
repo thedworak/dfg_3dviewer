@@ -1,4 +1,5 @@
 // viewer-utils.js
+import { createLogger } from "./log.js";
 import THREE from "./init.js";
 import { core, setCore } from './core.js';
 import TWEEN, { add } from "three/examples/jsm/libs/tween.module.js";
@@ -8,6 +9,8 @@ import { isQuietNotice, recordEvent } from "./ui/event-log-store.js";
 import { applyUpAxis, getFirstModelChild, getUpAxis, normalizeUpAxis } from "./up-axis.js";
 import { buildGround, setManifestGround } from "./ground.js";
 import { placeDirectionalLight } from "./editor/scene-lights.js";
+
+const log = createLogger("viewer");
 
 export const initClippingPlanes = () => {
   const clippingPlanes = [
@@ -173,7 +176,7 @@ export const showToast = (message, toneOrOptions, maybeOptions) => {
   }
 
   if (!statusNotice) {
-    console.info(`[viewer:${tone}] ${text}`);
+    log.info(`${tone}: ${text}`);
     return;
   }
 
@@ -491,7 +494,7 @@ export const setupObject = (_object, _metadata) => {
 }
 
 async function setupEmptyCamera(_object) {
-  console.log("Setting up empty camera");
+  log.debug("Setting up an empty camera");
   _object.updateWorldMatrix(true, true);
   var boundingBox = new THREE.Box3();
   if (Array.isArray(_object)) {

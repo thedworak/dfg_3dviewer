@@ -1,3 +1,4 @@
+import { createLogger } from "./log.js";
 import THREE from "./init.js";
 import { createSectionFillMaterial } from "./editor/section-fill.js";
 import { DIRECT_SPECULAR_SCALE } from "./renderer-backend.js";
@@ -85,6 +86,8 @@ import { modelNeedsWebGL } from "./renderer-backend.js";
 import { maybeShowFirstRunHints } from "./ui/first-run-hints.js";
 import { showLoadedModelName } from "./example-models.js";
 import { hideAppSplash, onAppModelLoaded } from "./app-hooks.js";
+
+const log = createLogger("loaders");
 
 export var outlineClipping;
 let environmentTextureCache = {};
@@ -368,9 +371,7 @@ async function createLoader(ext) {
 const ENV_BUILD = __BUILD__;
 const MODULES_PATH = __MODULES_PATH__;
 const ENV_SUBDIR = __ENV_SUBDIR__;
-console.log('[loaders] ENV_BUILD:', ENV_BUILD);
-console.log('[loaders] MODULES_PATH:', MODULES_PATH);
-console.log('[loaders] ENV_SUBDIR:', ENV_SUBDIR);
+log.details("Build paths", { build: ENV_BUILD, "modules path": MODULES_PATH, "env subdir": ENV_SUBDIR });
 
 function normalizeWasmPath(path) {
   if (typeof window === 'undefined' || !path) return path;
@@ -1203,12 +1204,12 @@ export async function loadModel() {
 
         if (!ifcWasmPath) {
           const errorMsg = `[loadModel] IFC WASM not found in ${basePath}/ifc or fallback; please verify path and permissions`;
-          console.error(errorMsg);
+          log.error(errorMsg);
           throw new Error(errorMsg);
         }
 
         const normalizedIfcWasmPath = normalizeWasmPath(ifcWasmPath);
-        console.log('[loadModel] IFC WASM path:', normalizedIfcWasmPath);
+        log.debug("IFC WASM path:", normalizedIfcWasmPath);
         loader.ifcManager.setWasmPath(normalizedIfcWasmPath, true);
         const object = await loadAsync(loader, modelPath, onProgress);
         await afterLoad({ object });
@@ -1745,7 +1746,7 @@ export async function loadModel() {
     core.poller?.updateSteps(2);
   } catch (error) {
     if (error instanceof StaleModelLoad) {
-      console.info("A model arrived after another one was opened; dropped.");
+      log.debug("A model arrived after another one was opened; dropped.");
       return;
     }
     core.loadingLog?.fail?.();
@@ -1791,7 +1792,7 @@ export const getModuleAssetBasePath = function() {
     const bundleAssetPath = /\/assets$/.test(scriptBasePath)
       ? scriptBasePath
       : `${scriptBasePath}/assets`;
-    console.warn('[loaders] legacy baseModulePath points to viewer source; using bundle asset path instead.', {
+    log.warn('legacy baseModulePath points to viewer source; using bundle asset path instead.', {
       configuredBasePath: basePath,
       scriptBasePath: bundleAssetPath,
     });
@@ -1824,7 +1825,7 @@ export const getModuleAssetBasePath = function() {
     !sameAsScript &&
     /\/modules\//.test(basePath)
   ) {
-    console.warn('[loaders] baseModulePath differs from loaded script path; using script path instead.', {
+    log.warn('baseModulePath differs from loaded script path; using script path instead.', {
       configuredBasePath: basePath,
       scriptBasePath,
     });
@@ -1838,7 +1839,7 @@ export const getModuleAssetBasePath = function() {
     basePath = basePath.replace('/drupal/main', '/drupal/custom');
   }
 
-  console.log('[loaders] resolved ModuleAssetBasePath:', basePath);
+  log.once(`asset-path:${basePath}`)("Module asset path:", basePath);
   core.CONFIG.baseModulePath = basePath; // Cache for future use
   core.DFG_ASSETS = basePath;
   return basePath;
@@ -1855,7 +1856,7 @@ export const onErrorMTL = async function (_event) {
 };
 
 export const onErrorGLB = async function (_event, params, loadedTimes) {
-  console.log("Loader error: " + _event);
+  log.warn("Loader error:", _event);
   if (window.__E2E__ && window.viewer) {
     window.viewer.errors ??= [];
     window.viewer.errors.push(String(_event));

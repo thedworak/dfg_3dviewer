@@ -1,6 +1,11 @@
 import THREE from "./init.js";
 import { core, setCore } from "./core.js";
 import { modelExtension } from "./model-extension.js";
+import { createLogger, markTSL } from "./log.js";
+
+const log = createLogger("renderer");
+// Why the WebGL renderer was used when WebGPU was asked for (logRenderer).
+let fallbackReason = "";
 
 // Which renderer draws the viewer: three's WebGLRenderer (the default, every
 // feature) or its WebGPURenderer (opt-in). Chosen once, when the viewer
@@ -120,6 +125,7 @@ function registerViewerMaterials(renderer, webgpu, weather) {
     renderer.library.materialNodes.delete(type);
     renderer.library.addMaterial(nodeClass, type);
   });
+  markTSL("Standard/Physical node materials", "damped direct specular, weather wet and snow");
 }
 
 // three sets `swizzle: "rgba"` (the identity) on every texture view;
@@ -140,7 +146,38 @@ function dropIdentitySwizzle() {
   proto.__viewerSwizzleShim = true;
 }
 
-async function createWebGPURenderer(options) {
+// A lost device (driver reset, out of GPU memory) is for the rest of the
+// page: "auto" then keeps to WebGL for the session (sessionStorage).
+const DEVICE_LOST_KEY = "viewer.webgpuDeviceLost";
+
+function deviceLostThisSession() {
+  try {
+    return window.sessionStorage?.getItem(DEVICE_LOST_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// In place of three's handler (a long error): one line, the details
+// collapsed, the renderer stopped as three's does, and `onLost` (a notice).
+function handleDeviceLost(renderer, info, onLost) {
+  renderer._isDeviceLost = true;
+  try {
+    window.sessionStorage?.setItem(DEVICE_LOST_KEY, "1");
+  } catch {
+    // Storage refused: "auto" tries WebGPU again next time.
+  }
+  const message = String(info?.message || "").split("\n")[0].trim();
+  log.error(`${info?.api || "WebGPU"} device lost${message ? `: ${message}` : ""}. Reload the page; ?renderer=webgl uses WebGL.`);
+  log.details("Device lost", { api: info?.api, reason: info?.reason, message: info?.message }, "info");
+  try {
+    onLost?.(info);
+  } catch {
+    // The notice must not hide the log line.
+  }
+}
+
+async function createWebGPURenderer(options, { onDeviceLost } = {}) {
   dropIdentitySwizzle();
   const [webgpu, webgpuRendering, weatherWebGPU] = await Promise.all([
     import("three/webgpu"),
@@ -155,6 +192,7 @@ async function createWebGPURenderer(options) {
     logarithmicDepthBuffer: options.logarithmicDepthBuffer,
     powerPreference: options.powerPreference,
   });
+  renderer.onDeviceLost = (info) => handleDeviceLost(renderer, info, onDeviceLost);
   await renderer.init();
   // init() falls back to WebGL 2 by itself when there is no WebGPU device;
   // the classic WebGL renderer does that better (every feature).
@@ -177,18 +215,25 @@ export function shouldTryWebGPU(fileName) {
   const preference = resolveRendererPreference();
   setCore("rendererPreference", preference);
   const available = typeof navigator !== "undefined" && (Boolean(navigator.gpu) || forcesWebGL2Backend());
-  return preference !== "webgl" && available && !modelNeedsWebGL(fileName);
+  const needsWebGL = modelNeedsWebGL(fileName);
+  fallbackReason = preference === "webgl" ? ""
+    : !available ? "this browser has no WebGPU"
+    : needsWebGL ? "this model type needs WebGL"
+    : preference === "auto" && deviceLostThisSession() ? "the WebGPU device was lost earlier in this session"
+    : "";
+  return preference !== "webgl" && available && !needsWebGL && !fallbackReason;
 }
 
 // The WebGPU renderer, or null when its device cannot be created. Sets
 // core.rendererBackend on success.
-export async function tryCreateWebGPURenderer(options) {
+export async function tryCreateWebGPURenderer(options, handlers) {
   try {
-    const renderer = await createWebGPURenderer(options);
+    const renderer = await createWebGPURenderer(options, handlers);
     setCore("rendererBackend", "webgpu");
     return renderer;
   } catch (error) {
-    console.warn("[renderer] WebGPU unavailable, using WebGL:", error);
+    fallbackReason = `no WebGPU device (${error?.message || error})`;
+    log.warn("WebGPU unavailable, using WebGL:", error);
     return null;
   }
 }
@@ -197,4 +242,40 @@ export function createWebGLRenderer(options) {
   const renderer = new THREE.WebGLRenderer(options);
   setCore("rendererBackend", "webgl");
   return renderer;
+}
+
+// The GPU's name, where the browser tells it.
+function gpuName(renderer) {
+  try {
+    if (core.rendererBackend === "webgpu" && core.rendererDevice === "webgpu") {
+      const info = renderer.backend?.device?.adapterInfo;
+      return [info?.vendor, info?.architecture || info?.description].filter(Boolean).join(" ") || "";
+    }
+    const gl = renderer.getContext?.() || renderer.backend?.gl;
+    if (!gl?.getParameter) return "";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+  } catch {
+    return "";
+  }
+}
+
+// One line on the renderer in use: backend, what it runs on, whether
+// TSL is in play, and why WebGL when WebGPU was asked for.
+export function logRenderer(renderer) {
+  const webgpu = core.rendererBackend === "webgpu";
+  const label = !webgpu ? "WebGL 2"
+    : core.rendererDevice === "webgl2" ? "WebGPURenderer on WebGL 2 (test backend)"
+    : "WebGPU";
+  const notes = [];
+  if (webgpu) notes.push("TSL node materials");
+  if (!webgpu && fallbackReason) notes.push(`asked for ${core.rendererPreference}: ${fallbackReason}`);
+  log.info(`${label}${notes.length ? ` · ${notes.join(" · ")}` : ""}`);
+  log.details("Renderer", {
+    backend: core.rendererBackend,
+    device: core.rendererDevice || (webgpu ? "" : "webgl2"),
+    preference: core.rendererPreference || "webgl",
+    gpu: gpuName(renderer),
+    "three.js": `r${THREE.REVISION}`,
+  });
 }

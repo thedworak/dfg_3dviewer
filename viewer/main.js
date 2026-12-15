@@ -21,6 +21,8 @@ const BUILD = (typeof __BUILD__ !== 'undefined') ? __BUILD__ : "";
 const IS_PROD = (typeof __IS_PROD__ !== 'undefined') ? __IS_PROD__ === true : false;
 const isE2E = (typeof __IS_PROD__ !== 'undefined') ? window.__E2E__ === true : false;
 const envSubDir = (typeof __ENV_SUBDIR__ !== 'undefined') ? __ENV_SUBDIR__ : "main";
+const BUILD_ID = (typeof __BUILD_ID__ !== 'undefined') ? __BUILD_ID__ : "";
+const log = createLogger("viewer");
 // How many visits have had the controls hint shown by itself.
 const KEYBOARD_HINT_COUNT_KEY = "viewerControlsHintAutoCount";
 // The example list is fetched again when the select opens, at most this often.
@@ -125,7 +127,8 @@ import { attachNarration } from "./editor/narration.js";
 import { attachImagePanel } from "./editor/image-panel.js";
 import { isDicomFile, modelBasename, modelExtension } from "./model-extension.js";
 import { attachModelUnits } from "./editor/model-units.js";
-import { createWebGLRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
+import { createWebGLRenderer, logRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
+import { createLogger, printBanner } from "./log.js";
 import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
 
@@ -1915,7 +1918,7 @@ export const Viewer = {
     }
 
     core.CONFIG = await this.loadRequiredJson(new URL(settingsPath, moduleUrl));
-    console.log("Loaded viewer-settings.json", core.CONFIG.viewer);
+    log.debug("viewer-settings.json", core.CONFIG.viewer);
     initErrorTracking();
 
     if (Object.keys(core.CONFIG).length === 0) {
@@ -2006,19 +2009,25 @@ export const Viewer = {
       ? sandboxModeFromUrl
       : (sandboxModeFromConfig ?? Boolean(core.CONFIG.viewer.sandboxMode));
     setCore('SANDBOX_MODE', this.SANDBOX_MODE);
-    console.log(`Presentation mode: ${this.PRESENTATION_MODE ? "ON" : "OFF"}`);
-    console.log(`Sandbox mode: ${this.SANDBOX_MODE ? "ON" : "OFF"}`);
-
-    console.log(`AIM 3D-Viewer ${this.isLightweight ? '🪶 LIGHTWEIGHT' : '💪 FULL'} mode`);
-    console.log(`Powered by Three.js (v${THREE.REVISION})`);
-    
     if (BUILD === "dev" && SOURCE) {
       core.CONFIG.entity.metadata.sourceType = SOURCE;
-      console.log(`Dev build manifest source: ${core.CONFIG.entity.metadata.sourceType}`);
     } else if (!core.CONFIG.entity.metadata.sourceType) {
       core.CONFIG.entity.metadata.sourceType = SOURCE;
-      console.log(`Metadata source: ${core.CONFIG.entity.metadata.sourceType}`);
     }
+
+    const modes = [this.PRESENTATION_MODE && "presentation", this.SANDBOX_MODE && "sandbox"].filter(Boolean);
+    printBanner({
+      name: "AIM 3D-Viewer",
+      edition: [this.isLightweight ? "lightweight" : "full", ...modes].join(" + "),
+      version: `three.js r${THREE.REVISION}`,
+      details: {
+        build: [BUILD, BUILD_ID].filter(Boolean).join(" ") || "source",
+        "presentation mode": this.PRESENTATION_MODE ? "on" : "off",
+        "sandbox mode": this.SANDBOX_MODE ? "on" : "off",
+        "metadata source": core.CONFIG.entity.metadata.sourceType || "(none)",
+        "env subdir": envSubDir,
+      },
+    });
 
     this.container = document.getElementById(core.CONFIG.viewer.container);
 
@@ -2040,8 +2049,6 @@ export const Viewer = {
     core.container?.appendChild(this.noticeContainer);
     setCore("noticeContainer", this.noticeContainer);
     
-    console.log(`Presentation mode: ${core.PRESENTATION_MODE ? "ON" : "OFF"}`);
-    console.log(`Sandbox mode: ${core.SANDBOX_MODE ? "ON" : "OFF"}`);
     this.currentLanguage = this.getStoredLanguage();
     setCore('currentLanguage', this.currentLanguage);
     // viewer.intro (viewer/intro-overlay.js): the intro over the standalone
@@ -2106,7 +2113,7 @@ export const Viewer = {
     }
     if (core.CONFIG.entity.id) {
       core.container.setAttribute(core.CONFIG.entity.attributeId, core.CONFIG.entity.id);
-      console.log("Entity ID:", core.CONFIG.entity.id);
+      log.debug("Entity ID:", core.CONFIG.entity.id);
     }
 
     // Initialize clipping planes at startup
@@ -3154,7 +3161,7 @@ export const Viewer = {
 
   async mainLoadModel() {
     const generation = core.modelLoadGeneration;
-    console.log("Loading model:", core.fileObject.basename, ", with extension:", core.fileObject.extension);
+    log.info(`Loading model ${core.fileObject.basename}.${core.fileObject.extension}`);
     if (Viewer._ext === "glb" || Viewer._ext === "gltf") {
       await loadModel();
     } else if (Viewer.SUPPORTED_ARCHIVES.includes(Viewer._ext)) {
@@ -3573,7 +3580,7 @@ export const Viewer = {
     const _id = core.CONFIG.entity.id;
 
     if (!_id) {
-      console.info("Skipping model-status polling: no entity ID is available.");
+      log.debug("Model-status polling skipped: no entity ID.");
       return;
     }
 
@@ -3616,7 +3623,7 @@ export const Viewer = {
     setCore("activeScene", shownScene);
 
     if (resolvedManifestType !== manifestType) {
-      console.info(`Detected ${isAim3ifManifest ? "AIM3D" : "IIIF"} manifest; using its matching loader.`);
+      log.info(`Detected ${isAim3ifManifest ? "AIM3D" : "IIIF"} manifest; using its matching loader.`);
     }
 
     // fetchSettings() only applies the loaded model's position/rotation/scale
@@ -3715,7 +3722,7 @@ export const Viewer = {
     if (core.scene) core.scene.background = null;
     core.objectsConfig.setupIndex = 0;
     core.axesHelper.visible = false;
-    console.log("TOTAL Annotations: " + loadedManifest.annotations.length);
+    log.debug(`Manifest annotations: ${loadedManifest.annotations.length}`);
     if (loadedManifest.annotations.length !== loadedManifest.modelUrls.length) {
       //console.warn("Number of annotations does not match number of model URLs, adding testing model...");
         const diff = loadedManifest.annotations.length - loadedManifest.modelUrls.length;
@@ -4023,7 +4030,7 @@ export const Viewer = {
         inputElement.style.border = "2px solid green";
         core.objectsConfig.setupIndex = 0;
           clearExampleModelSelection();
-          console.log(`Loading ${className} manifest from URL: ` + inputElement.value);
+          log.info(`Loading ${className} manifest from ${inputElement.value}`);
           await Viewer.setupManifesto(inputElement.value, "url", type);
         }
       } catch (err) {
@@ -4044,7 +4051,7 @@ export const Viewer = {
         inputElement.style.border = "2px solid green";
         core.objectsConfig.setupIndex = 0;
           clearExampleModelSelection();
-          console.log(`Loading ${className} manifest from provided text`);
+          log.info(`Loading ${className} manifest from the pasted text`);
           if (type === "iiif") {
             await Viewer.setupManifesto(inputElement.value, "text", type);
           } else {
@@ -4162,7 +4169,7 @@ export const Viewer = {
         ? localPreviewOverride
         : autoDetectedLocalPreview;
       setCore('isLocalPreview', this.isLocalPreview);
-      console.info('Running on', window.location.hostname, '- Local preview mode:', core.isLocalPreview);
+      log.debug(`Host ${window.location.hostname} · local preview: ${core.isLocalPreview ? "on" : "off"}`);
 
       if (!core.PRESENTATION_MODE && !core.SANDBOX_MODE) {
         Viewer.startModelProcessing();
@@ -4224,7 +4231,9 @@ export const Viewer = {
       // WebGPU only when asked for (renderer-backend.js); the WebGL renderer
       // is made without waiting, as before.
       const webgpuRenderer = shouldTryWebGPU(core.fileObject?.filename)
-        ? await tryCreateWebGPURenderer(rendererOptions)
+        ? await tryCreateWebGPURenderer(rendererOptions, {
+          onDeviceLost: () => showToast("toasts.webgpuDeviceLost", "error", { duration: 15000 }),
+        })
         : null;
       try {
         core.renderer = webgpuRenderer || createWebGLRenderer(rendererOptions);
@@ -4236,6 +4245,7 @@ export const Viewer = {
       // MainInit asks for VR / AR without waiting for the renderer: asked
       // again, as WebXR runs on the WebGL renderer only (editor/webxr.js).
       if (webgpuRenderer) Viewer.checkXRSupport();
+      logRenderer(core.renderer);
 
       core.renderer.localClippingEnabled = true;
 
@@ -4295,7 +4305,7 @@ export const Viewer = {
       core.renderer.setSize(core.CONFIG.viewer.canvasDimensions.x, core.CONFIG.viewer.canvasDimensions.y);
 
       if (isE2E) {
-        console.info('E2E MODE ENABLED');
+        log.info("E2E mode");
         core.renderer.setPixelRatio(1);
         applyRenderingSettings({ exposure: 1, postprocessing: { enabled: false } });
         this.ensureE2EState();
@@ -4823,7 +4833,7 @@ export const Viewer = {
         Viewer.prepareSandboxScene();
       } else if (!core.PRESENTATION_MODE) {
         const sourceType = core.CONFIG.entity.metadata.sourceType.toLowerCase();
-        console.log("Loading from source: " + sourceType);
+        log.debug(`Metadata source: ${sourceType || "(none)"}`);
             
         if (window.__E2E__) {
           try {
@@ -4882,14 +4892,13 @@ export const Viewer = {
             });
           }
         } else if (sourceType === "iiif" || sourceType === "aim3if") {
-          console.log("Loading from source: " + core.CONFIG.entity.metadata.sourceType);
           await Viewer.setupManifestSource(sourceType);
         } else {
-          console.log("Custom metadata source:" + core.CONFIG.entity.metadata.sourceType);
+          log.debug(`Custom metadata source: ${core.CONFIG.entity.metadata.sourceType || "(none)"}`);
           try {
             switch(core.CONFIG.entity.metadata.sourceType.substring(0, 6).toLowerCase()) {
               case "drupal":
-                console.log("Loading from URL: " + core.CONFIG.entity.metadata.url);
+                log.debug(`Metadata URL: ${core.CONFIG.entity.metadata.url}`);
 
                 break;
               case "file": //TODO: add more sources

@@ -1,9 +1,12 @@
+import { createLogger } from "../log.js";
 import { core } from "../core.js";
 import { isValidUrl } from "../utils.js";
 import { t } from "../i18n-utils.js";
 import { GALLERY_IMAGE_EXT, GENERIC_GALLERY_IMAGE_COUNT, getGenericGalleryImageUrl, isGenericGalleryImageUrl } from "./model-thumbnail.js";
 import { apiUrl, appRequestHeaders, hasRemote } from "../remote.js";
 import { modelBasename } from "../model-extension.js";
+
+const log = createLogger("gallery");
 
 const BUILD = typeof __BUILD__ !== "undefined" ? __BUILD__ : "";
 
@@ -1285,7 +1288,7 @@ export function buildThumbnailGallery(Viewer) {
     const renderFake = (images) => {
       const fakeImages = createFakeGalleryElements(images);
       handleImages(Viewer, mainElement, fakeImages, fakeImages);
-      console.log("Built fallback thumbnail gallery for local testing");
+      log.debug("Fallback thumbnail gallery (local testing)");
     };
 
     const testImages = getConfiguredTestImages();
@@ -1312,5 +1315,5 @@ export function buildThumbnailGallery(Viewer) {
     return;
   }
 
-  console.log("No gallery source found");
+  log.debug("No gallery source found");
 }

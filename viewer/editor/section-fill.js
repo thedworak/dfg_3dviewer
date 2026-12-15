@@ -1,5 +1,8 @@
+import { createLogger, markTSL } from "../log.js";
 import THREE from "../init.js";
 import { core } from "../core.js";
+
+const log = createLogger("section fill", { tsl: true });
 
 // The material of the section fill (the cut faces, loaders.js): a flat
 // colour, optionally hatched - thin diagonal lines in screen space, as on a
@@ -73,6 +76,7 @@ function makeWebGPUMaterial(options) {
   })();
   // The same shape as the WebGL side's uniforms ({ value }).
   material.userData.hatch = uniforms;
+  markTSL("Section fill hatch", "screen-space hatch on cut faces");
   return material;
 }
 
@@ -83,7 +87,7 @@ export function createSectionFillMaterial(options) {
     try {
       return makeWebGPUMaterial(options);
     } catch (error) {
-      console.warn("[section fill] no hatch with WebGPU:", error);
+      log.warn("no hatch with WebGPU:", error);
     }
   }
   const material = new THREE.MeshBasicMaterial(options);
