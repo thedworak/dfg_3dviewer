@@ -1,9 +1,10 @@
 import { ChannelAccumulator, runVolumeWorker } from "./volume-voxels.js";
+import { niftiAxes, obliqueRotation } from "./volume-orientation.js";
 
 // NRRD, NIfTI, MetaImage and MRC volumes read in the browser, without the
 // worker - the same files and rules as worker/raw_volume.py (see there):
-// .nrrd, .nhdr (+ its data file), .nii, .nii.gz, .mha, .mhd (+ its data
-// file), .mrc, .rec, .ccp4 (electron microscopy: cryo-EM maps, tomograms),
+// .nrrd, .nhdr (+ its data file), .nii, .nii.gz, .hdr (+ its .img: NIfTI
+// or Analyze 7.5), .mha, .mhd (+ its data file), .mrc, .rec, .ccp4 (electron microscopy: cryo-EM maps, tomograms),
 // and the industrial CT headers of a raw .vol: Volume Graphics .vgi
 // (VGStudio) and Nikon .xtekct (CT Pro). A detached data file is taken from the same archive (a .zip dropped from the
 // disk) or, for a URL, from next to it.
@@ -40,6 +41,8 @@ const NRRD_TYPES = {
 };
 const NIFTI_TYPES = { 2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4", 1024: "i8", 1280: "u8" };
 const NIFTI_UNITS = { 1: 1e6, 2: 1e3, 3: 1 };
+// Analyze 7.5's vox_units, as NIfTI's codes; none given: millimetres (SPM).
+const ANALYZE_UNITS = { m: 1, mm: 2, um: 3, "µm": 3, micron: 3 };
 const MET_TYPES = {
   MET_UCHAR: "u1", MET_CHAR: "i1", MET_USHORT: "u2", MET_SHORT: "i2", MET_UINT: "u4", MET_INT: "i4",
   MET_ULONG: "u4", MET_LONG: "i4", MET_ULONG_LONG: "u8", MET_LONG_LONG: "i8", MET_FLOAT: "f4", MET_DOUBLE: "f8",
@@ -236,13 +239,17 @@ function describeNrrd(bytes, name) {
     voxel: size && scale ? size.map((s) => s * scale) : size || [1, 1, 1],
     unit: size && scale ? "µm" : "px",
     frames: sizes.slice(3).reduce((a, b) => a * b, 1),
+    axes: vectors.length >= 3 ? vectors.slice(0, 3) : null,
     data: dataFile ? { file: dataFile.split(/\s+/)[0], offset: 0 } : { offset: headerEnd },
     encoding,
     skip,
   };
 }
 
-function describeNifti(bytes, name, gzipped) {
+// A NIfTI header (.nii, .nii.gz) or the header of a pair (.hdr: NIfTI-1 or
+// -2 "ni1"/"ni2", or Analyze 7.5 with no magic), its voxels in the .img
+// beside it (or .img.gz).
+function describeNifti(bytes, name, gzipped, pair = false) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let little = true;
   let size = view.getInt32(0, true);
@@ -258,17 +265,31 @@ function describeNifti(bytes, name, gzipped) {
   let slope;
   let intercept;
   let units;
+  let analyze = false;
+  let orientation = null;
   if (size === 348) {
-    if (ascii(344, 347) !== "n+1") throw new Error("A NIfTI header and image pair (.hdr/.img) is not supported");
+    const magic = ascii(344, 347);
+    if (pair ? magic !== "ni1" && magic !== "n+1" : magic !== "n+1") {
+      // Analyze 7.5: no magic (zeros), its own way of naming the units.
+      if (!pair || bytes[344] !== 0) throw new Error(pair ? "Not a NIfTI or Analyze header" : "A NIfTI header and image pair: open the .hdr with its .img");
+      analyze = true;
+    }
     dims = Array.from({ length: 8 }, (_v, i) => view.getInt16(40 + i * 2, little));
     datatype = view.getInt16(70, little);
     pixdim = Array.from({ length: 8 }, (_v, i) => view.getFloat32(76 + i * 4, little));
     offset = Math.round(view.getFloat32(108, little));
     slope = view.getFloat32(112, little);
     intercept = view.getFloat32(116, little);
-    units = bytes[123] & 7;
+    if (!analyze) {
+      const floats = (at, count) => Array.from({ length: count }, (_v, i) => view.getFloat32(at + i * 4, little));
+      orientation = {
+        qformCode: view.getInt16(252, little), sformCode: view.getInt16(254, little), quatern: floats(256, 3), qfac: pixdim[0],
+        srow: [floats(280, 3), floats(296, 3), floats(312, 3)],
+      };
+    }
+    units = analyze ? ANALYZE_UNITS[ascii(56, 60).replace(/\0.*$/s, "").trim().toLowerCase()] ?? 2 : bytes[123] & 7;
   } else if (size === 540) {
-    if (ascii(4, 7) !== "n+2") throw new Error("A NIfTI header and image pair is not supported");
+    if (ascii(4, 7) !== (pair ? "ni2" : "n+2") && ascii(4, 7) !== "n+2") throw new Error(pair ? "Not a NIfTI header" : "A NIfTI header and image pair: open the .hdr with its .img");
     datatype = view.getInt16(12, little);
     dims = Array.from({ length: 8 }, (_v, i) => Number(view.getBigInt64(16 + i * 8, little)));
     pixdim = Array.from({ length: 8 }, (_v, i) => view.getFloat64(104 + i * 8, little));
@@ -276,6 +297,11 @@ function describeNifti(bytes, name, gzipped) {
     slope = view.getFloat64(176, little);
     intercept = view.getFloat64(184, little);
     units = view.getInt32(500, little) & 7;
+    const doubles = (at, count) => Array.from({ length: count }, (_v, i) => view.getFloat64(at + i * 8, little));
+    orientation = {
+      qformCode: view.getInt32(344, little), sformCode: view.getInt32(348, little), quatern: doubles(352, 3), qfac: pixdim[0],
+      srow: [doubles(400, 3), doubles(432, 3), doubles(464, 3)],
+    };
   } else {
     throw new Error("Not a NIfTI file");
   }
@@ -298,12 +324,22 @@ function describeNifti(bytes, name, gzipped) {
     voxel: scale ? voxel.map((v) => v * scale) : voxel,
     unit: scale ? "µm" : "px",
     frames: nt,
-    data: { offset: gzipped ? 0 : offset },
+    axes: orientation ? niftiAxes(orientation) : null,
+    // A pair's voxels: the .img (or .img.gz) of the same name, from its
+    // vox_offset (0 as a rule).
+    data: pair
+      ? { offset: Math.max(0, offset), file: `${name}.img`, alternatives: [`${name}.img.gz`, `${name}.IMG`], probe: true }
+      : { offset: gzipped ? 0 : offset },
     encoding: gzipped ? "gzip" : "raw",
     skip: gzipped ? offset : 0,
     slope: Number.isFinite(slope) && slope !== 0 ? slope : 1,
     intercept: Number.isFinite(intercept) ? intercept : 0,
   };
+}
+
+function metaImageAxes(text) {
+  const values = (text || "").split(/\s+/).filter(Boolean).map(Number);
+  return values.length >= 9 && values.every(Number.isFinite) ? [values.slice(0, 3), values.slice(3, 6), values.slice(6, 9)] : null;
 }
 
 function describeMetaImage(bytes, name) {
@@ -347,6 +383,9 @@ function describeMetaImage(bytes, name) {
     voxel: size.map((s) => s * 1e3),
     unit: "µm",
     frames: sizes.slice(3).reduce((a, b) => a * b, 1),
+    // TransformMatrix (or Rotation, Orientation): the axes' directions, one
+    // after another.
+    axes: metaImageAxes(fields.transformmatrix || fields.rotation || fields.orientation),
     data: local ? { offset: headerEnd + headerSize } : { file: dataFile, offset: headerSize },
     encoding: (fields.compresseddata || "False").toLowerCase() === "true" ? "zlib" : "raw",
     skip: 0,
@@ -514,6 +553,7 @@ function manifestFor(volume, fileName) {
   const factors = volume.shape.map((n) => Math.max(1, Math.ceil(n / MAX_SIZE)));
   const colors = volume.channels === 1 ? ["#ffffff"] : Array.from({ length: volume.channels }, (_v, i) => PALETTE[i % PALETTE.length]);
   const bits = TYPES[volume.type][1] * 8;
+  const orientation = obliqueRotation(volume.axes);
   return {
     format: "dfg-volume",
     version: 1,
@@ -528,6 +568,7 @@ function manifestFor(volume, fileName) {
       voxelSize: volume.voxel.map((v, i) => Number((v * factors[2 - i]).toPrecision(6))),
       unit: volume.unit,
       frames: volume.frames,
+      ...(orientation ? { orientation } : {}),
       channels: colors.map((color, c) => ({ name: volume.channels === 1 ? volume.name : `Channel ${c + 1}`, color, bits })),
       acquisition: {},
       layout: { ...volume, factors },
@@ -548,6 +589,8 @@ export async function describeRawVolume(source, fileName, siblings = null) {
     volume = describeVgi(await readHead(source), name);
   } else if (format === "xtekct") {
     volume = describeXtekct(await readHead(source), name);
+  } else if (format === "hdr") {
+    volume = describeNifti(await readHead(source, 540), name, false, true);
   } else if (format === "nii") {
     const gzipped = /\.gz$/i.test(fileName);
     volume = describeNifti(await readHead(source, 540, gzipped ? "gzip" : null), name, gzipped);
@@ -567,7 +610,7 @@ export async function describeRawVolume(source, fileName, siblings = null) {
         .find(Boolean);
       if (!file) throw new Error(`${fileName.split("/").pop()} keeps its voxels in ${volume.data.file}: open a .zip with both files`);
       dataSource = { file };
-    } else if (candidates.length === 1 || volume.type) {
+    } else if (candidates.length === 1 || (volume.type && !volume.data.probe)) {
       dataSource = { url: new URL(volume.data.file, source.url).href };
     } else {
       // The first data file that is there.
@@ -581,6 +624,13 @@ export async function describeRawVolume(source, fileName, siblings = null) {
       }
       if (!dataSize) throw new Error(`${fileName.split("/").pop()} keeps its voxels in ${volume.data.file}, which is not next to it`);
     }
+  }
+  // A data file found gzipped (a pair's .img.gz): read through gzip.
+  const dataName = dataSource.file?.name || dataSource.url || "";
+  if (volume.data.file && /\.gz$/i.test(dataName) && volume.encoding === "raw") {
+    volume.encoding = "gzip";
+    volume.skip = volume.data.offset;
+    volume.data.offset = 0;
   }
   if (!volume.type) {
     // The bytes per voxel tell the type.

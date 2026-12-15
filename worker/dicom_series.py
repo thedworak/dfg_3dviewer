@@ -171,7 +171,16 @@ def _add_series(writer, headers, index):
     writer.add(
         name, f"{len(headers)} slices", [SliceView([p for p, _ds in headers], rows, columns)],
         [_channel(first, name)], voxel, unit=unit, acquisition=_describe(first),
+        axes=_axes(_floats(first.get("ImageOrientationPatient"), 6)),
     )
+
+
+def _axes(orientation):
+    """The directions of the stack's x (along a row), y (down a column) and
+    z (the slice normal: the slices are in order along it), or None."""
+    if not orientation:
+        return None
+    return [orientation[:3], orientation[3:6], list(np.cross(orientation[:3], orientation[3:6]))]
 
 
 class FrameView:
@@ -231,7 +240,7 @@ def _add_multiframe(writer, path, ds, index):
     voxel, unit = ([pixel[1] * 1e3, pixel[0] * 1e3, (spacing or pixel[0]) * 1e3], "µm") if pixel else ([1.0, 1.0, spacing or 1.0], "px")
     writer.add(
         name, f"{path.name}: {frames} frames", [FrameView(path, order, slopes, intercepts)],
-        [_channel(ds, name)], voxel, unit=unit, acquisition=_describe(ds),
+        [_channel(ds, name)], voxel, unit=unit, acquisition=_describe(ds), axes=_axes(orientation),
     )
 
 

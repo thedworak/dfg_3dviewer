@@ -408,7 +408,7 @@ export async function containerFile(one, path) {
 // the formats that need them (a header's data file, the rest of a DICOM
 // series, the other slices of a stack).
 export async function containerSiblings(one, path) {
-  if (!/\.(mhd|nhdr|dcm|dicom|tiff?|png|jpe?g|bmp)$/i.test(path)) return null;
+  if (!/\.(mhd|nhdr|hdr|dcm|dicom|tiff?|png|jpe?g|bmp)$/i.test(path)) return null;
   const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
   const names = Object.keys(one.manifest.files || {})
     .filter((name) => name.startsWith(folder) && !name.slice(folder.length).includes("/"));

@@ -162,6 +162,25 @@ class DicomSeriesTest(unittest.TestCase):
         voxels = self.voxels(manifest, series)
         self.assertGreater(np.corrcoef(voxels.ravel().astype(float), values.ravel().astype(float))[0, 1], 0.99)
 
+    def test_compressed_multiframe_turned(self):
+        """The viewer's fixture (tests/fixtures/dicom/enhanced-ct.dcm: RLE, 6
+        frames stored backwards, turned 15 degrees about z) read the same."""
+        import shutil  # noqa: PLC0415
+        import math  # noqa: PLC0415
+
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "dicom" / "enhanced-ct.dcm"
+        shutil.copy(fixture, self.dir / "enhanced-ct.dcm")
+        manifest, result = self.convert(self.dir)
+        series = result["series"][0]
+        self.assertEqual(series["dims"], [64, 48, 6])
+        self.assertEqual(series["voxelSize"], [500.0, 500.0, 1250.0])
+        c, s = math.cos(math.radians(15)), math.sin(math.radians(15))
+        np.testing.assert_allclose(np.array(series["orientation"]).reshape(3, 3), [[c, -s, 0], [s, c, 0], [0, 0, 1]], atol=1e-5)
+        expected = json.loads((fixture.parent / "expected.json").read_text())["enhanced-ct.dcm"]["values"]
+        values = np.array(expected, dtype=float).reshape(6, 48, 64)
+        voxels = self.voxels(manifest, series)
+        self.assertGreater(np.corrcoef(voxels.ravel().astype(float), values.ravel())[0, 1], 0.99)
+
     def test_no_series(self):
         (self.dir / "x.dcm").write_bytes(b"\0" * 200)
         with self.assertRaises(dicom_series.DicomError):

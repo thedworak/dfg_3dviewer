@@ -10,7 +10,10 @@ and electron microscopy (RELION, cryoSPARC, IMOD, ChimeraX):
   a non-spatial first axis (kinds vector / list / RGB-color...) is the
   channels, interleaved per voxel, a fourth domain axis is time;
 - NIfTI-1 and NIfTI-2: .nii and .nii.gz; dim 4 is time, dim 5 the
-  channels; scl_slope / scl_inter applied;
+  channels; scl_slope / scl_inter applied; also as a pair, .hdr and its
+  .img (or .img.gz) beside it, and Analyze 7.5, the pair's older form
+  (no magic; vox_units, millimetres when none; SPM's scale factor in
+  funused1, where NIfTI's scl_slope is);
 - MetaImage: .mha (one file) or .mhd (header; data in ElementDataFile,
   LOCAL or a file next to it), zlib-compressed or not, with
   ElementNumberOfChannels interleaved per voxel;
@@ -23,8 +26,10 @@ and electron microscopy (RELION, cryoSPARC, IMOD, ChimeraX):
   and Nikon .xtekct (CT Pro; sizes and voxel size in mm, the data in
   <Name>.vol - 32-bit float, or 16/8-bit integers, told by its size).
 
-Of a time series only the first time point is taken; the stack is taken
-axis-aligned (the files' direction cosines, oblique slices, are not applied).
+Of a time series only the first time point is taken. An oblique stack (its
+axes' directions: NRRD space directions, NIfTI sform / qform, MetaImage
+TransformMatrix) gets its tilt as the series' orientation
+(volumes.oblique_rotation()); flips and axis swaps stay as stored.
 
 Units: NIfTI says them (xyzt_units: m, mm, µm); NRRD in "space units", else
 millimetres when it has a space (medical data), else unknown; MetaImage, by
@@ -44,6 +49,7 @@ Also usable on its own: python3 raw_volume.py brain.nii.gz [out_dir]
 import bz2
 import gzip
 import io
+import math
 import re
 import struct
 import zlib
@@ -53,7 +59,7 @@ import numpy as np
 
 from volumes import MAX_SIZE, ManifestWriter, VolumeError, default_colors, microns_per_unit, run_cli
 
-FORMATS = {"nrrd", "nhdr", "nii", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct"}
+FORMATS = {"nrrd", "nhdr", "nii", "hdr", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct"}
 # The value type of a .vol whose header does not say it (Nikon): by the
 # bytes per voxel.
 TYPE_BY_BYTES = {1: "u1", 2: "u2", 4: "f4"}
@@ -71,6 +77,8 @@ NRRD_TYPES = {
 }
 NIFTI_TYPES = {2: "u1", 4: "i2", 8: "i4", 16: "f4", 64: "f8", 256: "i1", 512: "u2", 768: "u4", 1024: "i8", 1280: "u8"}
 NIFTI_UNITS = {1: 1e6, 2: 1e3, 3: 1.0}
+# Analyze 7.5's vox_units, as NIfTI's codes.
+ANALYZE_UNITS = {"m": 1, "mm": 2, "um": 3, "µm": 3, "micron": 3}
 MET_TYPES = {
     "MET_UCHAR": "u1", "MET_CHAR": "i1", "MET_USHORT": "u2", "MET_SHORT": "i2", "MET_UINT": "u4", "MET_INT": "i4",
     "MET_ULONG": "u4", "MET_LONG": "i4", "MET_ULONG_LONG": "u8", "MET_LONG_LONG": "i8", "MET_FLOAT": "f4", "MET_DOUBLE": "f8",
@@ -160,10 +168,13 @@ class Volume:
     and where its bytes are (in the data stream `open_data()` returns)."""
 
     def __init__(self, name, shape, channels, dtype, open_data, offset=0, interleaved=True, channel_stride=0,
-                 voxel=(1.0, 1.0, 1.0), unit="px", frames=1, slope=1.0, intercept=0.0):
+                 voxel=(1.0, 1.0, 1.0), unit="px", frames=1, slope=1.0, intercept=0.0, axes=None):
         self.name, self.shape, self.channels, self.dtype = name, shape, channels, np.dtype(dtype)
         self.open_data, self.offset, self.interleaved, self.channel_stride = open_data, offset, interleaved, channel_stride
         self.voxel, self.unit, self.frames, self.slope, self.intercept = list(voxel), unit, frames, slope, intercept
+        # The directions of the x, y, z axes in the scanner's space, if the
+        # header says them (volumes.oblique_rotation()).
+        self.axes = axes
 
 
 class ArrayView:
@@ -304,12 +315,16 @@ def read_nrrd(path: Path) -> Volume:
         raise RawVolumeError(f"{path.name}: unsupported NRRD encoding {encoding!r}")
     else:
         open_data, offset = _opener(data_path, encoding, file_offset, skip)
-    return Volume(name, (nz, ny, nx), channels, endian + dtype, open_data, offset, True, 0, voxel, unit, frames)
+    return Volume(name, (nz, ny, nx), channels, endian + dtype, open_data, offset, True, 0, voxel, unit, frames,
+                  axes=spatial[:3] if len(spatial) >= 3 else None)
 
 
 # NIfTI.
 
 def read_nifti(path: Path) -> Volume:
+    """A .nii / .nii.gz, or the .hdr of a pair (NIfTI or Analyze 7.5), its
+    voxels in the .img beside it."""
+    pair = model_ext(path) == "hdr"
     opener = gzip.open if path.name.lower().endswith(".gz") else open
     with opener(path, "rb") as file:
         head = file.read(540)
@@ -319,24 +334,41 @@ def read_nifti(path: Path) -> Volume:
             break
     else:
         raise RawVolumeError(f"{path.name} is not a NIfTI file")
+    analyze = False
+    orientation = None
     if size == 348:
-        if head[344:347] != b"n+1":
-            raise RawVolumeError(f"{path.name}: a NIfTI header and image pair (.hdr/.img) is not supported")
+        if head[344:347] != b"n+1" and not (pair and head[344:347] == b"ni1"):
+            if not pair or head[344] != 0:
+                raise RawVolumeError(f"{path.name}: " + ("not a NIfTI or Analyze header" if pair else "a NIfTI header and image pair: upload the .hdr with its .img in a .zip"))
+            analyze = True
         dims = struct.unpack(endian + "8h", head[40:56])
         datatype = struct.unpack(endian + "h", head[70:72])[0]
         pixdim = struct.unpack(endian + "8f", head[76:108])
         offset = int(struct.unpack(endian + "f", head[108:112])[0])
         slope, intercept = struct.unpack(endian + "2f", head[112:120])
-        units = head[123] & 0x07
+        if not analyze:
+            orientation = dict(
+                qform_code=struct.unpack(endian + "h", head[252:254])[0], sform_code=struct.unpack(endian + "h", head[254:256])[0],
+                quatern=struct.unpack(endian + "3f", head[256:268]), qfac=pixdim[0],
+                srow=[struct.unpack(endian + "3f", head[at:at + 12]) for at in (280, 296, 312)])
+        if analyze:
+            vox_units = head[56:60].split(b"\0")[0].decode("latin-1").strip().lower()
+            units = ANALYZE_UNITS.get(vox_units, 2)
+        else:
+            units = head[123] & 0x07
     else:
-        if head[4:7] != b"n+2":
-            raise RawVolumeError(f"{path.name}: a NIfTI header and image pair is not supported")
+        if head[4:7] != b"n+2" and not (pair and head[4:7] == b"ni2"):
+            raise RawVolumeError(f"{path.name}: " + ("not a NIfTI header" if pair else "a NIfTI header and image pair: upload the .hdr with its .img in a .zip"))
         datatype = struct.unpack(endian + "h", head[12:14])[0]
         dims = struct.unpack(endian + "8q", head[16:80])
         pixdim = struct.unpack(endian + "8d", head[104:168])
         offset = struct.unpack(endian + "q", head[168:176])[0]
         slope, intercept = struct.unpack(endian + "2d", head[176:192])
         units = struct.unpack(endian + "i", head[500:504])[0] & 0x07
+        orientation = dict(
+            qform_code=struct.unpack(endian + "i", head[344:348])[0], sform_code=struct.unpack(endian + "i", head[348:352])[0],
+            quatern=struct.unpack(endian + "3d", head[352:376]), qfac=pixdim[0],
+            srow=[struct.unpack(endian + "3d", head[at:at + 24]) for at in (400, 432, 464)])
     dtype = NIFTI_TYPES.get(datatype)
     if dtype is None:
         raise RawVolumeError(f"{path.name}: unsupported NIfTI data type {datatype}")
@@ -349,14 +381,39 @@ def read_nifti(path: Path) -> Volume:
     scale = NIFTI_UNITS.get(units)
     voxel, unit = ([s * scale for s in size], "µm") if scale else (size, "px")
     item = np.dtype(dtype).itemsize
-    open_data = (lambda: gzip.open(path, "rb")) if opener is gzip.open else (lambda: open(path, "rb"))
+    if pair:
+        name = stem(path)
+        data_path = _data_file(path, [f"{name}.img", f"{name}.img.gz"])
+        open_data, offset = _opener(data_path, "gzip" if data_path.name.lower().endswith(".gz") else "raw", 0, max(0, offset))
+    else:
+        open_data = (lambda: gzip.open(path, "rb")) if opener is gzip.open else (lambda: open(path, "rb"))
     return Volume(
         stem(path), (nz, ny, nx), nc, endian + dtype, open_data, offset,
         # Channels (dim 5) come after all time points.
         interleaved=nc == 1, channel_stride=nx * ny * nz * nt * item,
         voxel=voxel, unit=unit, frames=nt, slope=float(slope) if np.isfinite(slope) else 1.0,
         intercept=float(intercept) if np.isfinite(intercept) else 0.0,
+        axes=_nifti_axes(**orientation) if orientation else None,
     )
+
+
+def _nifti_axes(qform_code, sform_code, quatern, qfac, srow):
+    """The directions of a NIfTI's voxel axes: the sform's columns when its
+    code is set, else the qform's quaternion (qfac: pixdim[0]); None when
+    neither is set."""
+    if sform_code > 0:
+        return [[row[col] for row in srow] for col in range(3)]
+    if qform_code > 0:
+        b, c, d = quatern
+        a = math.sqrt(max(0.0, 1 - b * b - c * c - d * d))
+        r = [
+            [a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c)],
+            [2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b)],
+            [2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - c * c - b * b],
+        ]
+        flip = -1.0 if qfac < 0 else 1.0
+        return [[row[col] * (flip if col == 2 else 1.0) for row in r] for col in range(3)]
+    return None
 
 
 # MetaImage.
@@ -400,8 +457,15 @@ def read_metaimage(path: Path) -> Volume:
         offset += header_size
     open_data, offset = _opener(data_path, "zlib" if compressed else "raw", offset)
     # ITK's convention: millimetres.
+    # TransformMatrix (or Rotation, Orientation): the axes' directions, one
+    # after another.
+    matrix = (fields.get("transformmatrix") or fields.get("rotation") or fields.get("orientation") or "").split()
+    try:
+        axes = [[float(v) for v in matrix[i:i + 3]] for i in (0, 3, 6)] if len(matrix) >= 9 else None
+    except ValueError:
+        axes = None
     return Volume(stem(path), (nz, ny, nx), channels, (">" if msb else "<") + dtype, open_data, offset, True, 0,
-                  [s * 1e3 for s in size], "µm", frames)
+                  [s * 1e3 for s in size], "µm", frames, axes=axes)
 
 
 # MRC.
@@ -543,7 +607,7 @@ def read_xtekct(path: Path) -> Volume:
     return Volume(stem(path), (nz, ny, nx), 1, "<" + dtype, lambda: open(data_path, "rb"), 0, True, 0, voxel, unit)
 
 
-READERS = {"nrrd": read_nrrd, "nhdr": read_nrrd, "nii": read_nifti, "mha": read_metaimage, "mhd": read_metaimage,
+READERS = {"nrrd": read_nrrd, "nhdr": read_nrrd, "nii": read_nifti, "hdr": read_nifti, "mha": read_metaimage, "mhd": read_metaimage,
            "mrc": read_mrc, "rec": read_mrc, "ccp4": read_mrc, "vgi": read_vgi, "xtekct": read_xtekct}
 
 
@@ -574,7 +638,7 @@ def convert(source: Path, manifest: Path, max_size: int = MAX_SIZE, log_prefix: 
                  "bits": volume.dtype.itemsize * 8}
                 for c in range(volume.channels)
             ],
-            volume.voxel, unit=volume.unit, frames=volume.frames,
+            volume.voxel, unit=volume.unit, frames=volume.frames, axes=getattr(volume, "axes", None),
         )
     finally:
         data.close()
@@ -582,4 +646,4 @@ def convert(source: Path, manifest: Path, max_size: int = MAX_SIZE, log_prefix: 
 
 
 if __name__ == "__main__":
-    run_cli(convert, "Usage: python3 raw_volume.py volume.nrrd|.nhdr|.nii|.nii.gz|.mha|.mhd|.mrc|.rec|.vgi|.xtekct [out_dir]")
+    run_cli(convert, "Usage: python3 raw_volume.py volume.nrrd|.nhdr|.nii|.nii.gz|.hdr|.mha|.mhd|.mrc|.rec|.vgi|.xtekct [out_dir]")

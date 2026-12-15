@@ -19,7 +19,7 @@ const FORMAT_GROUPS = [
   { id: "ifc", extensions: ["ifc"] },
   { id: "points", extensions: ["las", "laz", "ply"] },
   { id: "splat", extensions: ["spz", "splat", "ksplat", "sog", "rad", "ply"] },
-  { id: "volume", extensions: ["lif", "tif", "tiff", "lsm", "nrrd", "nhdr", "nii", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct"] },
+  { id: "volume", extensions: ["lif", "tif", "tiff", "lsm", "nrrd", "nhdr", "nii", "hdr", "mha", "mhd", "mrc", "rec", "ccp4", "vgi", "xtekct"] },
   { id: "dicom", extensions: ["dcm", "dicom"] },
   { id: "audio", extensions: ["wav", "wave", "bwf", "mp3", "ogg", "oga", "opus", "flac", "m4a", "aac", "weba"] },
   { id: "image", extensions: ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "ptm", "rti", "hsh"] },

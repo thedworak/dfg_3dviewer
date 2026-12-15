@@ -52,6 +52,7 @@
     {"url": "./examples/volumes/amphora-ct-png-slices.zip", "group": "amphora", "name": {"en": "PNG slices + SkyScan log (.zip)", "pl": "Przekroje PNG + log SkyScan (.zip)", "de": "PNG-Schnitte + SkyScan-Log (.zip)"}, "app": false},
     {"url": "./examples/volumes/amphora-ct-vgi.zip", "group": "amphora", "name": "Volume Graphics VGI (.zip)", "app": false},
     {"url": "./examples/volumes/amphora-ct-xtekct.zip", "group": "amphora", "name": "Nikon XTEKCT (.zip)", "app": false},
+    {"url": "./examples/volumes/amphora-ct-analyze.zip", "group": "amphora", "name": "Analyze 7.5 .hdr + .img (.zip)", "app": false},
     {"url": "./examples/volumes/cells.ome.tif", "group": "cells", "name": "OME-TIFF", "app": false},
     {"url": "./examples/volumes/cells.lif", "group": "cells", "name": "Leica LIF", "app": false},
     {"url": "./examples/volumes/cells.lsm", "group": "cells", "name": "Zeiss LSM", "app": false},

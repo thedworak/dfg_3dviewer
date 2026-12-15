@@ -203,6 +203,53 @@ def write_preview(manifest: Path, volumes: dict, out: Path) -> Path:
     return out
 
 
+
+# cos(0.5°): a stack turned less than this from the scanner's axes is
+# drawn axis-aligned.
+_STRAIGHT = math.cos(math.radians(0.5))
+
+
+def oblique_rotation(axes):
+    """The rotation (row-major 3 x 3, in the stack's own x, y, z) that turns
+    the stack drawn axis-aligned into the way it lies, or None: from the
+    directions of its voxel axes in the scanner's space (NRRD's space
+    directions, NIfTI's sform or qform, MetaImage's TransformMatrix,
+    DICOM's Image Orientation). Only what an oblique acquisition adds to
+    the nearest axis-aligned orientation; flips and axis swaps stay as the
+    stack is stored, a shear is taken as the nearest rotation. The same
+    rule as viewer/volume-orientation.js."""
+    if axes is None or len(axes) < 2:
+        return None
+    try:
+        given = [np.asarray(a, dtype=float)[:3] for a in axes[:3]]
+    except (TypeError, ValueError):
+        return None
+    if any(a.shape != (3,) or not np.all(np.isfinite(a)) for a in given):
+        return None
+    x = given[0]
+    if np.linalg.norm(x) < 1e-9:
+        return None
+    x = x / np.linalg.norm(x)
+    y = given[1] - x * np.dot(x, given[1])
+    if np.linalg.norm(y) < 1e-9:
+        return None
+    y = y / np.linalg.norm(y)
+    z = np.cross(x, y)
+    if len(given) > 2 and np.dot(given[2], z) < 0:
+        z = -z
+    columns = [x, y, z]
+    taken, aligned = set(), []
+    for column in columns:
+        axis = max((i for i in range(3) if i not in taken), key=lambda i: abs(column[i]))
+        taken.add(axis)
+        out = np.zeros(3)
+        out[axis] = 1.0 if column[axis] >= 0 else -1.0
+        aligned.append(out)
+    rotation = np.array([[np.dot(aligned[row], columns[col]) for col in range(3)] for row in range(3)])
+    if (np.trace(rotation) - 1) / 2 >= _STRAIGHT or np.linalg.det(rotation) < 0:
+        return None
+    return [round(float(v), 6) + 0.0 for v in rotation.ravel()]
+
 class ManifestWriter:
     """Collects the stacks of one file into the manifest and its data files."""
 
@@ -223,10 +270,12 @@ class ManifestWriter:
     def factors(self, shape_zyx):
         return reduction(shape_zyx, self.max_size)
 
-    def add(self, name, path, views, channels, voxel_size, unit="µm", frames=1, acquisition=None):
+    def add(self, name, path, views, channels, voxel_size, unit="µm", frames=1, acquisition=None, axes=None):
         """One stack: views - a (z, y, x) array-like per channel; channels -
         their {"name", "color", "bits"}; voxel_size - [x, y, z] of the
-        source voxels, in `unit`."""
+        source voxels, in `unit`; axes - the directions of its x, y, z axes
+        in the scanner's space, if the file says them (oblique_rotation())."""
+        orientation = oblique_rotation(axes)
         nz, ny, nx = views[0].shape
         factors = self.factors((nz, ny, nx))
         planes = []
@@ -259,6 +308,7 @@ class ManifestWriter:
             "data": f"{self.data_dir.name}/{data_file.name}",
             "channels": channels,
             "acquisition": acquisition or {},
+            **({"orientation": orientation} if orientation else {}),
             **({"multiscale": multiscale} if multiscale else {}),
         })
         print(

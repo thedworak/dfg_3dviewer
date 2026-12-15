@@ -1,5 +1,7 @@
 import { isDicomFile } from "./model-extension.js";
 import { ChannelAccumulator, runVolumeWorker } from "./volume-voxels.js";
+import { obliqueRotation } from "./volume-orientation.js";
+import { BROWSER_SYNTAXES, decodeFrame, encapsulatedFrames } from "./dicom-codecs.js";
 
 // DICOM series read in the browser, without the worker - the rules of
 // worker/dicom_series.py (see there): the files of a dropped .zip (or one
@@ -8,10 +10,13 @@ import { ChannelAccumulator, runVolumeWorker } from "./volume-voxels.js";
 // windows the files suggest).
 //
 // Read here: uncompressed transfer syntaxes - implicit and explicit VR,
-// little and big endian - one file per slice. Compressed series (JPEG,
-// JPEG 2000, RLE, deflate) and multi-frame files are listed as skipped:
-// the worker's conversion reads them. Only what describes the image goes
-// into the manifest, never who the patient is.
+// little and big endian - and RLE Lossless, JPEG Lossless and 8-bit JPEG
+// baseline (dicom-codecs.js); one file per slice, or one multi-frame file
+// (Enhanced CT / MR...: each frame's position, and the orientation, pixel
+// spacing and rescale, from the functional groups). JPEG 2000, JPEG-LS,
+// 12-bit JPEG, deflated data sets and series of several multi-frame files
+// are listed as skipped: the worker's conversion reads them. Only what
+// describes the image goes into the manifest, never who the patient is.
 //
 // The headers are read on the main thread (the first 64 kB of each file,
 // more when the pixel data starts later); the slices are read, rescaled and
@@ -38,6 +43,41 @@ const TAGS = {
   "00281054": "RescaleType", "00281055": "WindowCenterWidthExplanation",
 };
 const PIXEL_DATA = "7FE00010";
+// Multi-frame files: the functional groups shared by all frames and those
+// of each frame (lists of items, each with the wanted values of its
+// sequences - plane position and orientation, pixel measures, rescale).
+const GROUPS = { "52009229": "shared", "52009230": "perFrame" };
+// Sequences known by tag (in implicit VR, a sequence has no VR to tell it).
+const SEQUENCE_TAGS = new Set(["52009229", "52009230", "00209113", "00209116", "00289110", "00289145", "00209111", "00209071", "00189117", "00289132"]);
+
+// The items of a sequence from `start` (`length` bytes, or to its
+// delimiter): one object of the wanted values each, those of the
+// sequences in it taken in too. Returns { items, next }.
+function readItems(view, start, length, little, explicit) {
+  const end = length === 0xffffffff ? view.byteLength : Math.min(view.byteLength, start + length);
+  const items = [];
+  let at = start;
+  while (at + 8 <= end) {
+    const group = view.getUint16(at, little);
+    const element = view.getUint16(at + 2, little);
+    const itemLength = view.getUint32(at + 4, little);
+    at += 8;
+    if (group === 0xfffe && element === 0xe0dd) break;
+    if (group !== 0xfffe || element !== 0xe000) break;
+    const item = {};
+    const itemEnd = itemLength === 0xffffffff ? end : at + itemLength;
+    while (at + 8 <= itemEnd) {
+      if (view.getUint16(at, little) === 0xfffe && view.getUint16(at + 2, little) === 0xe00d) {
+        at += 8;
+        break;
+      }
+      at = readElement(view, at, little, explicit, item, true).next;
+    }
+    if (itemLength !== 0xffffffff) at = itemEnd;
+    items.push(item);
+  }
+  return { items, next: length === 0xffffffff ? at : start + length };
+}
 
 const hex = (group, element) => (group.toString(16).padStart(4, "0") + element.toString(16).padStart(4, "0")).toUpperCase();
 const numbers = (text) => (text ? String(text).split("\\").map(Number).filter(Number.isFinite) : []);
@@ -74,7 +114,7 @@ function skipUndefined(view, at, little, explicit) {
 
 // One element at `at`: { tag, vr, value position, length, next }; values of
 // the wanted tags go into `out`.
-function readElement(view, at, little, explicit, out) {
+function readElement(view, at, little, explicit, out, nested = false) {
   const group = view.getUint16(at, little);
   const element = view.getUint16(at + 2, little);
   const tag = hex(group, element);
@@ -94,6 +134,19 @@ function readElement(view, at, little, explicit, out) {
   } else {
     length = view.getUint32(at + 4, little);
     start = at + 8;
+  }
+  // The functional groups, and the sequences inside them: their values
+  // read (a sequence's items' values into the item they are in).
+  if (out && (vr === "SQ" || (!vr && SEQUENCE_TAGS.has(tag))) && (GROUPS[tag] || nested)) {
+    const { items, next } = readItems(view, start, length, little, explicit);
+    if (GROUPS[tag]) {
+      out[GROUPS[tag]] = items;
+    } else {
+      items.forEach((item) => Object.keys(item).forEach((key) => {
+        if (!(key in out)) out[key] = item[key];
+      }));
+    }
+    return { tag, vr, start, length, next, undefinedLength: length === 0xffffffff };
   }
   if (length === 0xffffffff) {
     return { tag, vr, start, length, next: skipUndefined(view, start, little, explicit), undefinedLength: true };
@@ -174,17 +227,31 @@ export async function describeDicom(files, fileName) {
     groups.get(uid).push(header);
   });
   const manifest = { format: "dfg-volume", version: 1, source: fileName, series: [], skipped: [] };
-  [...groups.values()].forEach((slices, index) => {
-    const first = slices[0].values;
+  [...groups.values()].forEach((group, index) => {
+    let slices = group;
+    let first = slices[0].values;
     const name = seriesName(first, index);
     const skip = (reason) => manifest.skipped.push({ name, path: name, reason });
     if (Number(first.SamplesPerPixel || 1) !== 1) return skip("colour images, not a scan");
-    if (Number(first.NumberOfFrames || 1) > 1) return skip("a multi-frame file: upload it for the server's conversion");
-    if (slices.length < 2) return skip("a single image, not a series");
-    if (slices.some((s) => s.syntax !== IMPLICIT_LE && s.syntax !== EXPLICIT_LE && s.syntax !== EXPLICIT_BE)) {
-      return skip("compressed DICOM (JPEG, JPEG 2000, RLE...): upload it for the server's conversion");
+    if (slices.some((s) => s.syntax !== IMPLICIT_LE && s.syntax !== EXPLICIT_LE && s.syntax !== EXPLICIT_BE && !BROWSER_SYNTAXES.has(s.syntax))) {
+      return skip("compressed DICOM (JPEG 2000, JPEG-LS, 12-bit JPEG, deflate...): upload it for the server's conversion");
     }
-    if (slices.some((s) => !s.pixels || s.pixels.encapsulated)) return skip("no pixel data");
+    if (slices.some((s) => !s.pixels || Boolean(s.pixels.encapsulated) !== BROWSER_SYNTAXES.has(s.syntax))) return skip("no pixel data");
+    // A multi-frame file: each frame a slice, its values those of the file,
+    // the shared functional groups and its own.
+    const frames = Number(first.NumberOfFrames || 1);
+    if (slices.some((s) => Number(s.values.NumberOfFrames || 1) > 1)) {
+      if (slices.length > 1) return skip("several multi-frame files in one series: upload them for the server's conversion");
+      const [file] = slices;
+      const shared = file.values.shared?.[0] || {};
+      slices = Array.from({ length: frames }, (_v, frame) => ({
+        ...file,
+        frame,
+        values: { ...file.values, ...shared, ...(file.values.perFrame?.[frame] || {}) },
+      }));
+      first = slices[0].values;
+    }
+    if (slices.length < 2) return skip("a single image, not a series");
     if (new Set(slices.map((s) => `${s.values.Rows}x${s.values.Columns}`)).size > 1) return skip("slices of different sizes");
     // Along the slice normal, else by instance number.
     const orientation = numbers(first.ImageOrientationPatient);
@@ -215,6 +282,15 @@ export async function describeDicom(files, fileName) {
     if (ct) channel.unit = "HU";
     const windows = windowsOf(first);
     if (windows.length) channel.windows = windows;
+    // x along a row, y down a column, z the slice normal (the slices in
+    // order along it).
+    const oblique = orientation.length >= 6
+      ? obliqueRotation([orientation.slice(0, 3), orientation.slice(3, 6), [
+        orientation[1] * orientation[5] - orientation[2] * orientation[4],
+        orientation[2] * orientation[3] - orientation[0] * orientation[5],
+        orientation[0] * orientation[4] - orientation[1] * orientation[3],
+      ]])
+      : null;
     const acquisition = {};
     if (first.Modality) acquisition.modality = first.Modality;
     const system = [first.Manufacturer, first.ManufacturerModelName].filter(Boolean).join(" ");
@@ -230,6 +306,7 @@ export async function describeDicom(files, fileName) {
       voxelSize: voxel.map((v, i) => Number((v * factors[2 - i]).toPrecision(6))),
       unit: known ? "µm" : "px",
       frames: 1,
+      ...(oblique ? { orientation: oblique } : {}),
       channels: [channel],
       acquisition,
       layout: {
@@ -241,6 +318,11 @@ export async function describeDicom(files, fileName) {
         slices: slices.map((s) => ({
           file: files.indexOf(s.file),
           offset: s.pixels.offset,
+          // Of a multi-frame file: which frame, of how many.
+          frame: s.frame || 0,
+          frames: Number(s.values.NumberOfFrames || 1),
+          // Compressed: its transfer syntax (dicom-codecs.js).
+          ...(s.pixels.encapsulated ? { syntax: s.syntax } : {}),
           little: s.little,
           slope: Number(s.values.RescaleSlope) || 1,
           intercept: Number(s.values.RescaleIntercept) || 0,
@@ -258,16 +340,36 @@ export async function describeDicom(files, fileName) {
 
 // Reading the slices (Web Worker or main thread).
 
-async function sliceValues(files, layout, slice) {
+// The frames of a file's encapsulated pixel data, read once per volume.
+async function fileFrames(files, slice, cache) {
+  const key = `${slice.file}:${slice.offset}`;
+  if (!cache.has(key)) {
+    cache.set(key, files[slice.file].slice(slice.offset).arrayBuffer()
+      .then((buffer) => encapsulatedFrames(new Uint8Array(buffer), 0, slice.frames)));
+  }
+  return cache.get(key);
+}
+
+// One slice's rescaled values (Float32Array): from its file's pixels,
+// decoded when compressed. cache: the frames of files read before.
+export async function sliceValues(files, layout, slice, cache = new Map()) {
   const [, rows, columns] = layout.shape;
   const size = layout.bits / 8;
-  const bytes = new Uint8Array(await files[slice.file].slice(slice.offset, slice.offset + rows * columns * size).arrayBuffer());
-  if (!slice.little && size > 1) {
+  let bytes;
+  if (slice.syntax) {
+    const frame = (await fileFrames(files, slice, cache))[slice.frame];
+    bytes = await decodeFrame(slice.syntax, frame, { rows, columns, bits: layout.bits });
+    if (bytes.byteOffset % size) bytes = bytes.slice();
+  } else {
+    const start = slice.offset + (slice.frame || 0) * rows * columns * size;
+    bytes = new Uint8Array(await files[slice.file].slice(start, start + rows * columns * size).arrayBuffer());
+  }
+  if (!slice.syntax && !slice.little && size > 1) {
     for (let i = 0; i < bytes.length; i += size) bytes.subarray(i, i + size).reverse();
   }
   const Type = { 8: layout.signed ? Int8Array : Uint8Array, 16: layout.signed ? Int16Array : Uint16Array, 32: layout.signed ? Int32Array : Uint32Array }[layout.bits];
   if (!Type) throw new Error(`${layout.bits}-bit DICOM pixels are not supported`);
-  const raw = new Type(bytes.buffer);
+  const raw = new Type(bytes.buffer, bytes.byteOffset, rows * columns);
   const values = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i += 1) values[i] = raw[i] * slice.slope + slice.intercept;
   return values;
@@ -278,6 +380,7 @@ async function sliceValues(files, layout, slice) {
 // after a first pass for their extremes.
 export async function readDicomVolume(source, layout, { onProgress } = {}) {
   const files = source.files;
+  const cache = new Map();
   const integers = layout.slices.every((s) => s.slope === 1 && Number.isInteger(s.intercept)) && layout.bits <= 16;
   const total = layout.slices.length * (integers ? 1 : 2);
   let done = 0;
@@ -292,7 +395,7 @@ export async function readDicomVolume(source, layout, { onProgress } = {}) {
     let min = Infinity;
     let max = -Infinity;
     for (const slice of layout.slices) {
-      const values = await sliceValues(files, layout, slice);
+      const values = await sliceValues(files, layout, slice, cache);
       for (let i = 0; i < values.length; i += 1) {
         if (values[i] < min) min = values[i];
         if (values[i] > max) max = values[i];
@@ -309,7 +412,7 @@ export async function readDicomVolume(source, layout, { onProgress } = {}) {
   }
   const accumulator = new ChannelAccumulator(layout.shape, layout.factors, mapping);
   for (let z = 0; z < layout.slices.length; z += 1) {
-    accumulator.add(z, await sliceValues(files, layout, layout.slices[z]));
+    accumulator.add(z, await sliceValues(files, layout, layout.slices[z], cache));
     onProgress?.({ loaded: (done += 1), total });
   }
   const voxels = layout.shape.reduce((n, size, i) => n * Math.ceil(size / layout.factors[i]), 1);

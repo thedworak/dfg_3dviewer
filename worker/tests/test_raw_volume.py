@@ -6,6 +6,7 @@ written here:
 """
 
 import gzip
+import math
 import struct
 import sys
 import tempfile
@@ -100,6 +101,87 @@ class RawVolumeTest(unittest.TestCase):
         self.assertEqual(series["voxelSize"], [0.5, 0.5, 1.25])
         self.assert_same_order(voxels[0], a)
         self.assert_same_order(voxels[1], b)
+
+    def test_nifti_pair_and_analyze(self):
+        values = volume(seed=8)
+        # NIfTI-1 pair: "ni1", vox_offset 0, the voxels in ct.img.
+        header = bytearray(nifti1(values)[:348])
+        header[344:348] = b"ni1\0"
+        struct.pack_into("<f", header, 108, 0.0)
+        (self.dir / "ct.hdr").write_bytes(bytes(header))
+        (self.dir / "ct.img").write_bytes(values.tobytes())
+        self.assertIn("hdr", raw_volume.FORMATS)
+        series, voxels = self.convert(self.dir / "ct.hdr")
+        self.assertEqual(series["name"], "ct")
+        self.assertEqual(series["voxelSize"], [500.0, 500.0, 1250.0])
+        self.assert_same_order(voxels[0], values)
+
+        # Analyze 7.5, big-endian, its .img gzipped, vox_units "um", SPM's
+        # scale factor in funused1.
+        stored = values.astype(">i2")
+        header = bytearray(348)
+        struct.pack_into(">i", header, 0, 348)
+        struct.pack_into(">8h", header, 40, 3, 10, 8, 6, 1, 1, 1, 1)
+        header[56:58] = b"um"
+        struct.pack_into(">hh", header, 70, 4, 16)
+        struct.pack_into(">8f", header, 76, 0.0, 2.0, 2.0, 4.0, 0, 0, 0, 0)
+        struct.pack_into(">ff", header, 108, 0.0, 3.0)
+        (self.dir / "old.hdr").write_bytes(bytes(header))
+        (self.dir / "old.img.gz").write_bytes(gzip.compress(stored.tobytes()))
+        series, voxels = self.convert(self.dir / "old.hdr")
+        self.assertEqual(series["voxelSize"], [2.0, 2.0, 4.0])
+        self.assertEqual(series["unit"], "µm")
+        low, high = series["channels"][0]["range"]
+        self.assertGreater(high, values.max() * 2)
+        self.assert_same_order(voxels[0], values)
+
+        # A header without its .img.
+        (self.dir / "lone.hdr").write_bytes(bytes(header))
+        with self.assertRaises(raw_volume.RawVolumeError):
+            self.convert(self.dir / "lone.hdr")
+
+    def test_oblique_stacks_turned_as_they_lie(self):
+        values = volume(seed=9)
+        angle = math.radians(20)
+        c, s = math.cos(angle), math.sin(angle)
+        # NRRD: x and y turned 20° about z (mm, 0.5 / 0.5 / 1.25).
+        source = self.dir / "tilted.nrrd"
+        source.write_bytes((
+            "NRRD0004\ntype: short\ndimension: 3\nspace: left-posterior-superior\nsizes: 10 8 6\n"
+            f"space directions: ({0.5 * c},{0.5 * s},0) ({-0.5 * s},{0.5 * c},0) (0,0,1.25)\nendian: little\nencoding: raw\n\n"
+        ).encode() + values.tobytes())
+        series, _ = self.convert(source)
+        self.assertEqual(series["voxelSize"], [500.0, 500.0, 1250.0])
+        rotation = np.array(series["orientation"]).reshape(3, 3)
+        np.testing.assert_allclose(rotation, [[c, -s, 0], [s, c, 0], [0, 0, 1]], atol=1e-5)
+
+        # NIfTI: the same as a qform quaternion (about z: b = c = 0, d = sin/2);
+        # radiological flips (an sform of -1 on x) alone are no rotation.
+        header = bytearray(nifti1(values)[:352])
+        struct.pack_into("<h", header, 252, 1)
+        struct.pack_into("<3f", header, 256, 0.0, 0.0, math.sin(angle / 2))
+        source = self.dir / "tilted.nii"
+        source.write_bytes(bytes(header) + values.tobytes())
+        series, _ = self.convert(source)
+        np.testing.assert_allclose(np.array(series["orientation"]).reshape(3, 3), [[c, -s, 0], [s, c, 0], [0, 0, 1]], atol=1e-5)
+        header = bytearray(nifti1(values)[:352])
+        struct.pack_into("<h", header, 254, 1)
+        for at, row in zip((280, 296, 312), ([-0.5, 0, 0, 0], [0, 0.5, 0, 0], [0, 0, 1.25, 0])):
+            struct.pack_into("<4f", header, at, *row)
+        source = self.dir / "flipped.nii"
+        source.write_bytes(bytes(header) + values.tobytes())
+        series, _ = self.convert(source)
+        self.assertNotIn("orientation", series)
+
+        # MetaImage: TransformMatrix, the axes one after another.
+        source = self.dir / "tilted.mha"
+        source.write_bytes((
+            "ObjectType = Image\nNDims = 3\nBinaryData = True\nBinaryDataByteOrderMSB = False\n"
+            f"TransformMatrix = {c} {s} 0 {-s} {c} 0 0 0 1\n"
+            "ElementSpacing = 0.5 0.5 1.25\nDimSize = 10 8 6\nElementType = MET_SHORT\nElementDataFile = LOCAL\n"
+        ).encode() + values.tobytes())
+        series, _ = self.convert(source)
+        np.testing.assert_allclose(np.array(series["orientation"]).reshape(3, 3), [[c, -s, 0], [s, c, 0], [0, 0, 1]], atol=1e-5)
 
     def test_nrrd_gzip_space_directions(self):
         values = volume(seed=4)

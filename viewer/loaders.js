@@ -1319,6 +1319,7 @@ export async function loadModel() {
       case "nrrd":
       case "nhdr":
       case "nii":
+      case "hdr":
       case "mha":
       case "mhd":
       case "mrc":

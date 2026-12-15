@@ -101,7 +101,7 @@ The topics below used to live in this file; they now have their own page in [`do
 | LIF (Leica microscope image stacks) | ✅ ¹⁴ | volume ¹⁴ |
 | TIFF / OME-TIFF image stacks, Zeiss LSM, .zip of TIFF slices (microscopy, CT) | ✅ ¹⁴ | volume ¹⁴ |
 | .zip of PNG / JPEG / BMP slices (micro-CT exports; voxel size from a SkyScan `_rec.log`) | ✅ ¹⁴ | volume ¹⁴ |
-| NRRD / NIfTI (.nii, .nii.gz) / MetaImage (.mha, .mhd) volumes (CT, MRI) | ✅ ¹⁴ | volume ¹⁴ |
+| NRRD / NIfTI (.nii, .nii.gz, .hdr + .img) / Analyze 7.5 / MetaImage (.mha, .mhd) volumes (CT, MRI) | ✅ ¹⁴ | volume ¹⁴ |
 | MRC / CCP4 maps (.mrc, .rec, .ccp4) - cryo-EM, electron tomography | ✅ ¹⁴ | volume ¹⁴ |
 | Industrial CT: Volume Graphics .vgi, Nikon .xtekct, each with its .vol (in a .zip) | ✅ ¹⁴ | volume ¹⁴ |
 | DICOM series (.zip of a study, .dcm) - CT, MRI, micro-CT | ✅ ¹⁴ ¹⁵ | volume ¹⁴ |
@@ -125,7 +125,7 @@ The topics below used to live in this file; they now have their own page in [`do
 > - ¹⁴ every Z stack becomes an 8-bit volume, drawn by ray marching - maximum intensity, translucent or surface - with per-channel colours and windows. Opened directly, the viewer reads only the stack shown, in a Web Worker (`viewer/lif-reader.js`, `viewer/tiff-reader.js`, `viewer/raw-volume-reader.js`, `viewer/dicom-reader.js`, `viewer/image-slices-reader.js`; from the disk, or by HTTP range requests; a `.zip` by URL that the repository has not converted is downloaded and opened as if dropped); the standalone worker (`worker/lif.py`, `worker/tiff_stack.py`, `worker/raw_volume.py`, `worker/dicom_series.py`, `worker/image_slices.py`) converts the file once, with a thumbnail - see "Image stacks (volumes)" in [`worker/README.md`](worker/README.md). Synthetic samples of every format: `viewer/examples/volumes/` (`scripts/generate-volume-samples.py`)
 > - ¹⁶ not a model: the sound is played (with a filter, compressor and reverberation) and drawn as a spectrogram landscape with its waveform; tags and markers (WAV cue points, ID3 chapters, Vorbis chapters) are read from the file - see [docs/audio.md](docs/audio.md). Sample: `viewer/examples/audio/` (`scripts/generate-audio-samples.py`)
 > - ¹⁷ not a model: a plane seen straight on, enhanced on the GPU (levels, equalisation, relief, edges, decorrelation stretch, false colour), at its real size when the file gives its DPI; a set browsed with a filmstrip and a grid - see [docs/images.md](docs/images.md). A `.zip` of grey CT slices stays a volume. Samples: `viewer/examples/images/` (`scripts/generate-image-samples.py`)
-> - ¹⁵ uncompressed series in the viewer itself (`viewer/dicom-reader.js`); compressed (JPEG, JPEG 2000, RLE) and multi-frame files by the worker (`worker/dicom_series.py`). CT is shown in Hounsfield units with the usual windows. Anonymise studies before uploading them
+> - ¹⁵ in the viewer itself (`viewer/dicom-reader.js`): uncompressed, RLE, JPEG Lossless and 8-bit JPEG series, one multi-frame file; JPEG 2000, JPEG-LS and the rest by the worker (`worker/dicom_series.py`). CT is shown in Hounsfield units with the usual windows. Anonymise studies before uploading them
 >
 > Not added on purpose: VTK (its three.js loader is deprecated and scheduled for removal), LDraw (needs a separate parts library), 3DM (needs the extra `rhino3dm` runtime) and PDB/MD2/GCode/BVH (not general model formats). NRRD is read as a volume (above), not by the three.js loader.
 

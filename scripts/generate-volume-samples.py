@@ -13,7 +13,9 @@ can be shared freely.
                         export them), TIFF slices (.zip, float32,
                         resolution in cm), PNG slices (.zip, 8-bit, with a
                         SkyScan reconstruction log saying the voxel size),
-                        Volume Graphics .vgi + .vol (.zip, uint16) and
+                        Volume Graphics .vgi + .vol (.zip, uint16),
+                        Analyze 7.5 .hdr + .img (.zip, big-endian int16,
+                        as older SPM and AnalyzeAVW wrote it) and
                         Nikon .xtekct + .vol (.zip, float32 attenuation,
                         half the resolution).
     cells.*             two-channel fluorescence (uint16): nuclei and a
@@ -212,6 +214,22 @@ def write_vgi(path, hu):
     _zip(path, [("amphora-ct.vgi", header.encode()), ("amphora-ct.vol", voxels.tobytes())])
 
 
+def write_analyze(path, hu):
+    """Analyze 7.5: amphora-ct.hdr (348 bytes, no NIfTI magic, vox_units
+    "mm") and its big-endian int16 amphora-ct.img."""
+    nz, ny, nx = hu.shape
+    header = bytearray(348)
+    struct.pack_into(">i", header, 0, 348)
+    header[38] = ord("r")  # regular
+    struct.pack_into(">8h", header, 40, 4, nx, ny, nz, 1, 0, 0, 0)
+    header[56:58] = b"mm"
+    struct.pack_into(">hh", header, 70, 4, 16)  # signed short
+    struct.pack_into(">8f", header, 76, 0, CT_VOXEL_MM, CT_VOXEL_MM, CT_VOXEL_MM, 1, 0, 0, 0)
+    struct.pack_into(">ff", header, 108, 0.0, 1.0)  # vox_offset, SPM's scale factor
+    header[148:148 + 22] = b"synthetic amphora CT\0\0"  # descrip
+    _zip(path, [("amphora-ct.hdr", bytes(header)), ("amphora-ct.img", hu.astype(">i2").tobytes())])
+
+
 def write_xtekct(path, hu):
     """Nikon CT Pro: amphora-ct.xtekct and its float32 amphora-ct.vol (linear
     attenuation, 1/mm), every second voxel."""
@@ -362,7 +380,7 @@ def main():
         ("amphora-ct.nii.gz", write_nifti, hu), ("amphora-ct.nrrd", write_nrrd, hu), ("amphora-ct.mha", write_metaimage, hu),
         ("amphora-ct-dicom.zip", write_dicom, hu), ("amphora-ct-tiff-slices.zip", write_tiff_slices, hu),
         ("amphora-ct-png-slices.zip", write_png_slices, hu), ("amphora-ct-vgi.zip", write_vgi, hu),
-        ("amphora-ct-xtekct.zip", write_xtekct, hu),
+        ("amphora-ct-xtekct.zip", write_xtekct, hu), ("amphora-ct-analyze.zip", write_analyze, hu),
         ("cells.ome.tif", write_ome_tiff, fluorescence), ("cells.lif", write_lif, fluorescence),
         ("cells.lsm", write_lsm, fluorescence), ("capsid.mrc", write_mrc, density),
     ]

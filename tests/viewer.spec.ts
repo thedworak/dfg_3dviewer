@@ -5065,6 +5065,8 @@ test('volumes in a .zip by URL: opened in the browser when the repository has no
     ['/examples/volumes/amphora-ct-vgi.zip', { name: 'amphora-ct', dims: [72, 72, 120], voxelSize: [400, 400, 400] }],
     ['/examples/volumes/amphora-ct-xtekct.zip', { name: 'amphora-ct', dims: [36, 36, 60], voxelSize: [800, 800, 800] }],
     ['/examples/volumes/amphora-ct-dicom.zip', { dims: [72, 72, 120] }],
+    // Analyze 7.5: a .hdr without NIfTI's magic, big-endian, its .img.
+    ['/examples/volumes/amphora-ct-analyze.zip', { name: 'amphora-ct', dims: [72, 72, 120], voxelSize: [400, 400, 400] }],
   ];
   for (const [model, expected] of cases) {
     await openViewer(page, model);
@@ -5072,6 +5074,120 @@ test('volumes in a .zip by URL: opened in the browser when the repository has no
     const volume = await shownVolume(page);
     expect(volume, model).toMatchObject({ unit: 'µm', ...expected });
   }
+
+  // A NIfTI-1 pair by its address ("ni1", vox_offset 0): the .hdr, and
+  // its voxels looked for beside it - no ct.img there, ct.img.gz is.
+  const nii = zlib.gunzipSync(fs.readFileSync('viewer/examples/volumes/amphora-ct.nii.gz'));
+  const header = Buffer.from(nii.subarray(0, 348));
+  header.write('ni1\0', 344, 'latin1');
+  header.writeFloatLE(0, 108);
+  const pair = { 'ct.hdr': header, 'ct.img.gz': zlib.gzipSync(nii.subarray(352)) };
+  const asked = [];
+  await page.route('**/pair/*', (route) => {
+    const name = new URL(route.request().url()).pathname.split('/').pop();
+    asked.push(`${route.request().method()} ${name}`);
+    const body = pair[name];
+    return body ? route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(body.length) } }) : route.fulfill({ status: 404, body: '' });
+  });
+  await openViewer(page, '/pair/ct.hdr');
+  await waitForModel(page, 40_000);
+  expect(await shownVolume(page)).toMatchObject({ name: 'ct', unit: 'µm', dims: [72, 72, 120], voxelSize: [400, 400, 400] });
+  expect(asked).toContain('GET ct.img.gz');
+});
+
+test('an oblique stack (NRRD space directions turned 20° about z) is drawn turned as it lies; flips alone stay as stored', async ({ page }) => {
+  const { obliqueRotation } = await import('../viewer/volume-orientation.js');
+  const angle = (20 * Math.PI) / 180;
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  expect(obliqueRotation([[c, s, 0], [-s, c, 0], [0, 0, 1]]).map((v) => Number(v.toFixed(4)))).toEqual([c, -s, 0, s, c, 0, 0, 0, 1].map((v) => Number(v.toFixed(4))));
+  // Radiological flips and axis swaps, within half a degree: none.
+  expect(obliqueRotation([[-1, 0, 0], [0, 1, 0], [0, 0, 1]])).toBeNull();
+  expect(obliqueRotation([[0, 1, 0], [1, 0, 0], [0, 0, -1]])).toBeNull();
+  expect(obliqueRotation([[1, 0.004, 0], [0, 1, 0], [0, 0, 1]])).toBeNull();
+
+  // 32 × 24 × 16 voxels of 1 mm, a bright block in the middle.
+  const [nx, ny, nz] = [32, 24, 16];
+  const voxels = new Int16Array(nx * ny * nz);
+  for (let z = 4; z < 12; z += 1) for (let y = 6; y < 18; y += 1) for (let x = 8; x < 24; x += 1) voxels[(z * ny + y) * nx + x] = 1000;
+  const nrrd = (directions) => Buffer.concat([
+    Buffer.from(`NRRD0004\ntype: short\ndimension: 3\nspace: left-posterior-superior\nsizes: ${nx} ${ny} ${nz}\nspace directions: ${directions}\nendian: little\nencoding: raw\n\n`),
+    Buffer.from(voxels.buffer),
+  ]);
+  const files = {
+    'tilted.nrrd': nrrd(`(${c},${s},0) (${-s},${c},0) (0,0,1)`),
+    'straight.nrrd': nrrd('(-1,0,0) (0,1,0) (0,0,1)'),
+  };
+  await page.route('**/oblique/*', (route) => route.fulfill({ status: 200, body: files[new URL(route.request().url()).pathname.split('/').pop()], headers: { 'Content-Type': 'application/octet-stream' } }));
+  const turn = () => page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((object) => { if (!mesh && object.userData?.isVolume && object.isMesh) mesh = object; });
+    // The rotation besides the one that lays the planes flat (-90° about x).
+    const q = mesh.quaternion;
+    const flat = { x: -Math.SQRT1_2, w: Math.SQRT1_2 };
+    // flat⁻¹ · q (flat's conjugate: x negated), its angle.
+    const w = flat.w * q.w + flat.x * q.x;
+    return Math.round((2 * Math.acos(Math.min(1, Math.abs(w))) * 180) / Math.PI);
+  });
+  await openViewer(page, '/oblique/tilted.nrrd');
+  await waitForModel(page, 40_000);
+  expect(await turn()).toBe(20);
+  await openViewer(page, '/oblique/straight.nrrd');
+  await waitForModel(page, 40_000);
+  expect(await turn()).toBe(0);
+});
+
+test('compressed and multi-frame DICOM in the browser: RLE, JPEG Lossless and JPEG baseline series, an Enhanced CT file of frames stored backwards and turned 15°', async ({ page }) => {
+  test.setTimeout(120_000);
+  const path = await import('path');
+  const { describeDicom, sliceValues } = await import('../viewer/dicom-reader.js');
+  const dir = 'tests/fixtures/dicom';
+  const expected = JSON.parse(fs.readFileSync(`${dir}/expected.json`, 'utf8'));
+  const file = (name) => new File([fs.readFileSync(`${dir}/${name}`)], path.basename(name));
+  // Decoded here (node): every value as encoded, the slices in order along
+  // their normal, the multi-frame file's frames from its functional groups.
+  for (const [kind, names] of [
+    ['rle', [1, 2, 3, 4].map((i) => `rle/IM000${i}`)],
+    ['jpeg-lossless', [1, 2, 3, 4].map((i) => `jpeg-lossless/IM000${i}`)],
+    ['enhanced-ct.dcm', ['enhanced-ct.dcm']],
+  ]) {
+    const files = names.map(file);
+    const manifest = await describeDicom(files, kind);
+    expect(manifest.skipped, kind).toEqual([]);
+    const [series] = manifest.series;
+    const { rows, columns, values } = expected[kind];
+    expect(series.dims, kind).toEqual([columns, rows, values.length / rows / columns]);
+    const decoded = [];
+    for (const slice of series.layout.slices) decoded.push(...(await sliceValues(files, series.layout, slice)));
+    expect(decoded.length, kind).toBe(values.length);
+    expect(decoded.every((value, i) => value === values[i]), kind).toBe(true);
+    if (kind === 'enhanced-ct.dcm') {
+      expect(series.voxelSize).toEqual([500, 500, 1250]);
+      expect(series.layout.slices.map((slice) => slice.frame)).toEqual([5, 4, 3, 2, 1, 0]);
+      expect(series.orientation.map((v) => Number(v.toFixed(3)))).toEqual([0.966, -0.259, 0, 0.259, 0.966, 0, 0, 0, 1]);
+    }
+  }
+
+  // In the viewer: the JPEG baseline series (the browser's JPEG decoder) as
+  // a .zip by its address, the Enhanced CT file by its own.
+  const { zipSync } = await import('fflate');
+  const zip = Buffer.from(zipSync(Object.fromEntries([1, 2, 3, 4].map((i) => [`series/IM000${i}`, new Uint8Array(fs.readFileSync(`${dir}/jpeg-baseline/IM000${i}`))]))));
+  const served = { 'baseline.zip': zip, 'enhanced-ct.dcm': fs.readFileSync(`${dir}/enhanced-ct.dcm`) };
+  await page.route('**/dicom-codecs/*', (route) => route.fulfill({ status: 200, body: served[new URL(route.request().url()).pathname.split('/').pop()], headers: { 'Content-Type': 'application/octet-stream' } }));
+  await openViewer(page, '/dicom-codecs/baseline.zip');
+  await waitForModel(page, 40_000);
+  expect(await shownVolume(page)).toMatchObject({ dims: [64, 48, 4], voxelSize: [500, 500, 2500], unit: 'µm' });
+  // Lossy: its range near the values encoded (0 to 250).
+  const range = await page.evaluate(() => {
+    let mesh = null;
+    window.viewer.scene.traverse((object) => { if (!mesh && object.userData?.isVolume && object.isMesh) mesh = object; });
+    const state = mesh.userData.volume;
+    return state.manifest.series[state.seriesIndex].channels[0].range;
+  });
+  expect(range[0]).toBeLessThan(10);
+  expect(range[1]).toBeGreaterThan(200);
+  await openViewer(page, '/dicom-codecs/enhanced-ct.dcm');
+  await waitForModel(page, 40_000);
+  expect(await shownVolume(page)).toMatchObject({ dims: [64, 48, 6], voxelSize: [500, 500, 1250] });
 });
 
 test('volume settings on a phone: minimized to their icon, opened as a sheet along the foot of the viewer, the model above it', async ({ browser }) => {

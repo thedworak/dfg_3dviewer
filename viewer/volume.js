@@ -631,6 +631,7 @@ export async function loadVolumeSeries(root, index, { onProgress } = {}) {
   const [vx, vy, vz] = series.voxelSize;
   uniforms.uSize.value.set(nx * vx, ny * vy, nz * vz);
   mesh.scale.copy(uniforms.uSize.value);
+  orientVolume(mesh, series.orientation);
   mesh.updateMatrixWorld(true);
 
   state.seriesIndex = index;
@@ -723,11 +724,23 @@ async function attachDetail(root, mesh, series, direct) {
   root.userData.volumeDetail = detail.state;
 }
 
+// Image planes flat, the stack's Z up.
+const FLAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
+// An oblique stack (the series' orientation, volume-orientation.js: a
+// rotation in the stack's own axes) turned as it lies; else axis-aligned.
+function orientVolume(mesh, orientation) {
+  mesh.quaternion.copy(FLAT);
+  if (!Array.isArray(orientation) || orientation.length !== 9) return;
+  const m = orientation.map(Number);
+  const rotation = new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1);
+  mesh.quaternion.multiply(new THREE.Quaternion().setFromRotationMatrix(rotation));
+}
+
 function createVolumeRoot(manifest, url, name) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), createMaterial());
   mesh.name = "Volume";
-  // Image planes flat, the stack's Z up.
-  mesh.rotation.x = -Math.PI / 2;
+  mesh.quaternion.copy(FLAT);
   mesh.raycast = (raycaster, intersects) => raycastVolume(mesh, raycaster, intersects);
   mesh.onBeforeRender = (renderer, _scene, camera) => {
     clipVolumeRays(mesh);
@@ -785,7 +798,7 @@ const DIRECT_READERS = {
   },
 };
 const DIRECT_FORMATS = {
-  lif: "lif", tif: "tiff", tiff: "tiff", nrrd: "raw", nhdr: "raw", nii: "raw", mha: "raw", mhd: "raw", mrc: "raw", rec: "raw", ccp4: "raw", vgi: "raw", xtekct: "raw", lsm: "tiff", dcm: "dicom", dicom: "dicom",
+  lif: "lif", tif: "tiff", tiff: "tiff", nrrd: "raw", nhdr: "raw", nii: "raw", hdr: "raw", mha: "raw", mhd: "raw", mrc: "raw", rec: "raw", ccp4: "raw", vgi: "raw", xtekct: "raw", lsm: "tiff", dcm: "dicom", dicom: "dicom",
   png: "slices", jpg: "slices", jpeg: "slices", bmp: "slices",
   zarr: "zarr", zattrs: "zarr",
 };
