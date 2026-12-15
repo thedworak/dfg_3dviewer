@@ -741,6 +741,8 @@ Closed lines are `Line`s back to their first point: the WebGPU renderer draws no
 
 `logRenderer(renderer)` writes one console line on the renderer in use (WebGPU, the WebGPU renderer on WebGL 2, or WebGL 2) and, when WebGPU was asked for but not used, why; `?debug` adds the GPU and the preference.
 
+A lost WebGPU device (driver reset, GPU memory; on hybrid graphics often memory shared between the GPUs) while the viewer starts - no model shown yet, or within 20 s of the renderer - reloads the page once with WebGL (sessionStorage `viewer.webglAfterDeviceLost`, taken by the next `shouldTryWebGPU()`), with a notice (`fellBackAfterDeviceLoss()`); later it leaves a notice instead, not to throw away the user's work. `auto` keeps to WebGL for the rest of the session.
+
 ## `viewer/log.js`
 
 The console output. `createLogger(scope, { tsl })` gives `debug`, `info`, `warn`, `error` (console's own methods bound with a coloured label, so DevTools still links the calling line), `once(key, level)` and `details(title, rows)` (a collapsed group). The level comes from `?log=debug|info|warn|error|silent` (`?debug` = debug), else `localStorage["viewer.log"]`, else debug on dev builds and info otherwise; `setLogLevel()` changes it. `printBanner()` is the start-up line (edition, three.js version; the rest collapsed under `?debug`). `markTSL(feature, detail)` logs once, with a violet TSL badge, each part of the viewer built with TSL as it is first built: the node materials of the renderer, the render pipeline, the face ID material, the section fill's hatch and the weather's materials; `tslFeaturesInUse()` lists them.

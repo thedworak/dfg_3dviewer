@@ -127,7 +127,7 @@ import { attachNarration } from "./editor/narration.js";
 import { attachImagePanel } from "./editor/image-panel.js";
 import { isDicomFile, modelBasename, modelExtension } from "./model-extension.js";
 import { attachModelUnits } from "./editor/model-units.js";
-import { createWebGLRenderer, logRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
+import { createWebGLRenderer, fellBackAfterDeviceLoss, logRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
 import { createLogger, printBanner } from "./log.js";
 import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
@@ -4246,6 +4246,7 @@ export const Viewer = {
       // again, as WebXR runs on the WebGL renderer only (editor/webxr.js).
       if (webgpuRenderer) Viewer.checkXRSupport();
       logRenderer(core.renderer);
+      if (fellBackAfterDeviceLoss()) showToast("toasts.webgpuFellBack", "warning", { duration: 8000 });
 
       core.renderer.localClippingEnabled = true;
 

@@ -146,30 +146,59 @@ function dropIdentitySwizzle() {
   proto.__viewerSwizzleShim = true;
 }
 
-// A lost device (driver reset, out of GPU memory) is for the rest of the
-// page: "auto" then keeps to WebGL for the session (sessionStorage).
+// A lost device (driver reset, out of GPU memory - on hybrid graphics often
+// memory shared between the two GPUs) is for the rest of the page:
+//   - while the viewer starts (no model shown yet, or within STARTUP_MS of
+//     the renderer), the page reloads once with WebGL (WEBGL_ONCE_KEY,
+//     taken by the next shouldTryWebGPU()), as nothing is lost yet;
+//   - later, a notice: reloading would throw away the user's work;
+//   - either way "auto" keeps to WebGL for the session (DEVICE_LOST_KEY).
 const DEVICE_LOST_KEY = "viewer.webgpuDeviceLost";
+const WEBGL_ONCE_KEY = "viewer.webglAfterDeviceLost";
+const STARTUP_MS = 20_000;
 
-function deviceLostThisSession() {
+function session(key, value) {
   try {
-    return window.sessionStorage?.getItem(DEVICE_LOST_KEY) === "1";
+    const storage = window.sessionStorage;
+    if (!storage) return null;
+    if (value === undefined) return storage.getItem(key);
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+    return value;
   } catch {
-    return false;
+    return null;
   }
 }
 
+function deviceLostThisSession() {
+  return session(DEVICE_LOST_KEY) === "1";
+}
+
+// Whether this page fell back to WebGL after a lost device (for a notice).
+let reloadedForWebGL = false;
+export function fellBackAfterDeviceLoss() {
+  return reloadedForWebGL;
+}
+
+function isStarting(createdAt) {
+  return window.viewer?.modelLoaded !== true || performance.now() - createdAt < STARTUP_MS;
+}
+
 // In place of three's handler (a long error): one line, the details
-// collapsed, the renderer stopped as three's does, and `onLost` (a notice).
-function handleDeviceLost(renderer, info, onLost) {
+// collapsed, the renderer stopped as three's does; then the reload with
+// WebGL while starting, else `onLost` (a notice).
+function handleDeviceLost(renderer, info, onLost, createdAt) {
   renderer._isDeviceLost = true;
-  try {
-    window.sessionStorage?.setItem(DEVICE_LOST_KEY, "1");
-  } catch {
-    // Storage refused: "auto" tries WebGPU again next time.
-  }
+  session(DEVICE_LOST_KEY, "1");
   const message = String(info?.message || "").split("\n")[0].trim().replace(/\.+$/, "");
-  log.error(`${info?.api || "WebGPU"} device lost${message ? `: ${message}` : ""}. Reload the page; ?renderer=webgl uses WebGL.`);
   log.details("Device lost", { api: info?.api, reason: info?.reason, message: info?.message }, "info");
+  // The flag must stick, or the reload would come back to WebGPU (and again).
+  if (isStarting(createdAt) && session(WEBGL_ONCE_KEY, "1") === "1") {
+    log.warn(`${info?.api || "WebGPU"} device lost while starting${message ? ` (${message})` : ""}: reloading with WebGL.`);
+    window.location.reload();
+    return;
+  }
+  log.error(`${info?.api || "WebGPU"} device lost${message ? `: ${message}` : ""}. Reload the page; ?renderer=webgl uses WebGL.`);
   try {
     onLost?.(info);
   } catch {
@@ -192,7 +221,8 @@ async function createWebGPURenderer(options, { onDeviceLost } = {}) {
     logarithmicDepthBuffer: options.logarithmicDepthBuffer,
     powerPreference: options.powerPreference,
   });
-  renderer.onDeviceLost = (info) => handleDeviceLost(renderer, info, onDeviceLost);
+  const createdAt = performance.now();
+  renderer.onDeviceLost = (info) => handleDeviceLost(renderer, info, onDeviceLost, createdAt);
   await renderer.init();
   // init() falls back to WebGL 2 by itself when there is no WebGPU device;
   // the classic WebGL renderer does that better (every feature).
@@ -216,7 +246,12 @@ export function shouldTryWebGPU(fileName) {
   setCore("rendererPreference", preference);
   const available = typeof navigator !== "undefined" && (Boolean(navigator.gpu) || forcesWebGL2Backend());
   const needsWebGL = modelNeedsWebGL(fileName);
+  // Once, after the reload of handleDeviceLost(); the next reload tries
+  // WebGPU again if it was asked for by name.
+  reloadedForWebGL = preference !== "webgl" && session(WEBGL_ONCE_KEY) === "1";
+  session(WEBGL_ONCE_KEY, null);
   fallbackReason = preference === "webgl" ? ""
+    : reloadedForWebGL ? "the WebGPU device was lost while starting"
     : !available ? "this browser has no WebGPU"
     : needsWebGL ? "this model type needs WebGL"
     : preference === "auto" && deviceLostThisSession() ? "the WebGPU device was lost earlier in this session"
