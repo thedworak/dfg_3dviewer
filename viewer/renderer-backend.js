@@ -167,7 +167,7 @@ function handleDeviceLost(renderer, info, onLost) {
   } catch {
     // Storage refused: "auto" tries WebGPU again next time.
   }
-  const message = String(info?.message || "").split("\n")[0].trim();
+  const message = String(info?.message || "").split("\n")[0].trim().replace(/\.+$/, "");
   log.error(`${info?.api || "WebGPU"} device lost${message ? `: ${message}` : ""}. Reload the page; ?renderer=webgl uses WebGL.`);
   log.details("Device lost", { api: info?.api, reason: info?.reason, message: info?.message }, "info");
   try {
