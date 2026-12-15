@@ -127,7 +127,7 @@ import { attachNarration } from "./editor/narration.js";
 import { attachImagePanel } from "./editor/image-panel.js";
 import { isDicomFile, modelBasename, modelExtension } from "./model-extension.js";
 import { attachModelUnits } from "./editor/model-units.js";
-import { createWebGLRenderer, fellBackAfterDeviceLoss, logRenderer, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
+import { canStandInForWebGL, createWebGLRenderer, fellBackAfterDeviceLoss, logRenderer, markWebGLRescue, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
 import { createLogger, printBanner } from "./log.js";
 import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
@@ -4230,17 +4230,28 @@ export const Viewer = {
       };
       // WebGPU only when asked for (renderer-backend.js); the WebGL renderer
       // is made without waiting, as before.
-      const webgpuRenderer = shouldTryWebGPU(core.fileObject?.filename)
-        ? await tryCreateWebGPURenderer(rendererOptions, {
-          onDeviceLost: () => showToast("toasts.webgpuDeviceLost", "error", { duration: 15000 }),
-        })
-        : null;
+      const webgpuHandlers = {
+        onDeviceLost: () => showToast("toasts.webgpuDeviceLost", "error", { duration: 15000 }),
+      };
+      const triedWebGPU = shouldTryWebGPU(core.fileObject?.filename);
+      let webgpuRenderer = triedWebGPU ? await tryCreateWebGPURenderer(rendererOptions, webgpuHandlers) : null;
       try {
         core.renderer = webgpuRenderer || createWebGLRenderer(rendererOptions);
       } catch (err) {
-        console.warn("WebGL context could not be created:", err);
-        showToast("toasts.webglUnavailable", "error", { duration: 10000 });
-        return;
+        // No WebGL context (WebGL off, blocklisted driver...): WebGPU, where
+        // the browser has it and the model does not need WebGL.
+        webgpuRenderer = canStandInForWebGL(core.fileObject?.filename, triedWebGPU)
+          ? await tryCreateWebGPURenderer(rendererOptions, webgpuHandlers)
+          : null;
+        if (!webgpuRenderer) {
+          log.warn("WebGL context could not be created:", err);
+          showToast("toasts.webglUnavailable", "error", { duration: 10000 });
+          return;
+        }
+        log.warn("WebGL context could not be created; using WebGPU instead:", err);
+        markWebGLRescue();
+        core.renderer = webgpuRenderer;
+        showToast("toasts.webgpuForWebGL", "warning", { duration: 8000 });
       }
       // MainInit asks for VR / AR without waiting for the renderer: asked
       // again, as WebXR runs on the WebGL renderer only (editor/webxr.js).

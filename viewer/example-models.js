@@ -18,6 +18,8 @@ import DEFAULT_LIST from "./examples/index.json";
 // lighter version of; the app build leaves them out of its bundle).
 // testing: true - only in the testing build (BUILD=test: build:test and the
 // dev server), e.g. the broken files for checking the error messages.
+// levels: true - a "<name>.levels.one4d" is next to the GLB (loaders.js
+// resolveSiblingOneUrl): only then is it looked for, for an example.
 //
 // The app has the models of the list it was built with. Any other "./" entry
 // is a model added since: it is loaded from the list's site, online only.
@@ -61,6 +63,23 @@ export function getExampleModels() {
 
 export function refreshExampleModels() {
   return list.refresh();
+}
+
+// The list's entry of a model URL (any form: "./examples/...", a path, a
+// full URL; the query left out), or null when the model is no example.
+export function exampleModelEntry(url) {
+  if (typeof window === "undefined" || !url) return null;
+  const key = (value) => {
+    try {
+      const resolved = new URL(value, window.location.href);
+      return resolved.origin + resolved.pathname;
+    } catch {
+      return "";
+    }
+  };
+  const wanted = key(url);
+  if (!wanted) return null;
+  return getExampleModels().find((entry) => key(entry.url) === wanted) || null;
 }
 
 // Not offered in the app (a device may still remember it as its last model).

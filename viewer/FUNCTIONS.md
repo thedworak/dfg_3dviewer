@@ -739,9 +739,13 @@ With WebGPU:
 
 Closed lines are `Line`s back to their first point: the WebGPU renderer draws no `LineLoop`.
 
+three r187's `Attributes.delete()` threw "Invalid unregisterToken" for an attribute whose entry was made but never uploaded (the PMREMGenerator's box, disposed with the generator after the environment map), which cut the model's set-up short: `guardAttributeDisposal()` lets such an entry be forgotten instead.
+
 `logRenderer(renderer)` writes one console line on the renderer in use (WebGPU, the WebGPU renderer on WebGL 2, or WebGL 2) and, when WebGPU was asked for but not used, why; `?debug` adds the GPU and the preference.
 
 A lost WebGPU device (driver reset, GPU memory; on hybrid graphics often memory shared between the GPUs) while the viewer starts - no model shown yet, or within 20 s of the renderer - reloads the page once with WebGL (sessionStorage `viewer.webglAfterDeviceLost`, taken by the next `shouldTryWebGPU()`), with a notice (`fellBackAfterDeviceLoss()`); later it leaves a notice instead, not to throw away the user's work. `auto` keeps to WebGL for the rest of the session.
+
+The other way round: when the WebGL context cannot be made (WebGL off, a blocklisted driver), the viewer uses the WebGPU renderer instead where the browser has a WebGPU device and the model does not need WebGL (`canStandInForWebGL()`), with a notice; otherwise it stops with the WebGL message as before.
 
 ## `viewer/log.js`
 

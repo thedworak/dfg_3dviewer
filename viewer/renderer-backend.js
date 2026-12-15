@@ -6,6 +6,8 @@ import { createLogger } from "./log.js";
 const log = createLogger("renderer");
 // Why the WebGL renderer was used when WebGPU was asked for (logRenderer).
 let fallbackReason = "";
+// Whether WebGPU stands in for a WebGL context that could not be made.
+let rescuedWebGL = false;
 
 // Which renderer draws the viewer: three's WebGLRenderer (the default, every
 // feature) or its WebGPURenderer (opt-in). Chosen once, when the viewer
@@ -128,6 +130,28 @@ function registerViewerMaterials(renderer, webgpu, weather) {
   log.tsl("Standard/Physical node materials", "damped direct specular, weather wet and snow")();
 }
 
+// three r187 (WebGPU): Attributes.delete() unregisters the attribute's
+// `ref` and destroys its buffer, both made only when the attribute is first
+// uploaded. An attribute whose entry was made but never uploaded - the
+// PMREMGenerator's box, never drawn for an equirectangular map, disposed
+// with the generator (loaders.js syncSceneEnvironment) - threw "Invalid
+// unregisterToken" there, and the rest of the model's set-up was skipped.
+// Such an entry is only forgotten: there is nothing on the GPU to free.
+function guardAttributeDisposal(renderer) {
+  const attributes = renderer._attributes;
+  if (!attributes || typeof attributes.delete !== "function" || attributes.__viewerGuard) return;
+  const remove = attributes.delete;
+  attributes.delete = function (attribute) {
+    if (attribute && this.has?.(attribute) && this.get(attribute).version === undefined) {
+      const data = this.get(attribute);
+      this.data.delete(attribute);
+      return data;
+    }
+    return remove.call(this, attribute);
+  };
+  attributes.__viewerGuard = true;
+}
+
 // three sets `swizzle: "rgba"` (the identity) on every texture view;
 // browsers from before the string form of that member (Chromium 140 and
 // older took a dictionary) reject the whole call. Left out, it means the
@@ -230,6 +254,7 @@ async function createWebGPURenderer(options, { onDeviceLost } = {}) {
     renderer.dispose();
     throw new Error("No WebGPU device");
   }
+  guardAttributeDisposal(renderer);
   registerViewerMaterials(renderer, webgpu, weatherWebGPU);
   setCore("threeWebGPU", webgpu);
   setCore("weatherWebGPU", weatherWebGPU);
@@ -259,6 +284,19 @@ export function shouldTryWebGPU(fileName) {
   return preference !== "webgl" && available && !needsWebGL && !fallbackReason;
 }
 
+// Whether WebGPU may stand in when the WebGL context cannot be made (a
+// browser or driver with WebGL off, blocklisted or out of contexts): a
+// real WebGPU device, a model that does not need WebGL, not tried yet in
+// this start, and no device lost in this session.
+export function canStandInForWebGL(fileName, triedWebGPU) {
+  const available = typeof navigator !== "undefined" && Boolean(navigator.gpu);
+  return available && !triedWebGPU && !modelNeedsWebGL(fileName) && !reloadedForWebGL && !deviceLostThisSession();
+}
+
+export function markWebGLRescue() {
+  rescuedWebGL = true;
+}
+
 // The WebGPU renderer, or null when its device cannot be created. Sets
 // core.rendererBackend on success.
 export async function tryCreateWebGPURenderer(options, handlers) {
@@ -268,7 +306,7 @@ export async function tryCreateWebGPURenderer(options, handlers) {
     return renderer;
   } catch (error) {
     fallbackReason = `no WebGPU device (${error?.message || error})`;
-    log.warn("WebGPU unavailable, using WebGL:", error);
+    log.warn("WebGPU unavailable:", error);
     return null;
   }
 }
@@ -304,6 +342,7 @@ export function logRenderer(renderer) {
     : "WebGPU";
   const notes = [];
   if (webgpu) notes.push("TSL node materials");
+  if (webgpu && rescuedWebGL) notes.push("no WebGL context, WebGPU instead");
   if (!webgpu && fallbackReason) notes.push(`asked for ${core.rendererPreference}: ${fallbackReason}`);
   log.info(`${label}${notes.length ? ` · ${notes.join(" · ")}` : ""}`);
   log.details("Renderer", {

@@ -84,7 +84,7 @@ import { isImageInfoUrl, readImageInfo } from "./IIIF/image-service.js";
 import { detectFileUnit } from "./editor/model-units.js";
 import { modelNeedsWebGL } from "./renderer-backend.js";
 import { maybeShowFirstRunHints } from "./ui/first-run-hints.js";
-import { showLoadedModelName } from "./example-models.js";
+import { exampleModelEntry, showLoadedModelName } from "./example-models.js";
 import { hideAppSplash, onAppModelLoaded } from "./app-hooks.js";
 
 const log = createLogger("loaders");
@@ -195,7 +195,10 @@ async function resolvePreviewModelUrl(rawModelPath) {
 // read as the camera needs them) is opened instead of the GLB and its
 // preview: the model shows from the coarse level and is not downloaded
 // twice. Settings: viewer.progressive.one4d (default true wherever the
-// preview is looked for); URL: ?one4d=0 to skip it.
+// preview is looked for); URL: ?one4d=0 to skip it. An example of the
+// models list (example-models.js) has one only with `levels: true`: the
+// others are not looked for (no 404 for each), unless asked for by name
+// (?one4d=1, viewer.progressive.one4d: true).
 async function resolveSiblingOneUrl(rawModelPath) {
   if (core.PRESENTATION_MODE || core.fileObject.filename.startsWith('blob:')) return null;
   const params = new URLSearchParams(window.location.search);
@@ -207,6 +210,8 @@ async function resolveSiblingOneUrl(rawModelPath) {
   if (asked !== '1' && progressive.one4d !== true && (progressive.enabled === false || (progressive.enabled !== true && !probeByDefault))) return null;
   if (params.get('preview') && params.get('preview') !== '1' && params.get('preview') !== 'true') return null;
   if (!/\.(glb|gltf)(?=($|[?#]))/i.test(rawModelPath) || /\.preview\.glb/i.test(rawModelPath)) return null;
+  const example = exampleModelEntry(rawModelPath);
+  if (example && example.levels !== true && asked !== '1' && progressive.one4d !== true) return null;
   let candidate = rawModelPath.replace(/\.(glb|gltf)(?=($|[?#]))/i, '.levels.one4d');
   if (core.CONFIG.entity?.proxyPath !== undefined) candidate = core.getProxyPath(candidate);
 
