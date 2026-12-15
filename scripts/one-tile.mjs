@@ -20,10 +20,11 @@
 //                          shadow, 2 to 4 levels of 255 on a fifth of the
 //                          pixels, whatever its quality)
 //     [--etc1s-correct]    with --gltfpack, the other way: ETC1S, each
-//                          texture encoded twice - the first encoding's
-//                          error (read back) is taken off the image before
-//                          the second, which cancels most of that shift at
-//                          ETC1S's size; textures take twice as long
+//                          colour texture encoded twice - the colour the
+//                          first encoding adds on average at each
+//                          brightness (read back) is taken off the image
+//                          before the second, at ETC1S's size; textures
+//                          take twice as long
 //
 // The triangles are split in space, the longest side first, four ways a
 // level, until a tile holds `--triangles`. The leaves are the model's own
@@ -492,7 +493,8 @@ async function pixels(texture, level) {
 const encode = async (image, slot) => {
   if (!GLTFPACK) return image.webp({ quality: slot === "Normal" ? Math.max(QUALITY, 90) : QUALITY }).toBuffer();
   const png = await image.png({ compressionLevel: 1 }).toBuffer();
-  return CORRECT && slot !== "Normal" ? corrected(png, slot) : png;
+  // Only colours: the other maps hold data, which a shift would change.
+  return CORRECT && (slot === "BaseColor" || slot === "Emissive") ? corrected(png, slot) : png;
 };
 const IMAGE_TYPE = GLTFPACK ? "image/png" : "image/webp";
 // The compressed formats are made of blocks of 4 x 4.
@@ -737,19 +739,44 @@ async function packImage(png, slot, name) {
   return firstImage(out);
 }
 
-// --etc1s-correct: the image less its ETC1S error (encoded once and read
-// back), at most 24 levels a channel - encoded again, its error mostly
-// cancels.
+// --etc1s-correct: the image less the colour ETC1S adds on average at its
+// brightness (encoded once and read back): the mean error of each channel
+// in 16 bands of luma, a band with too few pixels taken as none, at most
+// 24 levels, between the bands' middles interpolated. Only that steady
+// shift (dark colours towards purple): the error of each pixel is block
+// noise, which taken off whole the second encoding does not cancel but
+// doubles (on Pagoda, the PSNR 3 dB lower).
+const CORRECT_BANDS = 16;
+const CORRECT_MIN_PIXELS = 256;
 async function corrected(png, slot) {
   const ktx2 = await packImage(png, slot, `correct-${correctedCount++}`);
   const decoded = await ktx2Pixels(ktx2, "correction");
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   if (decoded.width !== info.width || decoded.height !== info.height) return png;
+  const luma = (i) => 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  const sums = new Float64Array(CORRECT_BANDS * 3);
+  const counts = new Float64Array(CORRECT_BANDS);
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    const band = Math.min(CORRECT_BANDS - 1, Math.floor((luma(i) * CORRECT_BANDS) / 256));
+    counts[band] += 1;
+    for (let c = 0; c < 3; c += 1) sums[band * 3 + c] += data[i + c] - decoded.data[i + c];
+  }
+  const bias = new Float64Array(CORRECT_BANDS * 3);
+  for (let band = 0; band < CORRECT_BANDS; band += 1) {
+    if (counts[band] < CORRECT_MIN_PIXELS) continue;
+    for (let c = 0; c < 3; c += 1) bias[band * 3 + c] = Math.max(-24, Math.min(24, sums[band * 3 + c] / counts[band]));
+  }
+  if (bias.every((value) => Math.abs(value) < 0.5)) return png;
   const out = Buffer.from(data);
   for (let i = 0; i < out.length; i += 4) {
+    const at = Math.max(0, Math.min(CORRECT_BANDS - 1, (luma(i) * CORRECT_BANDS) / 256 - 0.5));
+    const low = Math.floor(at);
+    const high = Math.min(CORRECT_BANDS - 1, low + 1);
+    const t = at - low;
     for (let c = 0; c < 3; c += 1) {
-      const error = Math.max(-24, Math.min(24, data[i + c] - decoded.data[i + c]));
-      out[i + c] = Math.max(0, Math.min(255, data[i + c] + error));
+      const shift = bias[low * 3 + c] * (1 - t) + bias[high * 3 + c] * t;
+      out[i + c] = Math.max(0, Math.min(255, Math.round(data[i + c] + shift)));
     }
   }
   return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();

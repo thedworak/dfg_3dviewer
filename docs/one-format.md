@@ -879,15 +879,20 @@ darkest shadows of Malbork Castle: on a photo darkened to shadow, 2 to 4
 levels of 255 on a fifth of the pixels, whatever the quality level,
 against none with UASTC. Two ways round it: `--uastc` makes every texture
 UASTC (gltfpack's `-tu`), about twice the size; `--etc1s-correct` keeps
-ETC1S and encodes each texture twice - the first encoding read back, its
-error (at most 24 levels a channel) taken off the image, which the second
-encoding then mostly cancels - for twice the time on textures. (The tests
-run the tool's side of this with a stand-in for gltfpack,
-`tests/fake-gltfpack.mjs`; how far it takes the shift away is to be
-measured on a real photograph.) `scripts/ktx2-colour-shift.mjs` measures
-it: given the same model tiled with ETC1S, with `--etc1s-correct` and with
-`--uastc` (the last, the reference), it prints for each KTX2 file the mean
-shift of each channel in the dark places and how far they lean to purple.
+ETC1S and encodes each colour texture (base colour, emissive) twice: the
+first encoding is read back, the mean error of each channel taken in 16
+bands of brightness (at most 24 levels), and that steady shift taken off
+the image before the second encoding - for twice the time on textures.
+Only the steady shift: the first version took off each pixel's error,
+which is mostly block noise the second encoding does not repeat; on
+Pagoda that left the dark places leaning the other way (-0.45 levels of
+purple against +0.51) and the error half as large again (PSNR 39.5 dB
+against 42.5). (The tests run the tool's side of this with a stand-in for
+gltfpack, `tests/fake-gltfpack.mjs`.) `scripts/ktx2-colour-shift.mjs`
+measures it: given the same model tiled with ETC1S, with `--etc1s-correct`
+and with `--uastc` (the last, the reference), it prints for each KTX2 file
+the mean shift of each channel in the dark places and how far they lean
+to purple. Normal maps are UASTC either way, the same in all three.
 
 Malbork Castle (4.3 million triangles, six 8192 px textures, 272 MB as the
 original GLB) becomes 213 tiles on five levels: 224 MB with KTX2 textures
