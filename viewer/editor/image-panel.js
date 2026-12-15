@@ -80,8 +80,14 @@ export function attachImagePanel(Viewer) {
       import("../image2d.js").then((api) => {
         if (Viewer.imageState !== state) return;
         state.api = api;
-        // Settings a manifest gave before the module was there.
+        // Settings a manifest gave before the module was there, and the
+        // image of the set it showed.
         api.applyImageSettings(root);
+        if (Number.isInteger(state.pendingIndex)) {
+          const index = state.pendingIndex;
+          state.pendingIndex = null;
+          if (index > 0 && index < Viewer.getImageSet().length) Viewer.showImageAt(index);
+        }
         // A relit image's new statistics: its histogram again, not the window.
         state.unsubscribe = api.onImageChange(root, (change) => (change === "statistics" ? Viewer.drawImageHistogram() : Viewer.onImageShown()));
         Viewer.createImagePanel();
@@ -407,6 +413,9 @@ export function attachImagePanel(Viewer) {
       const changed = Object.fromEntries(Object.entries(state.root.userData.image)
         .filter(([key, value]) => key in defaults && value !== defaults[key])
         .map(([key, value]) => [key, typeof value === "number" ? Math.round(value * 1000) / 1000 : value]));
+      // The image shown of a set.
+      const index = Viewer.getImageIndex();
+      if (Viewer.getImageSet().length > 1 && index > 0) changed.index = index;
       return Object.keys(changed).length ? changed : undefined;
     },
 
@@ -415,6 +424,11 @@ export function attachImagePanel(Viewer) {
       const state = Viewer.imageState;
       if (!state || !config || typeof config !== "object") return false;
       const settings = state.root.userData.image;
+      // Another image of the set first (once the module is there).
+      if (Number.isInteger(config.index) && config.index >= 0) {
+        if (!state.api) state.pendingIndex = config.index;
+        else if (config.index < Viewer.getImageSet().length && config.index !== Viewer.getImageIndex()) Viewer.showImageAt(config.index);
+      }
       Object.entries(config).forEach(([key, value]) => {
         if (key in settings && typeof value === typeof settings[key]) settings[key] = value;
       });

@@ -1,4 +1,4 @@
-import { imageInfoUrlOf } from "./image-service.js";
+import { imageBodyFromInfoUrl, imageInfoUrlOf } from "./image-service.js";
 
 // A IIIF Presentation manifest of images (3, or 2): Canvases each painted
 // with an Image, with no Scene - a book, an album, a set of photographs -
@@ -62,9 +62,10 @@ function hasScenes(manifest) {
 }
 
 // The images of a manifest of images, as image2d.js items, or null:
-// [{ name, url?, infoUrl?, thumbnail?, width?, height? }].
-export function manifestImageItems(manifest, { baseUrl = null, language = "en" } = {}) {
-  if (!manifest || typeof manifest !== "object" || hasScenes(manifest)) return null;
+// [{ name, url?, infoUrl?, thumbnail?, width?, height? }]. withScenes: also
+// beside a Scene (a set this viewer wrote, imageSetCanvases).
+export function manifestImageItems(manifest, { baseUrl = null, language = "en", withScenes = false } = {}) {
+  if (!manifest || typeof manifest !== "object" || (!withScenes && hasScenes(manifest))) return null;
   const resolve = (url) => {
     if (!url) return "";
     try {
@@ -80,11 +81,14 @@ export function manifestImageItems(manifest, { baseUrl = null, language = "en" }
       const url = idOf(image);
       const thumbnail = idOf(asArray(canvas.thumbnail)[0] || asArray(image.thumbnail)[0]);
       const name = labelOf(canvas.label, language) || labelOf(image.label, language) || `${index + 1}`;
+      const width = Number(canvas.width || image.width);
+      const height = Number(canvas.height || image.height);
       return {
         name,
         ...(url ? { url: resolve(url) } : {}),
         ...(infoUrl ? { infoUrl: resolve(infoUrl) } : {}),
         ...(thumbnail ? { thumbnail: resolve(thumbnail) } : {}),
+        ...(width > 0 && height > 0 ? { width, height } : {}),
       };
     });
   return items.length ? items : null;
@@ -94,4 +98,44 @@ export function manifestImageItems(manifest, { baseUrl = null, language = "en" }
 // zoom), else its file.
 export function firstImageUrl(items) {
   return items[0].infoUrl || items[0].url;
+}
+
+// The item of a set an address names (its file or its info.json), or -1.
+export function imageItemIndex(items, url) {
+  if (!url || !Array.isArray(items)) return -1;
+  const clean = (value) => String(value || "").split("#")[0];
+  return items.findIndex((item) => clean(item.url) === clean(url) || clean(item.infoUrl) === clean(url));
+}
+
+const IMAGE_MIME = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", avif: "image/avif", gif: "image/gif", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff",
+};
+
+// A set of images as the Canvases of a manifest, each painted with its
+// Image (with its image service when it has one) - what manifestImageItems
+// reads back, and what a IIIF image viewer shows. Only images with an
+// address; null when one has none (a file dropped or from a .zip).
+// base: the ids' prefix.
+export function imageSetCanvases(items, base) {
+  if (!Array.isArray(items) || items.length < 2 || items.some((item) => !/^https?:/i.test(item.infoUrl || item.url || ""))) return null;
+  return items.map((item, index) => {
+    const id = `${base}/canvas/${index + 1}`;
+    const size = item.width > 0 && item.height > 0 ? { width: item.width, height: item.height } : {};
+    const extension = String(item.url || "").split(/[?#]/)[0].split(".").pop().toLowerCase();
+    const body = item.infoUrl
+      ? imageBodyFromInfoUrl(item.infoUrl, size)
+      : { id: item.url, type: "Image", ...(IMAGE_MIME[extension] ? { format: IMAGE_MIME[extension] } : {}), ...size };
+    return {
+      id,
+      type: "Canvas",
+      label: { none: [String(item.name || index + 1)] },
+      ...size,
+      ...(/^https?:/i.test(item.thumbnail || "") ? { thumbnail: [{ id: item.thumbnail, type: "Image" }] } : {}),
+      items: [{
+        id: `${id}/page`,
+        type: "AnnotationPage",
+        items: [{ id: `${id}/page/image`, type: "Annotation", motivation: "painting", body, target: id }],
+      }],
+    };
+  });
 }

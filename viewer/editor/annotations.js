@@ -51,6 +51,7 @@ import {
   suspendDefaultLights,
 } from "../IIIF/presentation4.js";
 import { imageBodyFromInfoUrl, isImageInfoUrl } from "../IIIF/image-service.js";
+import { imageSetCanvases } from "../IIIF/image-manifest.js";
 
 // What a manifest says about itself, and a Scene about itself - kept when a
 // scene loaded from a manifest is exported again.
@@ -1873,6 +1874,12 @@ export function attachAnnotations(Viewer) {
           if (canvas.id && !manifest.items.some((item) => item.id === canvas.id)) manifest.items.push(structuredClone(canvas));
         });
       }
+
+      // A set of 2D images (editor/image-panel.js): each image a Canvas beside
+      // the scene, which shows the first; the one shown is AIM3DViewer.image
+      // .index. Opened again, the set comes back (main.js setupManifesto).
+      const setCanvases = primaryModelObject?.userData?.isImage2D ? imageSetCanvases(this.getImageSet?.() || [], iiifUrl) : null;
+      if (setCanvases) manifest.items.push(...setCanvases.filter((canvas) => !manifest.items.some((item) => item.id === canvas.id)));
 
       const exportValidation = validateAIM3DManifest(manifest, { requireCustomBlock: true });
       if (!exportValidation.valid) {

@@ -7332,6 +7332,44 @@ test('IIIF Presentation 3 manifest of images: its Canvases as a set - an image s
   expect(state.info).toMatchObject({ index: 2, format: 'PNG', width: 1200, height: 750, dpi: 300 });
 });
 
+test('a set of images saved in a manifest: each image a Canvas beside the scene, the one shown and its settings; opened again as the same set', async ({ page }) => {
+  test.slow();
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await loadExampleManifest(page, 'images-iiif-album.json');
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getModelKind() === 'image');
+  await page.evaluate(() => window.Viewer.showImageAt(2));
+  await page.evaluate(() => window.Viewer.apply3IFManifestImage({ brightness: 0.2, invert: true }));
+  const manifest = await page.evaluate(() => window.Viewer.build3IFManifest());
+  const canvases = manifest.items.filter((item) => item.type === 'Canvas');
+  expect(manifest.items.filter((item) => item.type === 'Scene').length).toBe(1);
+  expect(canvases.map((canvas) => canvas.label.none[0])).toEqual(['Survey map (image service)', 'Survey map (pyramidal TIFF)', 'Worn inscription', 'Rock art']);
+  const body = (canvas) => canvas.items[0].items[0].body;
+  // The image service with its service, the files as they are.
+  expect(body(canvases[0]).service[0]).toMatchObject({ type: 'ImageService3' });
+  expect(body(canvases[0]).service[0].id).toMatch(/\/examples\/images\/iiif\/survey-map$/);
+  expect(body(canvases[1])).toMatchObject({ type: 'Image', format: 'image/tiff' });
+  expect(body(canvases[2])).toMatchObject({ type: 'Image', format: 'image/png' });
+  expect(body(canvases[2]).id).toMatch(/\/examples\/images\/inscription\.png$/);
+  expect(canvases.every((canvas) => canvas.items[0].items[0].motivation === 'painting' && canvas.items[0].items[0].target === canvas.id)).toBe(true);
+  expect(manifest.AIM3DViewer.image).toMatchObject({ index: 2, brightness: 0.2, invert: true });
+
+  // Opened again (in a viewer showing something else): the same set, the
+  // third image shown, its settings.
+  await openViewer(page, '/examples/box.glb');
+  await waitForModel(page);
+  await page.evaluate(async (json) => {
+    window.viewer.fullModelLoaded = false;
+    await window.Viewer.setupManifesto(JSON.stringify(json), 'text');
+  }, manifest);
+  await page.waitForFunction(() => window.Viewer.isImageActive?.() && window.Viewer.getImageSet().length === 4, null, { timeout: 60_000 });
+  await expect.poll(() => page.evaluate(() => window.Viewer.getImageIndex()), { timeout: 30_000 }).toBe(2);
+  const settings = await page.evaluate(() => window.Viewer.imageState.root.userData.image);
+  expect(settings).toMatchObject({ brightness: 0.2, invert: true });
+  expect(await page.evaluate(() => window.Viewer.getImageSet().map((item) => item.name))).toEqual(['Survey map (image service)', 'Survey map (pyramidal TIFF)', 'Worn inscription', 'Rock art']);
+  await expect(page.locator('#viewerImagePanel')).toContainText('3 / 4');
+});
+
 test('relit images: a PTM and an RTI (HSH) relit on the GPU as their light moves; the light dragged on its disc, saved in a manifest', async ({ page }) => {
   test.slow();
   // The relit image's mean brightness on its left and right halves.

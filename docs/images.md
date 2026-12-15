@@ -252,6 +252,14 @@ not the defaults, e.g. `{ "dstretch": true, "compare": true, "split": 0.35 }`
 ([AIM3DViewer-schema.md](../viewer/manifesto/AIM3DViewer-schema.md)). A
 manifest saved from the viewer writes both.
 
+A set saved in a manifest stays a set: each image is a `Canvas` beside the
+scene, painted with its `Image` (with its image service, when it has one),
+as a manifest of images has them; the scene shows the first, and
+`AIM3DViewer.image.index` the one shown (from 0). Opened again, the viewer
+finds the scene's image among the Canvases and shows the set, that image
+and its settings. Only images with an address are written so: a set
+dropped or from a `.zip` is saved as before, as the image shown.
+
 The example manifests are under *Images (2D)* in the list of manifests:
 
 - the inscription in relief;
@@ -272,5 +280,3 @@ set of photographs is opened in the browser, dropped or by URL.
 
 - RTI of other bases (PTM's JPEG variants, RBF and the WebRTI/Relight
   formats of tiles), and HSH of order 4.
-- A manifest of images saved again from the viewer as such (now a 3D
-  manifest of the image shown).

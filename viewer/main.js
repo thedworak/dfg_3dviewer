@@ -3663,6 +3663,15 @@ export const Viewer = {
     // images as a set (IIIF/image-manifest.js), the first opened as the
     // model, the others with it (loaders.js takeManifestImageSet).
     core.manifestImageSet = null;
+    if (isAim3ifManifest && loadedManifest.modelUrls.length === 1) {
+      // A set this viewer wrote: its Canvases beside the scene, whose model
+      // is one of their images (editor/annotations.js build3IFManifest).
+      const { manifestImageItems, imageItemIndex } = await import("./IIIF/image-manifest.js");
+      const items = manifestImageItems(manifestJson, { baseUrl: baseUrl || window.location.href, language: core.currentLanguage, withScenes: true });
+      const url = new URL(loadedManifest.modelUrls[0], baseUrl || window.location.href).href;
+      const index = imageItemIndex(items, url);
+      if (items?.length > 1 && index >= 0) core.manifestImageSet = { url, items, index };
+    }
     if (!isAim3ifManifest && loadedManifest.modelUrls.length === 0) {
       const { manifestImageItems, firstImageUrl } = await import("./IIIF/image-manifest.js");
       const items = manifestImageItems(manifestJson, {

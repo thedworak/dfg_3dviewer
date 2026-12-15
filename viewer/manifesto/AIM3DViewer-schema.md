@@ -824,7 +824,8 @@ only the settings that are not the defaults:
 }
 ```
 
-- `image` ([docs/images.md](../../docs/images.md)): `brightness` (-0.5..0.5),
+- `image` ([docs/images.md](../../docs/images.md)): `index` (the image shown
+  of a set, from 0; the set is the manifest's Canvases), `brightness` (-0.5..0.5),
   `contrast`, `gamma`, `saturation`, `invert`, `channel` (`rgb`, `red`,
   `green`, `blue`, `luminance`), `autoLevels`, `equalize`, `sharpen` (0..2),
   `relief` (0..1) and `reliefAngle` (degrees), `lightAzimuth` and

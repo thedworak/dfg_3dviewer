@@ -499,6 +499,7 @@ const AIM3D_BLOCK = obj({
     }, { expect: [["position", "error"], ["target", "error"]] }),
   }, { expect: [["label", "info"], ["source", "info"]] }))),
   image: tag("image", obj({
+    index: leaf(number({ min: 0, integer: true })),
     brightness: leaf(number({ min: -0.5, max: 0.5 })),
     contrast: leaf(number({ min: 0, max: 3 })),
     gamma: leaf(number({ min: 0.2, max: 3 })),

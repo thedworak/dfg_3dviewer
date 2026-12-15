@@ -37,14 +37,15 @@ export const loadAudio = async () => import("./audio.js");
 export const loadImage2D = async () => import("./image2d.js");
 
 // The images of a manifest of images (main.js setupManifesto), when the
-// model opened is its first one; taken once.
+// model opened is one of them (set.index: which; the first by default);
+// taken once. The items carry it as their own `shown` property.
 function takeManifestImageSet(modelPath) {
   const set = core.manifestImageSet;
   if (!set) return null;
   const url = new URL(modelPath, window.location.href).href;
   if (url !== set.url) return null;
   core.manifestImageSet = null;
-  return set.items;
+  return Object.assign(set.items, { shown: set.index || 0 });
 }
 // The One (.one4d) containers (one/one-viewer.js), with the first one.
 export const loadOne = async () => import("./one/one-viewer.js");
@@ -1302,7 +1303,7 @@ export async function loadModel() {
           // The download of the image shown first moves the progress.
           updateLoadingStage("loadingLog.preparingGeometry");
           const object = await buildImageModel(items, {
-            index: set ? Math.max(0, set.indexOf(file)) : 0,
+            index: set ? Math.max(0, set.indexOf(file)) : manifestSet?.shown || 0,
             name: core.fileObject.basename || "Image",
             onProgress,
           });
@@ -1344,7 +1345,7 @@ export async function loadModel() {
         const manifestSet = /^tiff?$/i.test(core.fileObject.extension) && !file ? takeManifestImageSet(modelPath) : null;
         if (manifestSet) {
           const { buildImageModel } = await loadImage2D();
-          const object = await buildImageModel(manifestSet, { name: core.fileObject.basename || "Image", onProgress });
+          const object = await buildImageModel(manifestSet, { index: manifestSet.shown || 0, name: core.fileObject.basename || "Image", onProgress });
           await afterLoad({ object });
           break;
         }
@@ -1486,8 +1487,8 @@ export async function loadModel() {
           const name = decodeURIComponent(info.id.split("/").pop() || "Image");
           // The first image of a manifest's set: the set.
           const manifestSet = takeManifestImageSet(modelPath);
-          if (manifestSet) manifestSet[0].iiif = info;
-          const object = await buildImageModel(manifestSet || [{ name, iiif: info }], { name: manifestSet ? core.fileObject.basename || name : name });
+          if (manifestSet) manifestSet[manifestSet.shown || 0].iiif = info;
+          const object = await buildImageModel(manifestSet || [{ name, iiif: info }], { index: manifestSet?.shown || 0, name: manifestSet ? core.fileObject.basename || name : name });
           await afterLoad({ object });
           break;
         }
