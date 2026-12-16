@@ -2,6 +2,7 @@ import THREE from "../init.js";
 import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { addImportedLight, importedLightObjects } from "../IIIF/presentation4.js";
+import { heldCastShadow, setHeldCastShadow } from "../rooms.js";
 
 // The lights the editor moves (the lights window, lights-panel.js):
 // the viewer's key light (core.dirLight) and the directional, point and spot
@@ -212,8 +213,9 @@ export function attachSceneLights(Viewer) {
     },
     castShadow: {
       enumerable: true,
-      get: () => active()?.castShadow === true,
-      set: (value) => { if (active()) active().castShadow = value === true; },
+      // As set, while a room holds the key light's (rooms.js).
+      get: () => heldCastShadow(active()),
+      set: (value) => setHeldCastShadow(active(), value),
     },
     // A spot light's cone half-angle, in degrees, and its soft edge.
     angle: {

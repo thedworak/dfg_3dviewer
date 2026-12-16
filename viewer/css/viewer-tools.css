@@ -2007,7 +2007,8 @@
    surroundings' are: a thin track filled up to the value (--fill,
    ui/range-fill.js), a round thumb in the accent colour - the browser's
    own follows the page's colour scheme and loses its thumb on the panel. */
-.viewer-pointcloud-panel_row input[type="range"] {
+.viewer-pointcloud-panel_row input[type="range"],
+.ground-panel-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -2018,7 +2019,8 @@
   cursor: pointer;
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-runnable-track {
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-runnable-track,
+.ground-panel-row input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: linear-gradient(to right,
@@ -2026,19 +2028,22 @@
     color-mix(in srgb, currentColor 22%, transparent) var(--fill, 0%));
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-track {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-track,
+.ground-panel-row input[type="range"]::-moz-range-track {
   height: 4px;
   border-radius: 2px;
   background: color-mix(in srgb, currentColor 22%, transparent);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-progress {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-progress,
+.ground-panel-row input[type="range"]::-moz-range-progress {
   height: 4px;
   border-radius: 2px;
   background: var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-thumb {
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-thumb,
+.ground-panel-row input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
@@ -2049,7 +2054,8 @@
   box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-thumb {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-thumb,
+.ground-panel-row input[type="range"]::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 2px solid var(--viewer-panel-bg, #1a1714);
@@ -2058,13 +2064,15 @@
   box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]:focus-visible {
+.viewer-pointcloud-panel_row input[type="range"]:focus-visible,
+.ground-panel-row input[type="range"]:focus-visible {
   outline: 2px solid var(--viewer-brand-accent, #f5a524);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-.viewer-pointcloud-panel_row input[type="range"]:disabled {
+.viewer-pointcloud-panel_row input[type="range"]:disabled,
+.ground-panel-row input[type="range"]:disabled {
   opacity: 0.45;
   cursor: default;
 }

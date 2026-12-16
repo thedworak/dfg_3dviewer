@@ -113,10 +113,6 @@ const SUPPORT_ORDER = -1001;
 
 const isWebGPU = () => core.rendererBackend === "webgpu";
 
-// The object's shadow on the room (roomOptions.shadows): WebGL only.
-export function roomShadowsSupported() {
-  return !isWebGPU();
-}
 
 // --- Helpers ----------------------------------------------------------------
 
@@ -1754,36 +1750,89 @@ export function buildRoom(preset, size, center) {
     material?.dispose?.();
   };
 
-  // The object's shadow on the room: from the room's main light (or its
-  // first that can cast one), cast by the model only, so the room's lamp
-  // housings and walls never block their own light. In metres round the
-  // object, in scene units for the shadow camera.
-  // Not with the WebGPU renderer: its lights are nodes built from the
-  // lights' state, and a shadow turned on and off each frame rebuilds them
-  // while the frame before still uses their buffers.
-  const caster = roomShadowsSupported()
-    ? lights.find((light) => light.userData.roomShadow) || lights.find((light) => light.isDirectionalLight || light.isSpotLight || light.isPointLight)
-    : null;
-  if (caster) {
-    const shadow = caster.shadow;
-    shadow.mapSize.set(2048, 2048);
-    const reach = Math.max(object.footprint * 2.5, object.y * 1.5, 0.35);
-    const distance = caster.position.distanceTo(caster.target ? caster.target.position : new THREE.Vector3());
+  // The object's shadow on the room: from every lamp, window, spotlight
+  // or sun that lights the object (a spotlight aimed at it; at most four,
+  // the room's main light first), cast by the model only, so the room's
+  // lamp housings and walls never block their own light. In metres round
+  // the object, in scene units for the shadow cameras. The maps are drawn
+  // again only when the model moves (shadowsChanged(), from ground.js): the
+  // room stands still.
+  const middle = new THREE.Vector3(0, object.y * 0.5, 0);
+  const casters = lights
+    .filter((light) => {
+      if (light.isDirectionalLight || light.isPointLight) return true;
+      if (!light.isSpotLight) return false;
+      const aim = light.target.position.clone().sub(light.position);
+      return aim.angleTo(middle.clone().sub(light.position)) <= light.angle * 1.15;
+    })
+    .sort((a, b) => Number(Boolean(b.userData.roomShadow)) - Number(Boolean(a.userData.roomShadow)))
+    .slice(0, 4);
+  const reach = Math.max(object.footprint * 2.5, object.y * 1.5, 0.35);
+  casters.forEach((light) => {
+    const shadow = light.shadow;
+    shadow.mapSize.set(light.userData.roomShadow ? 2048 : 1024, light.userData.roomShadow ? 2048 : 1024);
+    const distance = light.position.distanceTo(light.target ? light.target.position : middle);
     const shadowCamera = shadow.camera;
-    if (caster.isDirectionalLight) {
+    if (light.isDirectionalLight) {
       shadowCamera.left = shadowCamera.bottom = -reach / meters;
       shadowCamera.right = shadowCamera.top = reach / meters;
       shadowCamera.near = Math.max(0.01, distance - reach * 3) / meters;
       shadowCamera.far = (distance + reach * 3) / meters;
     } else {
-      shadowCamera.near = Math.max(0.01, distance * 0.15) / meters;
-      shadowCamera.far = (distance + reach * 4) / meters;
+      const near = light.position.distanceTo(middle);
+      shadowCamera.near = Math.max(0.01, near * 0.15) / meters;
+      shadowCamera.far = (near + reach * 4) / meters;
     }
     shadowCamera.updateProjectionMatrix();
     shadow.bias = -0.0008;
     shadow.normalBias = (object.largest * 0.008) / meters;
     shadow.radius = 4;
-  }
+    shadow.autoUpdate = false;
+  });
+
+  // On while the room is shown and the user wants it, not frame by frame:
+  // the WebGPU renderer's lights are nodes built from the lights' state, so
+  // a shadow turned on and off each frame rebuilt them while the frame
+  // before still used their buffers. The viewer's key light (its shadow set
+  // up for the whole model) casts none meanwhile; what it had is kept in
+  // userData.roomHeldCastShadow, which the lights panel and the manifest
+  // read (heldCastShadow()).
+  let shadowState = null;
+  const shadowsChanged = () => {
+    casters.forEach((light) => { light.shadow.needsUpdate = true; });
+  };
+  const holdKeyShadow = (key) => {
+    if (!key?.castShadow) return;
+    key.userData.roomHeldCastShadow = true;
+    key.castShadow = false;
+  };
+  const setShadows = (on) => {
+    const renderer = core.renderer;
+    if (on && !shadowState && casters.length && renderer?.shadowMap) {
+      const key = core.dirLight || null;
+      shadowState = { renderer, enabled: renderer.shadowMap.enabled, key };
+      renderer.shadowMap.enabled = true;
+      if (key) {
+        key.userData.roomHeldCastShadow = key.castShadow;
+        key.castShadow = false;
+      }
+      casters.forEach((light) => { light.castShadow = true; });
+      shadowsChanged();
+    } else if (!on && shadowState) {
+      const { renderer: held, enabled, key } = shadowState;
+      held.shadowMap.enabled = enabled;
+      if (key && "roomHeldCastShadow" in key.userData) {
+        key.castShadow = key.userData.roomHeldCastShadow === true;
+        delete key.userData.roomHeldCastShadow;
+      }
+      casters.forEach((light) => { light.castShadow = false; });
+      shadowState = null;
+    }
+  };
+
+  let hooks = null;
+  let camera = null;
+  let casting = [];
 
   // The user's brightness, wall colour and surface.
   const refresh = () => {
@@ -1802,17 +1851,15 @@ export function buildRoom(preset, size, center) {
       });
       disposeSurface(previous);
     }
+    if (hooks) setShadows(roomOptions.shadows !== false);
   };
   refresh();
-  const handle = { refresh, preset };
+  const handle = { refresh, preset, shadowsChanged };
   liveRooms.add(handle);
   // The room's light only while the scene is drawn (scene.onBeforeRender,
   // put back in onAfterRender): the viewer's lights and environment keep
   // their values everywhere else - in the lights panel, a saved manifest, a
   // shared session.
-  let hooks = null;
-  let camera = null;
-  let casting = [];
 
   const apply = () => {
     const scene = core.scene;
@@ -1827,22 +1874,15 @@ export function buildRoom(preset, size, center) {
       if (held || !hooks || core.basicGrid !== group.parent || !group.parent.visible) return;
       const key = core.dirLight;
       const ambient = core.ambientLight;
-      const renderer = args[0] || core.renderer;
       held = {
         environment: scene.environment,
         environmentIntensity: scene.environmentIntensity,
         key: key ? [key, key.intensity] : null,
         ambient: ambient ? [ambient, ambient.intensity] : null,
-        shadows: null,
       };
-      // Shadows for this drawing only: the room's light casts, the viewer's
-      // key light (whose shadow is set up for the whole model) does not.
-      if (roomOptions.shadows && caster && renderer?.shadowMap) {
-        held.shadows = { renderer, enabled: renderer.shadowMap.enabled, key: key ? key.castShadow : null };
-        renderer.shadowMap.enabled = true;
-        caster.castShadow = true;
-        if (key) key.castShadow = false;
-      }
+      // The key light's shadow turned on meanwhile (a manifest, the lights
+      // panel): held as well.
+      if (shadowState) holdKeyShadow(shadowState.key);
       const brightness = roomOptions.brightness;
       if (environment) {
         scene.environment = environment;
@@ -1857,11 +1897,6 @@ export function buildRoom(preset, size, center) {
         scene.environmentIntensity = held.environmentIntensity;
         if (held.key) held.key[0].intensity = held.key[1];
         if (held.ambient) held.ambient[0].intensity = held.ambient[1];
-        if (held.shadows) {
-          held.shadows.renderer.shadowMap.enabled = held.shadows.enabled;
-          caster.castShadow = false;
-          if (held.key) held.key[0].castShadow = held.shadows.key;
-        }
         held = null;
       }
       after.apply(this, args);
@@ -1871,13 +1906,16 @@ export function buildRoom(preset, size, center) {
     hooks = { scene, before, after, onBeforeRender, onAfterRender };
 
     // The model casts its shadow (the loaders set this only for some
-    // formats); put back when the room goes.
+    // formats) and takes none: the lamps close above it would darken its
+    // roofs with their own shadow (and its acne). Put back when the room goes.
     casting = [];
     [core.mainObject].flat(2).forEach((root) => root?.traverse?.((child) => {
-      if (!child.isMesh || child.castShadow) return;
-      casting.push(child);
+      if (!child.isMesh || (child.castShadow && !child.receiveShadow)) return;
+      casting.push({ child, cast: child.castShadow, receive: child.receiveShadow });
       child.castShadow = true;
+      child.receiveShadow = false;
     }));
+    setShadows(roomOptions.shadows !== false);
 
     // The far wall stays inside the view; put back when the room goes
     // (unless changed meanwhile).
@@ -1896,7 +1934,11 @@ export function buildRoom(preset, size, center) {
 
   const dispose = () => {
     liveRooms.delete(handle);
-    casting.forEach((child) => { child.castShadow = false; });
+    setShadows(false);
+    casting.forEach(({ child, cast, receive }) => {
+      child.castShadow = cast;
+      child.receiveShadow = receive;
+    });
     casting = [];
     // The room's own materials back on, for ground.js to dispose with the
     // rest; the user's surface goes here.
@@ -1920,5 +1962,19 @@ export function buildRoom(preset, size, center) {
     camera = null;
   };
 
-  return { group, apply, dispose, meters };
+  return { group, apply, dispose, meters, shadowsChanged };
+}
+
+// A light's shadow as it was set, while a room holds the viewer's key
+// light's (buildRoom): for the lights panel and the manifest.
+export function heldCastShadow(light) {
+  const held = light?.userData?.roomHeldCastShadow;
+  return typeof held === "boolean" ? held : light?.castShadow === true;
+}
+
+// Sets a light's shadow; while a room holds it, the value it gets back.
+export function setHeldCastShadow(light, value) {
+  if (!light) return;
+  if (typeof light.userData?.roomHeldCastShadow === "boolean") light.userData.roomHeldCastShadow = value === true;
+  else light.castShadow = value === true;
 }

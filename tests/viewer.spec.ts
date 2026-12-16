@@ -743,20 +743,27 @@ test('ground rooms: an interior round the model, the viewer\'s lights left as th
   expect(await lights()).toEqual(before);
   await settings.locator('[data-room="reset"]').click();
   expect(await page.evaluate(() => window.Viewer.getRoomOptions())).toEqual({ brightness: 1, wallColor: null, surface: null, time: 'noon', shadows: true });
-  // A frame with the object's shadow leaves the renderer's shadows as they were.
+  // The object's shadow: the renderer's shadows on while the room is shown,
+  // the viewer's key light casting none meanwhile, yet saved as it was.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(await page.evaluate(() => window.viewer.renderer.shadowMap.enabled)).toBe(false);
+  expect(await page.evaluate(() => ({
+    enabled: window.viewer.renderer.shadowMap.enabled,
+    key: window.Viewer.dirLight.castShadow,
+    saved: window.Viewer.build3IFManifest().AIM3DViewer.lights?.find?.((light) => light.type === 'DirectionalLight')?.castShadow ?? null,
+  }))).toEqual({ enabled: true, key: false, saved: true });
 
   await panel.locator('.ground-panel-tile[data-ground="contact"]').click();
   await expect(settings).toBeHidden();
+  expect(await page.evaluate(() => [window.viewer.renderer.shadowMap.enabled, window.Viewer.dirLight.castShadow])).toEqual([false, true]);
   expect(await page.evaluate(() => Boolean(window.viewer.scene.getObjectByName('ground')?.getObjectByName('room-terrace')))).toBe(false);
   expect(await lights()).toEqual(before);
 });
 
 // The WebGPU renderer (on its WebGL 2 backend, the same nodes as on a
-// GPU): every room drawn without an error, the object's shadow off (its
-// lights rebuilt each frame broke the frame before).
-test('ground rooms with the WebGPU renderer: drawn without errors, no object shadow', async ({ page }) => {
+// GPU): every room drawn with the object's shadow and without an error
+// (a shadow turned on and off each frame rebuilt the lights' nodes while
+// the frame before still used them).
+test('ground rooms with the WebGPU renderer: drawn with the object\'s shadow, without errors', async ({ page }) => {
   test.setTimeout(120_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -771,7 +778,14 @@ test('ground rooms with the WebGPU renderer: drawn without errors, no object sha
   }
   await page.waitForTimeout(500);
   expect(errors).toEqual([]);
-  await expect(panel.locator('[data-room="shadows"]')).toBeDisabled();
+  await expect(panel.locator('[data-room="shadows"]')).toBeChecked();
+  expect(await page.evaluate(() => window.viewer.renderer.shadowMap.enabled)).toBe(true);
+  // Off and on again, then back to a surface: no error, the renderer as it was.
+  await panel.locator('[data-room="shadows"]').uncheck();
+  await panel.locator('[data-room="shadows"]').check();
+  await panel.locator('.ground-panel-tile[data-ground="contact"]').click();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(errors).toEqual([]);
   expect(await page.evaluate(() => window.viewer.renderer.shadowMap.enabled)).toBe(false);
 });
 

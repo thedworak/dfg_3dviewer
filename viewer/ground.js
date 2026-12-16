@@ -744,6 +744,13 @@ export function updateGround(force = false) {
   const animating = Boolean(window.Viewer?.mixer?._actions?.some?.((action) => action.isRunning()));
   const signature = modelSignature();
   const changed = signature !== state.signature;
+  // A room's shadow maps follow the model: drawn again when it moves or
+  // plays, and once a second for what the signature misses (a streamed
+  // model's detail coming in).
+  if (state.room && (force || changed || animating || now - (state.roomShadowsAt || 0) > 1000)) {
+    state.roomShadowsAt = now;
+    state.room.shadowsChanged?.();
+  }
   if (!force && !changed && !(animating && now - state.lastCapture > 50)) return;
   state.signature = signature;
   state.lastCapture = now;

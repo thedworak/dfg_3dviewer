@@ -1,8 +1,9 @@
 import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { makePanelWindow } from "./panel-window.js";
+import { fillRange, filledRange } from "./range-fill.js";
 import { attachToolPanelChrome, refreshToolPanelChrome } from "./tool-panel-chrome.js";
-import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, ROOM_SURFACES, ROOM_TIMES, isRoomPreset, roomHasTime, roomShadowsSupported } from "../rooms.js";
+import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, ROOM_SURFACES, ROOM_TIMES, isRoomPreset, roomHasTime } from "../rooms.js";
 import { SURFACE_PRESETS } from "../ground.js";
 
 // What the model stands on (ground.js), picked in a window of tiles: Look ->
@@ -174,6 +175,7 @@ export function attachGroundPanel(Viewer) {
       `;
       sections.after(settings);
       const brightness = settings.querySelector('[data-room="brightness"]');
+      filledRange(brightness);
       this.bindEventListener(brightness, "input", () => this.setRoomOptions({ brightness: Number(brightness.value) }));
       const wall = settings.querySelector('[data-room="wallColor"]');
       this.bindEventListener(wall, "input", () => this.setRoomOptions({ wallColor: wall.value }));
@@ -218,7 +220,7 @@ export function attachGroundPanel(Viewer) {
         roomSettings: t("gui.groundRoom.settings", "Room settings"),
         brightness: t("gui.groundRoom.brightness", "Brightness"),
         wallColor: t("gui.groundRoom.wallColor", "Wall colour"),
-        surface: t("gui.groundRoom.surface", "Stands on"),
+        surface: t("gui.groundRoom.surface", "Base"),
         time: t("gui.groundRoom.time", "Time of day"),
         shadows: t("gui.groundRoom.shadows", "Object's shadow"),
       };
@@ -264,7 +266,7 @@ export function attachGroundPanel(Viewer) {
       const settings = panel.querySelector(".ground-panel-room");
       settings.hidden = !isRoomPreset(current);
       const options = this.getRoomOptions?.() || DEFAULT_ROOM_OPTIONS;
-      settings.querySelector('[data-room="brightness"]').value = String(options.brightness);
+      fillRange(Object.assign(settings.querySelector('[data-room="brightness"]'), { value: String(options.brightness) }));
       settings.querySelector('[data-room="brightnessValue"]').textContent = `${Math.round(options.brightness * 100)}%`;
       settings.querySelector('[data-room="wallColor"]').value = options.wallColor || "#ffffff";
       settings.querySelectorAll("[data-wall]").forEach((swatch) => {
@@ -282,12 +284,7 @@ export function attachGroundPanel(Viewer) {
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-checked", active ? "true" : "false");
       });
-      // Not drawn by the WebGPU renderer: the switch off and greyed.
-      const shadows = settings.querySelector('[data-room="shadows"]');
-      const supported = roomShadowsSupported();
-      shadows.disabled = !supported;
-      shadows.checked = supported && options.shadows !== false;
-      shadows.title = supported ? "" : t("gui.groundRoom.shadowsWebgpu", "Not with the WebGPU renderer");
+settings.querySelector('[data-room="shadows"]').checked = options.shadows !== false;
     },
   });
 }

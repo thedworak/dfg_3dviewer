@@ -17,7 +17,7 @@ import { unitNameToMeters } from "./model-units.js";
 import { DEFAULT_UP_AXIS, getUpAxis, normalizeUpAxis } from "../up-axis.js";
 import { applyRenderingSettings, getRenderingSettings } from "../rendering.js";
 import { getGroundPreset, normalizeGroundPreset, setGroundPreset } from "../ground.js";
-import { changedRoomOptions, getRoomOptions, isRoomPreset, normalizeRoomOptions } from "../rooms.js";
+import { changedRoomOptions, getRoomOptions, heldCastShadow, isRoomPreset, normalizeRoomOptions, setHeldCastShadow } from "../rooms.js";
 import { sceneBackgroundUnderEnvironment } from "../loaders.js";
 import { DIM_FACTOR as RAKING_DIM_FACTOR } from "./raking-light.js";
 import {
@@ -1757,7 +1757,7 @@ export function attachAnnotations(Viewer) {
               ...(light.visible === false ? { visible: false } : {}),
 
               ...(light.isDirectionalLight || light.isPointLight || light.isSpotLight
-                ? { castShadow: light.castShadow === true }
+                ? { castShadow: heldCastShadow(light) }
                 : {}),
 
               ...(light.isHemisphereLight
@@ -2338,7 +2338,7 @@ export function attachAnnotations(Viewer) {
         }
         target.visible = data.visible !== false;
         // Left out (older manifests): the light keeps its own.
-        if (typeof data.castShadow === "boolean" && "castShadow" in target) target.castShadow = data.castShadow;
+        if (typeof data.castShadow === "boolean" && "castShadow" in target) setHeldCastShadow(target, data.castShadow);
         // The name the editor's list shows (scene-lights.js).
         const name = typeof data.name === "string" ? data.name.trim() : "";
         if (name) target.userData.label = name;
