@@ -726,6 +726,19 @@ test('ground rooms: an interior round the model, the viewer\'s lights left as th
     });
     return [...kinds];
   })).toEqual(['marble']);
+  // Every room keeps the surface when it is built with one chosen (the
+  // vitrine's cabinet has a material a face; the studio's sweep is a wall,
+  // not a surface).
+  for (const preset of ['livingroom', 'evening', 'gallery', 'vitrine', 'shelf', 'desk', 'terrace']) {
+    await panel.locator(`.ground-panel-tile[data-ground="${preset}"]`).click();
+    expect(await page.evaluate((name) => {
+      const kinds = new Set();
+      window.viewer.scene.getObjectByName(name)?.traverse((object) => {
+        [object.material].flat().forEach((material) => { if (material?.userData?.roomSurface) kinds.add(material.userData.roomSurface); });
+      });
+      return [...kinds];
+    }, `room-${preset}`), preset).toEqual(['marble']);
+  }
   // The terrace's time of day builds the room again; the shadow off.
   await expect(settings.locator('[data-row="time"]')).toBeVisible();
   await settings.locator('[data-time="dusk"]').click();

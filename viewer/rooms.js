@@ -1842,12 +1842,14 @@ export function buildRoom(preset, size, center) {
     if (kind !== surface.kind) {
       const previous = surface.material;
       surface = { kind, material: kind ? SURFACE_MATERIALS[kind]() : null };
+      // On the material itself: a box with a material a face (the vitrine's
+      // cabinet) has an array, without userData.
+      if (surface.material) surface.material.userData.roomSurface = kind;
       supports.forEach(({ mesh, own }) => {
         if (!surface.material) mesh.material = own;
         // A box with a material a face: its top (+y) only.
         else if (Array.isArray(own)) mesh.material = own.map((material, index) => (index === 2 ? surface.material : material));
         else mesh.material = surface.material;
-        if (surface.material) mesh.material.userData.roomSurface = kind;
       });
       disposeSurface(previous);
     }
