@@ -63,7 +63,16 @@ setting() {
         return
     fi
     if [ -f .env ]; then
-        value="$(grep -E "^${key}=" .env | tail -n 1 | cut -d= -f2-)" || true
+        value="$(grep -E "^[[:space:]]*${key}[[:space:]]*=" .env | tail -n 1 | cut -d= -f2-)" || true
+        # As compose reads it: no carriage return (a file saved on Windows),
+        # no spaces round the value; unquoted, a " #" starts a comment.
+        value="${value//$'\r'/}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        case "$value" in
+            \"*|\'*) ;;
+            *) value="${value%%[[:space:]]#*}" ;;
+        esac
+        value="${value%"${value##*[![:space:]]}"}"
         if [ -n "$value" ]; then
             value="${value%\"}"; value="${value#\"}"
             value="${value%\'}"; value="${value#\'}"
