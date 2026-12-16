@@ -753,6 +753,28 @@ test('ground rooms: an interior round the model, the viewer\'s lights left as th
   expect(await lights()).toEqual(before);
 });
 
+// The WebGPU renderer (on its WebGL 2 backend, the same nodes as on a
+// GPU): every room drawn without an error, the object's shadow off (its
+// lights rebuilt each frame broke the frame before).
+test('ground rooms with the WebGPU renderer: drawn without errors, no object shadow', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await openViewer(page, defaultModel, 'renderer=webgpu&webgpuBackend=webgl2');
+  await waitForModel(page, 60_000);
+  expect(await page.evaluate(() => window.viewer.rendererBackend)).toBe('webgpu');
+  await page.evaluate(() => window.Viewer.toggleGroundPanel());
+  const panel = page.locator('#groundPanel');
+  for (const room of ['studio', 'livingroom', 'evening', 'gallery', 'vitrine', 'shelf', 'desk', 'terrace']) {
+    await panel.locator(`.ground-panel-tile[data-ground="${room}"]`).click();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await page.waitForTimeout(500);
+  expect(errors).toEqual([]);
+  await expect(panel.locator('[data-room="shadows"]')).toBeDisabled();
+  expect(await page.evaluate(() => window.viewer.renderer.shadowMap.enabled)).toBe(false);
+});
+
 // The environment map behind the model: the preset's picture, blurred as
 // asked, in the manifest; the background colour back once switched off.
 test('environment map as the background: shown, blurred, written to the manifest, then the colour back', async ({ page }) => {

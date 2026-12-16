@@ -2,7 +2,7 @@ import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { makePanelWindow } from "./panel-window.js";
 import { attachToolPanelChrome, refreshToolPanelChrome } from "./tool-panel-chrome.js";
-import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, ROOM_SURFACES, ROOM_TIMES, isRoomPreset, roomHasTime } from "../rooms.js";
+import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, ROOM_SURFACES, ROOM_TIMES, isRoomPreset, roomHasTime, roomShadowsSupported } from "../rooms.js";
 import { SURFACE_PRESETS } from "../ground.js";
 
 // What the model stands on (ground.js), picked in a window of tiles: Look ->
@@ -282,7 +282,12 @@ export function attachGroundPanel(Viewer) {
         button.classList.toggle("is-active", active);
         button.setAttribute("aria-checked", active ? "true" : "false");
       });
-      settings.querySelector('[data-room="shadows"]').checked = options.shadows !== false;
+      // Not drawn by the WebGPU renderer: the switch off and greyed.
+      const shadows = settings.querySelector('[data-room="shadows"]');
+      const supported = roomShadowsSupported();
+      shadows.disabled = !supported;
+      shadows.checked = supported && options.shadows !== false;
+      shadows.title = supported ? "" : t("gui.groundRoom.shadowsWebgpu", "Not with the WebGPU renderer");
     },
   });
 }

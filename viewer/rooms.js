@@ -113,6 +113,11 @@ const SUPPORT_ORDER = -1001;
 
 const isWebGPU = () => core.rendererBackend === "webgpu";
 
+// The object's shadow on the room (roomOptions.shadows): WebGL only.
+export function roomShadowsSupported() {
+  return !isWebGPU();
+}
+
 // --- Helpers ----------------------------------------------------------------
 
 function seeded(seed) {
@@ -1753,8 +1758,12 @@ export function buildRoom(preset, size, center) {
   // first that can cast one), cast by the model only, so the room's lamp
   // housings and walls never block their own light. In metres round the
   // object, in scene units for the shadow camera.
-  const caster = lights.find((light) => light.userData.roomShadow)
-    || lights.find((light) => light.isDirectionalLight || light.isSpotLight || light.isPointLight);
+  // Not with the WebGPU renderer: its lights are nodes built from the
+  // lights' state, and a shadow turned on and off each frame rebuilds them
+  // while the frame before still uses their buffers.
+  const caster = roomShadowsSupported()
+    ? lights.find((light) => light.userData.roomShadow) || lights.find((light) => light.isDirectionalLight || light.isSpotLight || light.isPointLight)
+    : null;
   if (caster) {
     const shadow = caster.shadow;
     shadow.mapSize.set(2048, 2048);
