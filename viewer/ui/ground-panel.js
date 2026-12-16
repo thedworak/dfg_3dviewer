@@ -2,7 +2,7 @@ import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { makePanelWindow } from "./panel-window.js";
 import { attachToolPanelChrome, refreshToolPanelChrome } from "./tool-panel-chrome.js";
-import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, isRoomPreset } from "../rooms.js";
+import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, ROOM_SURFACES, ROOM_TIMES, isRoomPreset, roomHasTime } from "../rooms.js";
 import { SURFACE_PRESETS } from "../ground.js";
 
 // What the model stands on (ground.js), picked in a window of tiles: Look ->
@@ -28,6 +28,18 @@ const GROUND_LABELS = {
 
 // The rooms' own wall colours, offered next to the picker.
 const WALL_SWATCHES = ["#f2f1ee", "#ebe4d8", "#cfd6c6", "#b7c3c8", "#34404d", "#5b5246", "#7a2f2a", "#1f1f22"];
+
+// What the object stands on: a swatch each (its look), the room's own first.
+const SURFACE_SWATCHES = {
+  oak: "linear-gradient(90deg, #c49a68, #b0855a 40%, #c9a172)",
+  walnut: "linear-gradient(90deg, #5b3a26, #4a2f1f 40%, #664330)",
+  marble: "linear-gradient(135deg, #eeece8 45%, #9a9792 50%, #eeece8 55%)",
+  linen: "repeating-linear-gradient(90deg, #d9d1c0 0 2px, #cdc4b2 2px 3px)",
+  concrete: "radial-gradient(circle at 30% 30%, #aaa7a2, #8f8c87)",
+  black: "#1c1c1e",
+};
+const SURFACE_LABELS = { own: "Room's own", oak: "Oak", walnut: "Walnut", marble: "Marble", linen: "Linen", concrete: "Concrete", black: "Black lacquer" };
+const TIME_LABELS = { morning: "Morning", noon: "Noon", dusk: "Dusk" };
 
 const SECTIONS = [
   { key: "surfaces", presets: SURFACE_PRESETS, label: "Surface" },
@@ -141,6 +153,23 @@ export function attachGroundPanel(Viewer) {
             <input type="color" data-room="wallColor">
           </div>
         </div>
+        <div class="ground-panel-row" data-row="surface">
+          <span data-text="surface"></span>
+          <div class="ground-panel-swatches">
+            <button type="button" class="ground-panel-swatch ground-panel-swatch--own" data-surface="">A</button>
+            ${ROOM_SURFACES.map((kind) => `<button type="button" class="ground-panel-swatch" data-surface="${kind}" style="background:${SURFACE_SWATCHES[kind]}"></button>`).join("")}
+          </div>
+        </div>
+        <div class="ground-panel-row" data-row="time">
+          <span data-text="time"></span>
+          <div class="ground-panel-segments" role="radiogroup">
+            ${ROOM_TIMES.map((time) => `<button type="button" class="ground-panel-segment" role="radio" data-time="${time}"></button>`).join("")}
+          </div>
+        </div>
+        <label class="ground-panel-row">
+          <span data-text="shadows"></span>
+          <input type="checkbox" data-room="shadows">
+        </label>
         <button type="button" class="ground-panel-reset" data-room="reset"></button>
       `;
       sections.after(settings);
@@ -148,9 +177,17 @@ export function attachGroundPanel(Viewer) {
       this.bindEventListener(brightness, "input", () => this.setRoomOptions({ brightness: Number(brightness.value) }));
       const wall = settings.querySelector('[data-room="wallColor"]');
       this.bindEventListener(wall, "input", () => this.setRoomOptions({ wallColor: wall.value }));
-      settings.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+      settings.querySelectorAll("[data-wall]").forEach((swatch) => {
         this.bindEventListener(swatch, "click", () => this.setRoomOptions({ wallColor: swatch.dataset.wall }));
       });
+      settings.querySelectorAll("[data-surface]").forEach((swatch) => {
+        this.bindEventListener(swatch, "click", () => this.setRoomOptions({ surface: swatch.dataset.surface || null }));
+      });
+      settings.querySelectorAll("[data-time]").forEach((button) => {
+        this.bindEventListener(button, "click", () => this.setRoomOptions({ time: button.dataset.time }));
+      });
+      const shadows = settings.querySelector('[data-room="shadows"]');
+      this.bindEventListener(shadows, "change", () => this.setRoomOptions({ shadows: shadows.checked }));
       this.bindEventListener(settings.querySelector('[data-room="reset"]'), "click", () => this.setRoomOptions({ ...DEFAULT_ROOM_OPTIONS }));
       core.container.appendChild(panel);
       this.groundPanel = panel;
@@ -181,15 +218,26 @@ export function attachGroundPanel(Viewer) {
         roomSettings: t("gui.groundRoom.settings", "Room settings"),
         brightness: t("gui.groundRoom.brightness", "Brightness"),
         wallColor: t("gui.groundRoom.wallColor", "Wall colour"),
+        surface: t("gui.groundRoom.surface", "Stands on"),
+        time: t("gui.groundRoom.time", "Time of day"),
+        shadows: t("gui.groundRoom.shadows", "Object's shadow"),
       };
       panel.querySelectorAll(".ground-panel-room [data-text]").forEach((element) => {
         element.textContent = labels[element.dataset.text];
       });
       panel.querySelector('[data-room="brightness"]').setAttribute("aria-label", labels.brightness);
       panel.querySelector('[data-room="wallColor"]').setAttribute("aria-label", labels.wallColor);
-      panel.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+      panel.querySelectorAll("[data-wall]").forEach((swatch) => {
         swatch.title = `${labels.wallColor}: ${swatch.dataset.wall}`;
         swatch.setAttribute("aria-label", swatch.title);
+      });
+      panel.querySelectorAll("[data-surface]").forEach((swatch) => {
+        const kind = swatch.dataset.surface || "own";
+        swatch.title = `${labels.surface}: ${t(`gui.groundRoom.surfaces.${kind}`, SURFACE_LABELS[kind])}`;
+        swatch.setAttribute("aria-label", swatch.title);
+      });
+      panel.querySelectorAll("[data-time]").forEach((button) => {
+        button.textContent = t(`gui.groundRoom.times.${button.dataset.time}`, TIME_LABELS[button.dataset.time]);
       });
       panel.querySelector('[data-room="reset"]').textContent = t("gui.groundRoom.reset", "Room's own light and colours");
       const close = panel.querySelector('[data-action="close"]');
@@ -219,9 +267,22 @@ export function attachGroundPanel(Viewer) {
       settings.querySelector('[data-room="brightness"]').value = String(options.brightness);
       settings.querySelector('[data-room="brightnessValue"]').textContent = `${Math.round(options.brightness * 100)}%`;
       settings.querySelector('[data-room="wallColor"]').value = options.wallColor || "#ffffff";
-      settings.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+      settings.querySelectorAll("[data-wall]").forEach((swatch) => {
         swatch.classList.toggle("is-active", swatch.dataset.wall === options.wallColor);
       });
+      settings.querySelectorAll("[data-surface]").forEach((swatch) => {
+        swatch.classList.toggle("is-active", (swatch.dataset.surface || null) === (options.surface || null));
+      });
+      // The studio's object stands on its sweep (the wall colour); the time
+      // of day, where the room has one.
+      settings.querySelector('[data-row="surface"]').hidden = current === "studio";
+      settings.querySelector('[data-row="time"]').hidden = !roomHasTime(current);
+      settings.querySelectorAll("[data-time]").forEach((button) => {
+        const active = button.dataset.time === options.time;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-checked", active ? "true" : "false");
+      });
+      settings.querySelector('[data-room="shadows"]').checked = options.shadows !== false;
     },
   });
 }

@@ -15,7 +15,9 @@ import { core } from "./core.js";
 //   desk        a study: desk with an architect's lamp, laptop, books
 //   terrace     outdoors: a table on a wooden deck by a house, sky, trees
 // The room's brightness and its wall colour (the backdrop in the studio,
-// the facade on the terrace) are the user's: setRoomOptions().
+// the facade on the terrace), the material of what the object stands on,
+// the terrace's time of day and the object's shadow are the user's:
+// setRoomOptions().
 // Built in metres at the model's real size (editor/model-units.js; a model
 // of unknown unit too big for a room is taken in cm or mm, as the
 // surroundings do), with the object standing on the table, plinth or
@@ -82,11 +84,28 @@ const LOOKS = {
     ambient: 0.7,
     environment: 1,
     background: "linear-gradient(#7fb0e0, #dfeaf1)",
+    // The time of day (roomOptions.time), over the above (noon).
+    times: {
+      morning: { key: 0.3, ambient: 0.6, environment: 0.85, background: "linear-gradient(#8db3dc, #f3e1cb)" },
+      dusk: { key: 0.12, ambient: 0.35, environment: 0.5, background: "linear-gradient(#27345f, #d9875a)" },
+    },
   },
 };
 
+export const ROOM_TIMES = ["morning", "noon", "dusk"];
+
+// The rooms whose light changes with the time of day.
+export function roomHasTime(preset) {
+  return Boolean(LOOKS[preset]?.times);
+}
+
+function lookOf(preset) {
+  const look = LOOKS[preset];
+  return { ...look, ...(look?.times?.[roomOptions.time] || {}) };
+}
+
 export function roomBackground(preset) {
-  return LOOKS[preset]?.background || null;
+  return lookOf(preset)?.background || null;
 }
 
 // Drawn before the contact shadow, which lies on it (ground.js).
@@ -302,6 +321,57 @@ function foldsTexture(base) {
   }, false);
 }
 
+// Veined stone, for a marble top or plinth.
+function marbleTexture(base, vein, seed) {
+  return canvasTexture(1024, 1024, (g, w, h) => {
+    const random = seeded(seed);
+    g.fillStyle = base;
+    g.fillRect(0, 0, w, h);
+    for (let index = 0; index < 18; index += 1) {
+      const x = random() * w;
+      const y = random() * h;
+      const r = 60 + random() * 200;
+      const gradient = g.createRadialGradient(x, y, 0, x, y, r);
+      gradient.addColorStop(0, `rgba(${random() > 0.5 ? "255,255,255" : "120,120,120"},0.06)`);
+      gradient.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = gradient;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    g.strokeStyle = vein;
+    for (let index = 0; index < 22; index += 1) {
+      let x = random() * w;
+      let y = random() * h;
+      let angle = random() * Math.PI * 2;
+      g.globalAlpha = 0.3 + random() * 0.45;
+      g.lineWidth = 1 + random() * 3;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let step = 0; step < 40; step += 1) {
+        angle += (random() - 0.5) * 0.7;
+        x += Math.cos(angle) * 14;
+        y += Math.sin(angle) * 14;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  });
+}
+
+// Woven cloth: fine threads both ways.
+function linenTexture(base, seed) {
+  return canvasTexture(512, 512, (g, w, h) => {
+    const random = seeded(seed);
+    g.fillStyle = base;
+    g.fillRect(0, 0, w, h);
+    for (let line = 0; line < w; line += 3) {
+      g.fillStyle = `rgba(${random() > 0.5 ? "255,255,255" : "0,0,0"},${0.03 + random() * 0.05})`;
+      g.fillRect(line, 0, 1.5, h);
+      g.fillRect(0, line, w, 1.5);
+    }
+  });
+}
+
 function standard(color, parameters = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...parameters });
 }
@@ -319,6 +389,18 @@ function wallMaterial(color, seed, strength = 0.03, parameters = {}) {
   material.userData.roomWallColor = new THREE.Color(color).getHexString();
   return material;
 }
+
+// What the object stands on (the table's top, the plinth, the shelf),
+// by the user's choice; null: each room's own.
+export const ROOM_SURFACES = ["oak", "walnut", "marble", "linen", "concrete", "black"];
+const SURFACE_MATERIALS = {
+  oak: () => standard(0xffffff, { map: woodTexture("#c49a68", 111, 9), roughness: 0.55 }),
+  walnut: () => standard(0xffffff, { map: woodTexture("#5b3a26", 112, 9), roughness: 0.4 }),
+  marble: () => standard(0xffffff, { map: marbleTexture("#e8e5df", "#6f6a64", 113), roughness: 0.18 }),
+  linen: () => standard(0xffffff, { map: linenTexture("#d9d1c0", 114), roughness: 1 }),
+  concrete: () => standard(0xffffff, { map: speckleTexture("#9d9a95", 115, 0.06, 40), roughness: 0.9 }),
+  black: () => standard(0x1c1c1e, { roughness: 0.3 }),
+};
 
 function tiled(geometry, u, v) {
   const uv = geometry.attributes.uv;
@@ -706,6 +788,7 @@ function buildStudio(room, object) {
     light.target.position.copy(target);
     lights.push(light);
   });
+  lights[0].userData.roomShadow = true;
   return { lights, bounds };
 }
 
@@ -771,6 +854,7 @@ function buildLivingRoom(room, object) {
   const sun = new THREE.DirectionalLight(0xfff3e2, 1.3);
   sun.position.set(opening.x, opening.bottom + opening.height * 1.6, back - 1.5);
   sun.target.position.set(0, 0, 0);
+  sun.userData.roomShadow = true;
   const fill = new THREE.HemisphereLight(0xf4f1ea, 0x8a6a4a, 0.35);
   return { lights: [sun, fill], bounds };
 }
@@ -816,16 +900,18 @@ function buildEvening(room, object) {
   addPicture(room, { x: bounds.x1 - 0.002, y: floor + 1.85, z: back + 1.6, turn: -Math.PI / 2, width: 0.8, height: 0.6, texture: artTexture(29, ["#2b2a33", "#c48a3f", "#7e3b2f", "#3e5a6b", "#d9c7a7"]) });
   addPlant(room, { x: bounds.x0 + width * 0.72, floor, z: back + 0.35, height: 1.0, seed: 31 });
 
-  [[lampAt, 3.2], [tableLampAt, 1.4]].forEach(([at, intensity]) => {
+  [[lampAt, 3.2], [tableLampAt, 1.4]].forEach(([at, intensity], index) => {
     const light = new THREE.PointLight(0xffa457, intensity, 0, 2);
     light.position.copy(at);
+    // The floor lamp at the side casts the object's shadow across the table.
+    if (index === 0) light.userData.roomShadow = true;
     lights.push(light);
   });
   // A warm pool over the table, from a pendant well above the object.
   const ceiling = height - support;
   const hang = Math.min(ceiling - 0.3, Math.max(1.3, object.y + 0.7));
   if (support > 0 && hang > object.y + 0.4) {
-    const pendant = new THREE.SpotLight(0xffc27a, 2.2, 0, 0.75, 0.8, 2);
+    const pendant = new THREE.SpotLight(0xffc27a, 4, 0, 0.75, 0.8, 2);
     pendant.position.set(0, hang, 0.05);
     pendant.target.position.set(0, 0, 0);
     lights.push(pendant);
@@ -874,7 +960,8 @@ function buildGallery(room, object) {
   const trackZ = Math.min(1.4, depth * 0.3);
   block(room, width * 0.7, 0.035, 0.05, steel, 0, ceiling - 0.035, trackZ);
   const target = new THREE.Vector3(0, object.y * 0.5, 0);
-  const spot = new THREE.Vector3(0.25, ceiling - 0.12, trackZ);
+  // From the left, so the object's shadow falls across the plinth.
+  const spot = new THREE.Vector3(-Math.min(0.9, width * 0.15), ceiling - 0.12, trackZ);
   const heads = [spot, new THREE.Vector3(-width * 0.25, ceiling - 0.12, trackZ), new THREE.Vector3(width * 0.25, ceiling - 0.12, trackZ)];
   const aims = [target, new THREE.Vector3(bounds.x0 + width * 0.25, floor + 1.9, back), new THREE.Vector3(bounds.x0 + width * 0.7, floor + 1.75, back)];
   const lights = [];
@@ -889,6 +976,7 @@ function buildGallery(room, object) {
     const light = new THREE.SpotLight(0xfff1dc, index === 0 ? 16 : 5, 0, spread, 0.55, 2);
     light.position.copy(head);
     light.target.position.copy(aims[index]);
+    if (index === 0) light.userData.roomShadow = true;
     lights.push(light);
   });
   return { lights, bounds };
@@ -993,22 +1081,28 @@ function glassMaterial() {
 }
 
 // A sky round the whole scene, inside a sphere: gradient and clouds.
-function skyDome(parent, radius) {
+// The sky round the terrace, by the time of day: [height, colour] stops
+// from the zenith (0) down to the ground (1), the horizon at 0.5; clouds
+// in `clouds`.
+const SKIES = {
+  morning: { stops: [[0, "#5d8fcb"], [0.4, "#a9c6e4"], [0.49, "#f6dcc0"], [0.5, "#f2e6d4"], [0.52, "#93a072"], [1, "#56643a"]], clouds: "255,236,214" },
+  noon: { stops: [[0, "#4f86c6"], [0.42, "#9cc3e8"], [0.5, "#e6eef2"], [0.52, "#9aa77a"], [1, "#5d6b3f"]], clouds: "255,255,255" },
+  dusk: { stops: [[0, "#141c3d"], [0.3, "#3a3f6e"], [0.44, "#a8607a"], [0.49, "#f0915a"], [0.5, "#f6b26b"], [0.52, "#3b3f2c"], [1, "#22261a"]], clouds: "214,128,118" },
+};
+
+function skyDome(parent, radius, time = "noon") {
+  const sky = SKIES[time] || SKIES.noon;
   const texture = canvasTexture(1024, 512, (g, w, h) => {
     const random = seeded(71);
-    const sky = g.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, "#4f86c6");
-    sky.addColorStop(0.42, "#9cc3e8");
-    sky.addColorStop(0.5, "#e6eef2");
-    sky.addColorStop(0.52, "#9aa77a");
-    sky.addColorStop(1, "#5d6b3f");
-    g.fillStyle = sky;
+    const gradient = g.createLinearGradient(0, 0, 0, h);
+    sky.stops.forEach(([stop, color]) => gradient.addColorStop(stop, color));
+    g.fillStyle = gradient;
     g.fillRect(0, 0, w, h);
     for (let index = 0; index < 40; index += 1) {
       const x = random() * w;
       const y = h * (0.12 + random() * 0.3);
       const r = 14 + random() * 36;
-      g.fillStyle = `rgba(255,255,255,${0.35 + random() * 0.4})`;
+      g.fillStyle = `rgba(${sky.clouds},${(0.35 + random() * 0.4) * (time === "dusk" ? 0.6 : 1)})`;
       for (let puff = 0; puff < 5; puff += 1) {
         g.beginPath();
         g.ellipse(x + puff * r * 0.7, y + (random() - 0.5) * r * 0.4, r, r * 0.55, 0, 0, Math.PI * 2);
@@ -1090,8 +1184,9 @@ function buildVitrine(room, object) {
 
   // A ceiling spot on the case, faint.
   const spot = new THREE.SpotLight(0xfff1dc, 7, 0, 0.35, 0.6, 2);
-  spot.position.set(0.4, floor + height - 0.1, 1.4);
+  spot.position.set(-1.1, floor + height - 0.1, 1.4);
   spot.target.position.set(0, caseHeight * 0.5, 0);
+  spot.userData.roomShadow = true;
   lights.push(spot);
   return { lights, bounds };
 }
@@ -1175,6 +1270,7 @@ function buildShelf(room, object) {
   const sun = new THREE.DirectionalLight(0xfff4e6, 1.1);
   sun.position.set(bounds.x0 - 1.5, floor + 2.6, back + depth * 0.45);
   sun.target.position.set(0, 0, 0);
+  sun.userData.roomShadow = true;
   lights.push(sun);
   if (fits) {
     const strip = new THREE.PointLight(0xffd9a8, 1.2 * Math.max(0.3, object.y + 0.12) ** 2, 0, 2);
@@ -1222,6 +1318,7 @@ function buildDesk(room, object) {
     const lamp = new THREE.SpotLight(0xffc98a, 3.2 * head.distanceTo(target) ** 2, 0, 0.7, 0.6, 2);
     lamp.position.copy(head);
     lamp.target.position.copy(target);
+    lamp.userData.roomShadow = true;
     lights.push(lamp);
     // A closed laptop, books, a mug, a notebook.
     const laptopX = right - 0.32;
@@ -1261,7 +1358,15 @@ function buildDesk(room, object) {
   return { lights, bounds };
 }
 
+// The terrace's sun and sky light by the time of day.
+const TERRACE_LIGHT = {
+  morning: { sun: [0xffdcb0, 1.7, [7, 3.6, 5]], sky: [0xcfdcec, 0x6f7a4a, 0.6] },
+  noon: { sun: [0xfff0d8, 2.0, [-6, 9, 6]], sky: [0xbfd8f2, 0x6f7a4a, 0.7] },
+  dusk: { sun: [0xff8a4a, 1.3, [-9, 1.6, 3]], sky: [0x5a6496, 0x2e2a22, 0.4] },
+};
+
 function buildTerrace(room, object) {
+  const time = TERRACE_LIGHT[roomOptions.time] ? roomOptions.time : "noon";
   const support = object.largest <= 0.6 ? 0.74 : object.largest <= 1.2 ? 0.45 : 0;
   const floor = -support;
   const deckWidth = Math.max(6, object.footprint * 6);
@@ -1277,7 +1382,7 @@ function buildTerrace(room, object) {
   const radius = Math.max(60, object.footprint * 40);
   const grass = part(room, new THREE.CircleGeometry(radius, 64).rotateX(-Math.PI / 2), standard(0xffffff, { map: speckleTexture("#6f8a45", 103, 0.08, 40), roughness: 1 }), 0, floor - 0.18, 0);
   grass.material.map.repeat.set(radius / 2, radius / 2);
-  skyDome(room, radius * 1.05);
+  skyDome(room, radius * 1.05, time);
   // Trees round the garden.
   const trunk = standard(0x5b4632);
   const crowns = [standard(0x3f6a33, { flatShading: true }), standard(0x4f7a3a, { flatShading: true }), standard(0x557f3c, { flatShading: true })];
@@ -1295,7 +1400,8 @@ function buildTerrace(room, object) {
   const facadeHeight = 3.4;
   const facade = part(room, tiled(new THREE.PlaneGeometry(deckWidth + 2, facadeHeight + 0.18), (deckWidth + 2) / 1.2, facadeHeight / 1.2), wallMaterial("#e8dcc8", 104, 0.03), 0, floor - 0.18 + (facadeHeight + 0.18) / 2, back);
   facade.receiveShadow = true;
-  const darkGlass = standard(0x2a3542, { roughness: 0.08, metalness: 0.4 });
+  // At dusk the house's lights are on.
+  const darkGlass = time === "dusk" ? glowing(0xf0b46a) : standard(0x2a3542, { roughness: 0.08, metalness: 0.4 });
   const frame = standard(0x3b3b3b, { roughness: 0.5 });
   [[-deckWidth * 0.22, 0.9, 1.0, 2.2], [deckWidth * 0.25, 1.4, 1.3, 1.2]].forEach(([x, w, bottomOffset, h]) => {
     const bottom = floor + (bottomOffset === 1.0 ? 0 : 0.9);
@@ -1326,10 +1432,12 @@ function buildTerrace(room, object) {
   addPlant(room, { x: deckWidth / 2 - 0.5, floor, z: back + 0.45, height: 1.0, seed: 107 });
   addSofa(room, { x: deckWidth * 0.02, floor, z: back + 0.5, turn: 0, length: 1.7, fabric: standard(0xd9d2c3, { roughness: 1 }), feet: standard(0x2a1d14) });
 
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.0);
-  sun.position.set(-6, 9, 6);
+  const { sun: [sunColor, sunIntensity, sunAt], sky: [skyColor, groundColor, skyIntensity] } = TERRACE_LIGHT[time];
+  const sun = new THREE.DirectionalLight(sunColor, sunIntensity);
+  sun.position.set(...sunAt);
   sun.target.position.set(0, 0, 0);
-  const sky = new THREE.HemisphereLight(0xbfd8f2, 0x6f7a4a, 0.7);
+  sun.userData.roomShadow = true;
+  const sky = new THREE.HemisphereLight(skyColor, groundColor, skyIntensity);
   const bounds = { x0: -radius, x1: radius, z0: -radius, z1: radius, y0: floor - 0.2, y1: radius };
   return { lights: [sun, sky], bounds };
 }
@@ -1430,14 +1538,33 @@ const ENVIRONMENTS = {
     panels: [
       { size: [1.5, 1.5], at: [-12, 18, 12], color: 0xfff3dc, strength: 80 },
     ],
+    times: {
+      morning: {
+        colors: { wall: 0xe9dccb, floor: 0x5f6b3d, ceiling: 0x8fb0da },
+        panels: [{ size: [1.6, 1.6], at: [16, 8, 11], color: 0xffdcb0, strength: 70 }],
+      },
+      dusk: {
+        colors: { wall: 0x8a5a5a, floor: 0x2b2a1e, ceiling: 0x2c335e },
+        extra: [
+          { size: [8, 3.6], at: [0, 0.9, -2.2], face: [0, 0, 1], color: 0x9c8a78, strength: 0.6 },
+          { size: [60, 4], at: [0, 1, -29], face: [0, 0, 1], color: 0xf0915a, strength: 1.4 },
+        ],
+        panels: [{ size: [2, 1.2], at: [-25, 3, 8], color: 0xff8a4a, strength: 30 }],
+      },
+    },
   },
 };
+
+// A room's environment at the time of day set (only the terrace has one).
+function environmentSpec(preset) {
+  const spec = ENVIRONMENTS[preset];
+  return spec ? { ...spec, ...(spec.times?.[roomOptions.time] || {}) } : null;
+}
 
 // Per renderer: a texture belongs to the one that made it.
 const environmentCache = new WeakMap();
 
-function environmentScene(preset) {
-  const spec = ENVIRONMENTS[preset];
+function environmentScene(spec) {
   const scene = new THREE.Scene();
   const [w, h, d] = spec.box;
   const color = (hex, strength = 1) => new THREE.Color(hex).multiplyScalar(strength);
@@ -1463,13 +1590,15 @@ function environmentScene(preset) {
 // Made once a room and kept (as the viewer's own environment presets).
 function roomEnvironment(preset) {
   const renderer = core.renderer;
-  if (!renderer || !ENVIRONMENTS[preset]) return null;
+  const spec = environmentSpec(preset);
+  if (!renderer || !spec) return null;
   if (!environmentCache.has(renderer)) environmentCache.set(renderer, new Map());
   const cache = environmentCache.get(renderer);
-  if (cache.has(preset)) return cache.get(preset);
+  const key = spec.times ? `${preset}:${roomOptions.time}` : preset;
+  if (cache.has(key)) return cache.get(key);
   let texture = null;
   const PMREMGenerator = isWebGPU() ? core.threeWebGPU?.PMREMGenerator : THREE.PMREMGenerator;
-  const scene = environmentScene(preset);
+  const scene = environmentScene(spec);
   let pmrem = null;
   try {
     pmrem = new PMREMGenerator(renderer);
@@ -1484,7 +1613,7 @@ function roomEnvironment(preset) {
       (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) => material?.dispose?.());
     });
   }
-  cache.set(preset, texture);
+  cache.set(key, texture);
   return texture;
 }
 
@@ -1507,10 +1636,19 @@ function metresPerUnit(size) {
 // --- The user's settings ------------------------------------------------------
 
 // brightness: 0.25-2, the room's lights and environment together;
-// wallColor: "#rrggbb", or null for each room's own.
-export const DEFAULT_ROOM_OPTIONS = Object.freeze({ brightness: 1, wallColor: null });
+// wallColor: "#rrggbb", or null for each room's own; surface: what the
+// object stands on (ROOM_SURFACES), or null for each room's own; time: the
+// terrace's time of day (ROOM_TIMES); shadows: the object casts its shadow
+// on the room, from the room's main light.
+export const DEFAULT_ROOM_OPTIONS = Object.freeze({ brightness: 1, wallColor: null, surface: null, time: "noon", shadows: true });
 const roomOptions = { ...DEFAULT_ROOM_OPTIONS };
 const liveRooms = new Set();
+// Called when an option changes what a room is built from (the time of
+// day): ground.js builds the room shown again.
+let rebuildRoom = null;
+export function onRoomRebuild(callback) {
+  rebuildRoom = callback;
+}
 
 export function normalizeRoomOptions(value) {
   if (!value || typeof value !== "object") return null;
@@ -1519,6 +1657,10 @@ export function normalizeRoomOptions(value) {
   if (Number.isFinite(brightness)) options.brightness = Math.min(2, Math.max(0.25, brightness));
   if (value.wallColor === null || value.wallColor === "") options.wallColor = null;
   else if (typeof value.wallColor === "string" && /^#[0-9a-f]{6}$/i.test(value.wallColor.trim())) options.wallColor = value.wallColor.trim().toLowerCase();
+  if (value.surface === null || value.surface === "") options.surface = null;
+  else if (ROOM_SURFACES.includes(value.surface)) options.surface = value.surface;
+  if (ROOM_TIMES.includes(value.time)) options.time = value.time;
+  if (typeof value.shadows === "boolean") options.shadows = value.shadows;
   return options;
 }
 
@@ -1539,8 +1681,10 @@ export function changedRoomOptions() {
 export function setRoomOptions(value) {
   const options = normalizeRoomOptions(value);
   if (!options) return getRoomOptions();
+  const timeChanged = options.time !== undefined && options.time !== roomOptions.time;
   Object.assign(roomOptions, options);
   liveRooms.forEach((room) => room.refresh());
+  if (timeChanged && [...liveRooms].some((room) => roomHasTime(room.preset))) rebuildRoom?.();
   return getRoomOptions();
 }
 
@@ -1580,20 +1724,78 @@ export function buildRoom(preset, size, center) {
     if (light.target) group.add(light.target);
   });
 
-  const look = LOOKS[preset];
+  const look = lookOf(preset);
   const walls = new Set();
+  // What the object stands on (not the studio's sweep, a wall): its own
+  // material, kept for when the user's surface goes.
+  const supports = [];
   group.traverse((object) => {
-    (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) => {
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((material) => {
       if (material?.userData?.roomWall) walls.add(material);
     });
+    if (!object.isMesh) return;
+    // The object's shadow lies on what it stands on only: the room's
+    // furniture casts none, so its shadow would reach the floor through
+    // the table.
+    object.receiveShadow = object.renderOrder === SUPPORT_ORDER;
+    if (object.renderOrder === SUPPORT_ORDER && !materials.some((material) => material?.userData?.roomWall)) {
+      supports.push({ mesh: object, own: object.material });
+    }
   });
-  // The user's brightness and wall colour.
+  let surface = { kind: null, material: null };
+  const disposeSurface = (material) => {
+    material?.map?.dispose?.();
+    material?.dispose?.();
+  };
+
+  // The object's shadow on the room: from the room's main light (or its
+  // first that can cast one), cast by the model only, so the room's lamp
+  // housings and walls never block their own light. In metres round the
+  // object, in scene units for the shadow camera.
+  const caster = lights.find((light) => light.userData.roomShadow)
+    || lights.find((light) => light.isDirectionalLight || light.isSpotLight || light.isPointLight);
+  if (caster) {
+    const shadow = caster.shadow;
+    shadow.mapSize.set(2048, 2048);
+    const reach = Math.max(object.footprint * 2.5, object.y * 1.5, 0.35);
+    const distance = caster.position.distanceTo(caster.target ? caster.target.position : new THREE.Vector3());
+    const shadowCamera = shadow.camera;
+    if (caster.isDirectionalLight) {
+      shadowCamera.left = shadowCamera.bottom = -reach / meters;
+      shadowCamera.right = shadowCamera.top = reach / meters;
+      shadowCamera.near = Math.max(0.01, distance - reach * 3) / meters;
+      shadowCamera.far = (distance + reach * 3) / meters;
+    } else {
+      shadowCamera.near = Math.max(0.01, distance * 0.15) / meters;
+      shadowCamera.far = (distance + reach * 4) / meters;
+    }
+    shadowCamera.updateProjectionMatrix();
+    shadow.bias = -0.0008;
+    shadow.normalBias = (object.largest * 0.008) / meters;
+    shadow.radius = 4;
+  }
+
+  // The user's brightness, wall colour and surface.
   const refresh = () => {
     lights.forEach((light) => { light.intensity = light.userData.roomIntensity * roomOptions.brightness; });
     walls.forEach((material) => material.color.set(roomOptions.wallColor || `#${material.userData.roomWallColor}`));
+    const kind = SURFACE_MATERIALS[roomOptions.surface] ? roomOptions.surface : null;
+    if (kind !== surface.kind) {
+      const previous = surface.material;
+      surface = { kind, material: kind ? SURFACE_MATERIALS[kind]() : null };
+      supports.forEach(({ mesh, own }) => {
+        if (!surface.material) mesh.material = own;
+        // A box with a material a face: its top (+y) only.
+        else if (Array.isArray(own)) mesh.material = own.map((material, index) => (index === 2 ? surface.material : material));
+        else mesh.material = surface.material;
+        if (surface.material) mesh.material.userData.roomSurface = kind;
+      });
+      disposeSurface(previous);
+    }
   };
   refresh();
-  const handle = { refresh };
+  const handle = { refresh, preset };
   liveRooms.add(handle);
   // The room's light only while the scene is drawn (scene.onBeforeRender,
   // put back in onAfterRender): the viewer's lights and environment keep
@@ -1601,6 +1803,7 @@ export function buildRoom(preset, size, center) {
   // shared session.
   let hooks = null;
   let camera = null;
+  let casting = [];
 
   const apply = () => {
     const scene = core.scene;
@@ -1615,12 +1818,22 @@ export function buildRoom(preset, size, center) {
       if (held || !hooks || core.basicGrid !== group.parent || !group.parent.visible) return;
       const key = core.dirLight;
       const ambient = core.ambientLight;
+      const renderer = args[0] || core.renderer;
       held = {
         environment: scene.environment,
         environmentIntensity: scene.environmentIntensity,
         key: key ? [key, key.intensity] : null,
         ambient: ambient ? [ambient, ambient.intensity] : null,
+        shadows: null,
       };
+      // Shadows for this drawing only: the room's light casts, the viewer's
+      // key light (whose shadow is set up for the whole model) does not.
+      if (roomOptions.shadows && caster && renderer?.shadowMap) {
+        held.shadows = { renderer, enabled: renderer.shadowMap.enabled, key: key ? key.castShadow : null };
+        renderer.shadowMap.enabled = true;
+        caster.castShadow = true;
+        if (key) key.castShadow = false;
+      }
       const brightness = roomOptions.brightness;
       if (environment) {
         scene.environment = environment;
@@ -1635,6 +1848,11 @@ export function buildRoom(preset, size, center) {
         scene.environmentIntensity = held.environmentIntensity;
         if (held.key) held.key[0].intensity = held.key[1];
         if (held.ambient) held.ambient[0].intensity = held.ambient[1];
+        if (held.shadows) {
+          held.shadows.renderer.shadowMap.enabled = held.shadows.enabled;
+          caster.castShadow = false;
+          if (held.key) held.key[0].castShadow = held.shadows.key;
+        }
         held = null;
       }
       after.apply(this, args);
@@ -1642,6 +1860,15 @@ export function buildRoom(preset, size, center) {
     scene.onBeforeRender = onBeforeRender;
     scene.onAfterRender = onAfterRender;
     hooks = { scene, before, after, onBeforeRender, onAfterRender };
+
+    // The model casts its shadow (the loaders set this only for some
+    // formats); put back when the room goes.
+    casting = [];
+    [core.mainObject].flat(2).forEach((root) => root?.traverse?.((child) => {
+      if (!child.isMesh || child.castShadow) return;
+      casting.push(child);
+      child.castShadow = true;
+    }));
 
     // The far wall stays inside the view; put back when the room goes
     // (unless changed meanwhile).
@@ -1660,6 +1887,15 @@ export function buildRoom(preset, size, center) {
 
   const dispose = () => {
     liveRooms.delete(handle);
+    casting.forEach((child) => { child.castShadow = false; });
+    casting = [];
+    // The room's own materials back on, for ground.js to dispose with the
+    // rest; the user's surface goes here.
+    if (surface.material) {
+      supports.forEach(({ mesh, own }) => { mesh.material = own; });
+      disposeSurface(surface.material);
+      surface = { kind: null, material: null };
+    }
     if (hooks) {
       const { scene } = hooks;
       // Another hook added after ours keeps ours inside it: left in place,

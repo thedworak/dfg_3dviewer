@@ -5,7 +5,7 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { HorizontalBlurShader } from "three/examples/jsm/shaders/HorizontalBlurShader.js";
 import { VerticalBlurShader } from "three/examples/jsm/shaders/VerticalBlurShader.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
-import { ROOM_PRESETS, buildRoom, isRoomPreset, roomBackground } from "./rooms.js";
+import { ROOM_PRESETS, buildRoom, isRoomPreset, onRoomRebuild, roomBackground } from "./rooms.js";
 
 // What the model stands on (core.basicGrid). One of:
 //   contact    soft contact shadow only, no visible floor (default)
@@ -713,6 +713,15 @@ export function setGroundPreset(preset, { user = true } = {}) {
   buildGround(null, normalized);
   if (core.basicGrid) core.basicGrid.visible = visible;
 }
+
+// A room option that changes what the room is built from (the terrace's
+// time of day): the room shown, built again.
+onRoomRebuild(() => {
+  if (!isRoomPreset(state.preset) || !core.basicGrid) return;
+  const visible = core.basicGrid.visible !== false;
+  buildGround(null, state.preset);
+  if (core.basicGrid) core.basicGrid.visible = visible;
+});
 
 // What the contact shadow depends on: the models' placement and their
 // (direct) parts shown.

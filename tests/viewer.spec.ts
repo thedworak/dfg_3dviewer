@@ -717,8 +717,35 @@ test('ground rooms: an interior round the model, the viewer\'s lights left as th
     return { room: window.Viewer.build3IFManifest().AIM3DViewer.viewer.room, wall };
   });
   expect(options).toEqual({ room: { brightness: 0.5, wallColor: '#7a2f2a' }, wall: '#7a2f2a' });
+  // What the object stands on: the table's top in marble.
+  await settings.locator('.ground-panel-swatch[data-surface="marble"]').click();
+  expect(await page.evaluate(() => {
+    const kinds = new Set();
+    window.viewer.scene.getObjectByName('room-terrace').traverse((object) => {
+      [object.material].flat().forEach((material) => { if (material?.userData?.roomSurface) kinds.add(material.userData.roomSurface); });
+    });
+    return [...kinds];
+  })).toEqual(['marble']);
+  // The terrace's time of day builds the room again; the shadow off.
+  await expect(settings.locator('[data-row="time"]')).toBeVisible();
+  await settings.locator('[data-time="dusk"]').click();
+  await expect(settings.locator('[data-time="dusk"]')).toHaveAttribute('aria-checked', 'true');
+  await settings.locator('[data-room="shadows"]').uncheck();
+  const room = await page.evaluate(() => {
+    let surface = null;
+    window.viewer.scene.getObjectByName('room-terrace').traverse((object) => {
+      [object.material].flat().forEach((material) => { surface ??= material?.userData?.roomSurface || null; });
+    });
+    return { room: window.Viewer.build3IFManifest().AIM3DViewer.viewer.room, surface };
+  });
+  expect(room).toEqual({ room: { brightness: 0.5, wallColor: '#7a2f2a', surface: 'marble', time: 'dusk', shadows: false }, surface: 'marble' });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await lights()).toEqual(before);
   await settings.locator('[data-room="reset"]').click();
-  expect(await page.evaluate(() => window.Viewer.getRoomOptions())).toEqual({ brightness: 1, wallColor: null });
+  expect(await page.evaluate(() => window.Viewer.getRoomOptions())).toEqual({ brightness: 1, wallColor: null, surface: null, time: 'noon', shadows: true });
+  // A frame with the object's shadow leaves the renderer's shadows as they were.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.viewer.renderer.shadowMap.enabled)).toBe(false);
 
   await panel.locator('.ground-panel-tile[data-ground="contact"]').click();
   await expect(settings).toBeHidden();

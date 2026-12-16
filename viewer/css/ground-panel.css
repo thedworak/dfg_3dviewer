@@ -176,3 +176,42 @@
 .ground-panel-room > .ground-panel-section:first-child {
   margin-top: 12px;
 }
+
+.ground-panel-row[hidden] {
+  display: none;
+}
+
+/* The room's own surface: a letter on a plain swatch. */
+.ground-panel-swatch--own {
+  background: var(--viewer-panel-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ground-panel-segments {
+  display: inline-flex;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.ground-panel-segment {
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ground-panel-segment + .ground-panel-segment {
+  border-left: 1px solid var(--viewer-panel-border);
+}
+
+.ground-panel-segment.is-active {
+  background: var(--viewer-brand-accent, #f5a524);
+  color: #1b1b1b;
+}

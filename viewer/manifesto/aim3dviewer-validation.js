@@ -323,6 +323,9 @@ function validateViewer(viewer, path, errors) {
     } else {
       if (viewer.room.brightness !== undefined) validateNumber(viewer.room.brightness, `${path}.room.brightness`, errors);
       if (viewer.room.wallColor !== undefined && viewer.room.wallColor !== null) validateString(viewer.room.wallColor, `${path}.room.wallColor`, errors);
+      if (viewer.room.surface !== undefined && viewer.room.surface !== null) validateEnum(viewer.room.surface, ["oak", "walnut", "marble", "linen", "concrete", "black"], `${path}.room.surface`, errors);
+      if (viewer.room.time !== undefined) validateEnum(viewer.room.time, ["morning", "noon", "dusk"], `${path}.room.time`, errors);
+      if (viewer.room.shadows !== undefined) validateBoolean(viewer.room.shadows, `${path}.room.shadows`, errors);
     }
   }
   if (viewer.splatLighting !== undefined) {

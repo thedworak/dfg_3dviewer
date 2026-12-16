@@ -101,9 +101,24 @@
               "properties": {
                 "intensity": { "type": "number" },
                 "preset": { "type": "string" },
-                "enabled": { "type": "boolean" }
+                "enabled": { "type": "boolean" },
+                "background": { "type": "boolean", "description": "The environment map shown behind the model." },
+                "blur": { "type": "number", "minimum": 0, "maximum": 1, "description": "The background's blur." }
               },
               "additionalProperties": true
+            },
+            "ground": { "enum": ["contact", "mirror", "grid", "turntable", "spotlight", "dots", "studio", "livingroom", "evening", "gallery", "vitrine", "shelf", "desk", "terrace"] },
+            "room": {
+              "type": "object",
+              "description": "With a room as the ground: its settings.",
+              "properties": {
+                "brightness": { "type": "number", "minimum": 0.25, "maximum": 2 },
+                "wallColor": { "type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$" },
+                "surface": { "enum": ["oak", "walnut", "marble", "linen", "concrete", "black", null], "description": "What the object stands on; null: the room's own." },
+                "time": { "enum": ["morning", "noon", "dusk"], "description": "The terrace's time of day." },
+                "shadows": { "type": "boolean", "description": "The object's shadow on the room." }
+              },
+              "additionalProperties": false
             },
             "rendering": {
               "type": "object",
