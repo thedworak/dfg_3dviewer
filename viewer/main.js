@@ -132,8 +132,9 @@ import { createLogger, printBanner } from "./log.js";
 import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
 
-import { loadModel, outlineClipping, getModuleAssetBasePath, syncSceneEnvironment } from "./loaders.js";
+import { loadModel, outlineClipping, getModuleAssetBasePath, syncSceneEnvironment, syncEnvironmentBackground, isEnvironmentBackgroundShown, environmentBackgroundBlurriness } from "./loaders.js";
 import { getGroundPreset, normalizeGroundPreset, setGroundPreset, updateGround } from "./ground.js";
+import { getRoomOptions, setRoomOptions } from "./rooms.js";
 import { attachBrandLogo } from "./ui/brand-logo.js";
 import { applyBranding } from "./branding.js";
 import { createIIIFDropdown, createManifestUI, createManifestSourceSwitch, createAIM3IFDropdown, displayManifestInForm, renderManifestMetadata, resetModelSettings, updateMetadataCounts as updateMetadataCardCounts } from "./metadata.js";
@@ -703,7 +704,26 @@ export const Viewer = {
     if (isEnabled) {
       await syncSceneEnvironment(true, this.environmentMapPreset);
     }
+    if (core.environmentBackground) await syncEnvironmentBackground();
     this.updateEditorToolbarState();
+  },
+
+  // The environment map shown behind the model, blurred by `blur` (0-1).
+  async setEnvironmentBackground(shown) {
+    setCore("environmentBackground", shown === true);
+    await syncEnvironmentBackground();
+    this.updateEditorToolbarState();
+    this.updateLightsSubmenuState?.();
+  },
+
+  setEnvironmentBackgroundBlur(blur) {
+    const value = Math.min(1, Math.max(0, Number(blur) || 0));
+    setCore("environmentBackgroundBlur", value);
+    if (core.scene && isEnvironmentBackgroundShown()) core.scene.backgroundBlurriness = environmentBackgroundBlurriness();
+  },
+
+  isEnvironmentBackgroundShown() {
+    return isEnvironmentBackgroundShown();
   },
 
   async toggleEnvironmentMap() {
@@ -719,6 +739,17 @@ export const Viewer = {
 
   getGroundPreset() {
     return getGroundPreset();
+  },
+
+  // A room's brightness and wall colour (rooms.js): { brightness, wallColor }.
+  setRoomOptions(options) {
+    const applied = setRoomOptions(options);
+    this.refreshGroundPanel?.();
+    return applied;
+  },
+
+  getRoomOptions() {
+    return getRoomOptions();
   },
 
   addHierarchySubmenuItem(name, meshId) {

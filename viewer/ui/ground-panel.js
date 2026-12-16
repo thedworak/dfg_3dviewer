@@ -2,10 +2,11 @@ import { core } from "../core.js";
 import { t } from "../i18n-utils.js";
 import { makePanelWindow } from "./panel-window.js";
 import { attachToolPanelChrome, refreshToolPanelChrome } from "./tool-panel-chrome.js";
-import { GROUND_PRESETS } from "../ground.js";
+import { DEFAULT_ROOM_OPTIONS, ROOM_PRESETS, isRoomPreset } from "../rooms.js";
+import { SURFACE_PRESETS } from "../ground.js";
 
 // What the model stands on (ground.js), picked in a window of tiles: Look ->
-// Ground. The window stays open after a pick, to compare the grounds; it
+// Ground; the surfaces first, then the rooms round the model (rooms.js). The window stays open after a pick, to compare the grounds; it
 // moves by its header and minimizes to a round icon (ui/tool-panel-chrome.js).
 
 const GROUND_LABELS = {
@@ -15,9 +16,27 @@ const GROUND_LABELS = {
   turntable: "Turntable",
   spotlight: "Spotlight",
   dots: "Dot grid",
+  studio: "Studio",
+  livingroom: "Living room",
+  evening: "Evening",
+  gallery: "Gallery",
+  vitrine: "Display case",
+  shelf: "Shelf",
+  desk: "Desk",
+  terrace: "Terrace",
 };
 
+// The rooms' own wall colours, offered next to the picker.
+const WALL_SWATCHES = ["#f2f1ee", "#ebe4d8", "#cfd6c6", "#b7c3c8", "#34404d", "#5b5246", "#7a2f2a", "#1f1f22"];
+
+const SECTIONS = [
+  { key: "surfaces", presets: SURFACE_PRESETS, label: "Surface" },
+  { key: "rooms", presets: ROOM_PRESETS, label: "Room" },
+];
+
 // Drawn at 48 px: the floor in perspective, the model as a block.
+const VASE = '<path d="M21 40c-3-3-3-8 0-11v-4h6v4c3 3 3 8 0 11z" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>';
+const VASE_ON_TABLE = '<path d="M25 31c-2-2-2-5.5 0-7.5v-2.5h4v2.5c2 2 2 5.5 0 7.5z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>';
 const BLOCK = '<path d="M19 13h10v15H19z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>';
 export const GROUND_ICONS = {
   contact: `<svg viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="24" cy="30" rx="13" ry="3.6" fill="currentColor" fill-opacity="0.45"/><ellipse cx="24" cy="29" rx="7" ry="1.6" fill="currentColor" fill-opacity="0.55"/>${BLOCK}</svg>`,
@@ -26,6 +45,15 @@ export const GROUND_ICONS = {
   turntable: `<svg viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="24" cy="30" rx="17" ry="5.5" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="1.4"/><path d="M7 30v2.5c0 3 7.6 5.5 17 5.5s17-2.5 17-5.5V30" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M24 24.5v1.6M38 30h-1.6M10 30h1.6" stroke="currentColor" stroke-width="1.2"/><path d="M12 43h6M24 43h6" stroke="currentColor" stroke-width="2"/><path d="M18 43h6" stroke="currentColor" stroke-opacity="0.35" stroke-width="2"/>${BLOCK}</svg>`,
   spotlight: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="6" fill="currentColor" fill-opacity="0.16"/><path d="M20 3h8l-1.5 4h-5z" fill="currentColor"/><path d="M21.5 7 9 30M26.5 7 39 30" fill="none" stroke="#e9c37f" stroke-width="1" stroke-dasharray="2 2"/><ellipse cx="24" cy="30" rx="15" ry="4.5" fill="#e9c37f" fill-opacity="0.5"/>${BLOCK}</svg>`,
   dots: `<svg viewBox="0 0 48 48" aria-hidden="true"><g fill="currentColor" fill-opacity="0.6">${[24, 30, 36, 42].map((y, row) => [-3, -2, -1, 0, 1, 2, 3].map((column) => `<circle cx="${24 + column * (5.5 + row * 1.5)}" cy="${y}" r="${0.8 + row * 0.25}"/>`).join("")).join("")}</g>${BLOCK}</svg>`,
+  // The rooms: a corner of the room, the object (a small vase) in it.
+  studio: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 40h30c0-8 0-16 0-28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.55"/><path d="M8 40h22c6 0 8-4 8-10V12H8z" fill="currentColor" fill-opacity="0.1"/><rect x="2" y="8" width="7" height="10" rx="1" fill="#f3efe3" stroke="currentColor" stroke-width="1.2" transform="rotate(-18 5.5 13)"/><path d="M6 18v24" stroke="currentColor" stroke-width="1"/>${VASE}</svg>`,
+  livingroom: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M2 36h44" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.6"/><rect x="27" y="6" width="15" height="17" fill="#bcd5ec" stroke="currentColor" stroke-width="1.3"/><path d="M34.5 6v17M27 17h15" stroke="currentColor" stroke-width="1"/><path d="M3 27h13v9H3z" fill="#6f9592" fill-opacity="0.75" stroke="currentColor" stroke-width="1.1"/><path d="M3 23h13v4" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M18 31h18M20 31v5M34 31v5" stroke="currentColor" stroke-width="1.6"/>${VASE_ON_TABLE}</svg>`,
+  evening: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="6" fill="currentColor" fill-opacity="0.18"/><rect x="29" y="6" width="13" height="15" fill="#26355e" stroke="currentColor" stroke-width="1.2"/><circle cx="38" cy="10" r="1.6" fill="#f6efd5"/><path d="M6 13h7l2 6H4z" fill="#ffb25e"/><path d="M9.5 19v21" stroke="currentColor" stroke-width="1.2"/><ellipse cx="10" cy="22" rx="8" ry="5" fill="#ffb25e" fill-opacity="0.3"/><path d="M18 31h18M20 31v9M34 31v9" stroke="currentColor" stroke-width="1.6"/>${VASE_ON_TABLE}</svg>`,
+  vitrine: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="6" fill="currentColor" fill-opacity="0.16"/><path d="M14 30h20v14H14z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.2"/><path d="M15 10h18v20H15z" fill="#bcd5ec" fill-opacity="0.25" stroke="currentColor" stroke-width="1.2"/><path d="M14 8h20v2H14z" fill="currentColor"/><path d="M18 11h12" stroke="#fff3dc" stroke-width="1.2"/><path d="M28 13l2-1M28 17l3-2" stroke="#fff" stroke-opacity="0.7" stroke-width="0.8"/>${VASE}</svg>`,
+  shelf: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M3 4h42v40H3zM17 4v40M31 4v40M3 16h42M3 31h42" fill="none" stroke="currentColor" stroke-width="1.3"/><g fill="currentColor" fill-opacity="0.45"><path d="M5 7h2v9H5zM8 8h2v8H8zM11 6h2v10h-2zM33 21h2v10h-2zM36 22h2v9h-2zM39 20h2v11h-2zM5 34h2v10H5zM8 35h3v9H8zM33 35h2v9h-2z"/></g><path d="M20 30.5c-1.4-1.4-1.4-4 0-5.4v-2.6h4v2.6c1.4 1.4 1.4 4 0 5.4z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.1"/><path d="M19 17.5h10" stroke="#ffd9a8" stroke-width="1.4"/></svg>`,
+  desk: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M3 31h42M6 31v13M42 31v13" stroke="currentColor" stroke-width="1.6"/><path d="M8 30h8M12 30l-4-12 9-5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M15 10l6 2-2 5-6-2z" fill="currentColor"/><path d="M19 17l5 6" stroke="#ffc98a" stroke-width="1" stroke-dasharray="2 2"/><rect x="30" y="5" width="13" height="10" fill="#b88a5a" fill-opacity="0.6" stroke="currentColor" stroke-width="1"/><path d="M34 29h8v1.5h-8z" fill="currentColor" fill-opacity="0.5"/><path d="M24 30.5c-1.6-1.6-1.6-4.6 0-6.2V21.5h4v2.8c1.6 1.6 1.6 4.6 0 6.2z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.1"/></svg>`,
+  terrace: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="30" rx="4" fill="#9cc3e8" fill-opacity="0.45"/><circle cx="38" cy="10" r="4" fill="#f6d06b"/><path d="M2 32h44" stroke="currentColor" stroke-width="1.2"/><path d="M2 40h44M2 36h44" stroke="currentColor" stroke-opacity="0.35"/><circle cx="8" cy="22" r="5" fill="#5f8c45"/><path d="M8 27v5" stroke="currentColor"/><path d="M15 31h18M24 31v10M19 41h10" stroke="currentColor" stroke-width="1.5"/><path d="M23 30.5c-1.5-1.5-1.5-4.3 0-5.8V22h4v2.7c1.5 1.5 1.5 4.3 0 5.8z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.1"/></svg>`,
+  gallery: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M2 40h44" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.6"/><rect x="4" y="9" width="11" height="13" fill="#a8c5da" stroke="currentColor" stroke-width="1.4"/><rect x="34" y="11" width="10" height="8" fill="#d9a07e" stroke="currentColor" stroke-width="1.4"/><path d="M14 3h20" stroke="currentColor" stroke-width="1.4"/><path d="M24 3v3" stroke="currentColor" stroke-width="1.4"/><path d="M22 6h4l-1 2h-2z" fill="currentColor"/><path d="M23 8 17 29M25 8l6 21" stroke="#e9c37f" stroke-width="1" stroke-dasharray="2 2"/><path d="M18 29h12v11H18z" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="1.3"/><path d="M22 29c-1.5-1.5-1.5-4 0-5.5v-2h4v2c1.5 1.5 1.5 4 0 5.5z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.1"/></svg>`,
 };
 
 // The minimized window's icon, as the toolbar's (editor-toolbar.js).
@@ -71,19 +99,59 @@ export function attachGroundPanel(Viewer) {
           <span id="groundPanelTitle"></span>
           <button type="button" data-action="close">X</button>
         </div>
-        <div class="ground-panel-grid" role="radiogroup"></div>
+        <div class="ground-panel-sections" role="radiogroup"></div>
       `;
-      const grid = panel.querySelector(".ground-panel-grid");
-      GROUND_PRESETS.forEach((preset) => {
-        const tile = document.createElement("button");
-        tile.type = "button";
-        tile.className = "ground-panel-tile";
-        tile.dataset.ground = preset;
-        tile.setAttribute("role", "radio");
-        tile.innerHTML = `<span class="ground-panel-icon">${GROUND_ICONS[preset]}</span><span class="ground-panel-label"></span>`;
-        this.bindEventListener(tile, "click", () => this.setGroundPreset(preset));
-        grid.appendChild(tile);
+      const sections = panel.querySelector(".ground-panel-sections");
+      SECTIONS.forEach((section) => {
+        const heading = document.createElement("div");
+        heading.className = "ground-panel-section";
+        heading.dataset.section = section.key;
+        heading.id = `groundPanelSection-${section.key}`;
+        const grid = document.createElement("div");
+        grid.className = "ground-panel-grid";
+        grid.setAttribute("role", "group");
+        grid.setAttribute("aria-labelledby", heading.id);
+        section.presets.forEach((preset) => {
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "ground-panel-tile";
+          tile.dataset.ground = preset;
+          tile.setAttribute("role", "radio");
+          tile.innerHTML = `<span class="ground-panel-icon">${GROUND_ICONS[preset]}</span><span class="ground-panel-label"></span>`;
+          this.bindEventListener(tile, "click", () => this.setGroundPreset(preset));
+          grid.appendChild(tile);
+        });
+        sections.append(heading, grid);
       });
+      // The room's settings (rooms.js), shown while a room is.
+      const settings = document.createElement("div");
+      settings.className = "ground-panel-room";
+      settings.hidden = true;
+      settings.innerHTML = `
+        <div class="ground-panel-section" data-text="roomSettings"></div>
+        <label class="ground-panel-row">
+          <span data-text="brightness"></span>
+          <input type="range" min="0.25" max="2" step="0.05" data-room="brightness">
+          <output data-room="brightnessValue"></output>
+        </label>
+        <div class="ground-panel-row">
+          <span data-text="wallColor"></span>
+          <div class="ground-panel-swatches">
+            ${WALL_SWATCHES.map((color) => `<button type="button" class="ground-panel-swatch" data-wall="${color}" style="background:${color}"></button>`).join("")}
+            <input type="color" data-room="wallColor">
+          </div>
+        </div>
+        <button type="button" class="ground-panel-reset" data-room="reset"></button>
+      `;
+      sections.after(settings);
+      const brightness = settings.querySelector('[data-room="brightness"]');
+      this.bindEventListener(brightness, "input", () => this.setRoomOptions({ brightness: Number(brightness.value) }));
+      const wall = settings.querySelector('[data-room="wallColor"]');
+      this.bindEventListener(wall, "input", () => this.setRoomOptions({ wallColor: wall.value }));
+      settings.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+        this.bindEventListener(swatch, "click", () => this.setRoomOptions({ wallColor: swatch.dataset.wall }));
+      });
+      this.bindEventListener(settings.querySelector('[data-room="reset"]'), "click", () => this.setRoomOptions({ ...DEFAULT_ROOM_OPTIONS }));
       core.container.appendChild(panel);
       this.groundPanel = panel;
       this.bindEventListener(panel.querySelector('[data-action="close"]'), "click", () => this.closeGroundPanel());
@@ -104,7 +172,26 @@ export function attachGroundPanel(Viewer) {
       if (!panel) return;
       const title = t("gui.groundTitle", "Ground");
       panel.querySelector("#groundPanelTitle").textContent = title;
-      panel.querySelector(".ground-panel-grid").setAttribute("aria-label", title);
+      panel.querySelector(".ground-panel-sections").setAttribute("aria-label", title);
+      panel.querySelectorAll(".ground-panel-section[data-section]").forEach((heading) => {
+        const section = SECTIONS.find((item) => item.key === heading.dataset.section);
+        heading.textContent = t(`gui.groundSection.${section.key}`, section.label);
+      });
+      const labels = {
+        roomSettings: t("gui.groundRoom.settings", "Room settings"),
+        brightness: t("gui.groundRoom.brightness", "Brightness"),
+        wallColor: t("gui.groundRoom.wallColor", "Wall colour"),
+      };
+      panel.querySelectorAll(".ground-panel-room [data-text]").forEach((element) => {
+        element.textContent = labels[element.dataset.text];
+      });
+      panel.querySelector('[data-room="brightness"]').setAttribute("aria-label", labels.brightness);
+      panel.querySelector('[data-room="wallColor"]').setAttribute("aria-label", labels.wallColor);
+      panel.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+        swatch.title = `${labels.wallColor}: ${swatch.dataset.wall}`;
+        swatch.setAttribute("aria-label", swatch.title);
+      });
+      panel.querySelector('[data-room="reset"]').textContent = t("gui.groundRoom.reset", "Room's own light and colours");
       const close = panel.querySelector('[data-action="close"]');
       close.title = t("validationReport.close", "Close");
       close.setAttribute("aria-label", close.title);
@@ -125,6 +212,15 @@ export function attachGroundPanel(Viewer) {
         const active = tile.dataset.ground === current;
         tile.classList.toggle("is-active", active);
         tile.setAttribute("aria-checked", active ? "true" : "false");
+      });
+      const settings = panel.querySelector(".ground-panel-room");
+      settings.hidden = !isRoomPreset(current);
+      const options = this.getRoomOptions?.() || DEFAULT_ROOM_OPTIONS;
+      settings.querySelector('[data-room="brightness"]').value = String(options.brightness);
+      settings.querySelector('[data-room="brightnessValue"]').textContent = `${Math.round(options.brightness * 100)}%`;
+      settings.querySelector('[data-room="wallColor"]').value = options.wallColor || "#ffffff";
+      settings.querySelectorAll(".ground-panel-swatch").forEach((swatch) => {
+        swatch.classList.toggle("is-active", swatch.dataset.wall === options.wallColor);
       });
     },
   });

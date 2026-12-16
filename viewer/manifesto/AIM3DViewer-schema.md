@@ -109,7 +109,13 @@ Stores runtime viewer options.
   "environmentMap": {
     "intensity": 0.5,
     "preset": "neutral",
-    "enabled": true
+    "enabled": true,
+    "background": false,
+    "blur": 0
+  },
+  "room": {
+    "brightness": 1,
+    "wallColor": null
   },
   "rendering": {
     "toneMapping": "neutral",
@@ -205,6 +211,8 @@ These optional `viewer` fields carry values that used to live only in `viewer-se
 - `mainUrl`: site base URL (`mailUrl` is the older name and is still written for compatibility)
 - `baseModulePath`: base path of the viewer module assets
 - `background`: CSS `background` value for the canvas (e.g. a `radial-gradient(...)`); `backgroundColor` remains the scene colour
+- `environmentMap.background`: the environment map shown behind the model (the preset's picture), blurred by `environmentMap.blur` (0-1); `backgroundColor` stays the colour shown when it is off
+- `room`: with a room as the `ground` (`studio`, `livingroom`, `evening`, `gallery`, `vitrine`, `shelf`, `desk`, `terrace`), its `brightness` (0.25-2, 1 = as designed) and `wallColor` (`"#rrggbb"`, `null` = the room's own)
 - `credits`: credits footer definition (`visible`, `logo`, `items`), same shape as in `viewer-settings.json`
 - `auth`: `{ "enabled": boolean, "allowRegistration": boolean }` - login UI in the upload panel. **This only controls the UI**: whether accounts are required is enforced by the conversion worker (`WORKER_AUTH_MODE`, see `worker/README.md`), because a manifest is client-side data. Unset = follow the worker's `/api/auth/config`; `enabled: false` never shows the login UI; `allowRegistration: false` hides the Register button
 - `manifestoForm` / `metadataContainer`: panel geometry as `{ "position": { x, y }, "size": { width, height } }` (`size` values may be `null`)

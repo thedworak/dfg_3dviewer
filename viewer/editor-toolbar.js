@@ -1171,6 +1171,27 @@ const LIGHTS_SUBMENU_ITEMS = {
       },
     },
     {
+      key: "environmentMapBackground",
+      icon: "environmentMap",
+      label: t("gui.environmentMapBackground", "Show as background"),
+      type: "toggle",
+      value: () => viewer.isEnvironmentBackgroundShown?.() === true,
+      onChange: async (value) => {
+        await viewer.setEnvironmentBackground(value);
+      },
+    },
+    {
+      key: "environmentMapBlur",
+      icon: "intensity",
+      label: t("gui.environmentMapBlur", "Background blur"),
+      type: "slider",
+      min: 0,
+      max: 1,
+      step: 0.01,
+      value: () => core.environmentBackgroundBlur ?? 0,
+      onChange: (value) => viewer.setEnvironmentBackgroundBlur(value),
+    },
+    {
       key: "environmentMapStyleNeutral",
       iconHtml: "🌥",
       label: t("gui.environmentMapNeutral", "Neutral"),
@@ -2318,6 +2339,16 @@ export function updateLightsSubmenuState(viewer) {
   }
 
 
+  const backgroundToggle = viewer.lightsSubmenuButtons.environmentMapBackground;
+  if (backgroundToggle) {
+    const shown = viewer.isEnvironmentBackgroundShown?.() === true;
+    const label = backgroundToggle.querySelector(".viewer-editor-tool_submenu-toggle-state");
+    if (label) label.textContent = shown ? t("gui.on", "ON") : t("gui.off", "OFF");
+    backgroundToggle.setAttribute("aria-pressed", shown ? "true" : "false");
+    backgroundToggle.classList.toggle("is-active", shown);
+    viewer.lightsSubmenuButtons.environmentMapBlur?.classList.toggle("is-disabled", !shown);
+  }
+
   const rendering = getRenderingSettings();
   const setPressed = (button, isActive) => {
     button?.classList.toggle("is-active", isActive);
@@ -2597,6 +2628,8 @@ export function updateEditorToolbarLabels(viewer) {
     const lightsSubmenuLabels = {
       environmentMapToggle: t("gui.environmentMapToggle", "Environment map"),
       environmentMapIntensity: t("gui.intensity", "Intensity"),
+      environmentMapBackground: t("gui.environmentMapBackground", "Show as background"),
+      environmentMapBlur: t("gui.environmentMapBlur", "Background blur"),
       environmentMapStyleNeutral: t("gui.environmentMapNeutral", "Neutral"),
       environmentMapStyleSunny: t("gui.environmentMapSunny", "Sunny"),
       environmentMapStyleStudio: t("gui.environmentMapStudio", "Studio"),

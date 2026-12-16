@@ -667,6 +667,78 @@ function markEnvironmentMaterialsDirty(root) {
   });
 }
 
+// The environment map shown behind the model (environmentMap.background):
+// the preset's own picture - the HDR file, at the lightweight viewer's size
+// there; the studio preset's room as made for the lighting - blurred by
+// core.environmentBackgroundBlur (0-1). Independent of the lighting being
+// on. What the scene had behind it before comes back when switched off,
+// and stays what a saved manifest gives as its background colour.
+const environmentBackgroundCache = {};
+const environmentBackground = { texture: null, saved: null, token: 0 };
+
+function loadEnvironmentBackground(preset) {
+  if (!environmentBackgroundCache[preset]) {
+    environmentBackgroundCache[preset] = (async () => {
+      if (preset === "neutral" || preset === "sunny" || preset === "goldenHour") {
+        const HDRLoader = await loadHDRLoader();
+        const baseModulePath = getModuleAssetBasePath() || "/assets";
+        const mapFilename = preset === "goldenHour" ? "golden_hour.hdr" : `${preset}.hdr`;
+        const mapDir = core.isLightweight ? "maps/lite" : "maps";
+        const texture = await new HDRLoader().loadAsync(`${baseModulePath.replace(/\/$/, "")}/${mapDir}/${mapFilename}`);
+        texture.mapping = THREE.EquirectangularReflectionMapping;
+        return texture;
+      }
+      return loadEnvironmentTexture(preset);
+    })().catch((error) => {
+      delete environmentBackgroundCache[preset];
+      throw error;
+    });
+  }
+  return environmentBackgroundCache[preset];
+}
+
+export function isEnvironmentBackgroundShown() {
+  return Boolean(environmentBackground.texture && core.scene?.background === environmentBackground.texture);
+}
+
+// The scene's background as if the environment were not shown behind it.
+export function sceneBackgroundUnderEnvironment() {
+  return isEnvironmentBackgroundShown() ? environmentBackground.saved : core.scene?.background ?? null;
+}
+
+export async function syncEnvironmentBackground() {
+  const scene = core.scene;
+  if (!scene) return;
+  const token = ++environmentBackground.token;
+  if (core.environmentBackground !== true) {
+    if (isEnvironmentBackgroundShown()) scene.background = environmentBackground.saved;
+    environmentBackground.texture = null;
+    environmentBackground.saved = null;
+    scene.backgroundBlurriness = 0;
+    return;
+  }
+  const preset = core.environmentMapPreset || window.viewer?.environmentMapPreset || "neutral";
+  let texture = null;
+  try {
+    texture = await loadEnvironmentBackground(preset);
+  } catch (error) {
+    console.warn("Environment background failed", error);
+  }
+  if (token !== environmentBackground.token || !texture || core.scene !== scene) return;
+  if (!isEnvironmentBackgroundShown()) environmentBackground.saved = scene.background;
+  environmentBackground.texture = texture;
+  scene.background = texture;
+  scene.backgroundBlurriness = environmentBackgroundBlurriness(texture);
+}
+
+// The blur asked for; a little at least for a map made for lighting only
+// (the studio's), whose pixels show when sharp.
+export function environmentBackgroundBlurriness(texture = environmentBackground.texture) {
+  const blur = Number(core.environmentBackgroundBlur);
+  const value = Number.isFinite(blur) ? Math.min(1, Math.max(0, blur)) : 0;
+  return texture?.mapping === THREE.CubeUVReflectionMapping ? Math.max(value, 0.05) : value;
+}
+
 export async function syncSceneEnvironment(enabled = true, preset = null) {
   if (!core.scene) return;
   

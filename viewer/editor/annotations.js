@@ -17,6 +17,8 @@ import { unitNameToMeters } from "./model-units.js";
 import { DEFAULT_UP_AXIS, getUpAxis, normalizeUpAxis } from "../up-axis.js";
 import { applyRenderingSettings, getRenderingSettings } from "../rendering.js";
 import { getGroundPreset, normalizeGroundPreset, setGroundPreset } from "../ground.js";
+import { changedRoomOptions, getRoomOptions, isRoomPreset, normalizeRoomOptions } from "../rooms.js";
+import { sceneBackgroundUnderEnvironment } from "../loaders.js";
 import { DIM_FACTOR as RAKING_DIM_FACTOR } from "./raking-light.js";
 import {
   formatAIM3DManifestValidationErrors,
@@ -1440,8 +1442,9 @@ export function attachAnnotations(Viewer) {
           );
         })
         .filter(Boolean);
-      const sceneBackgroundColor = core.scene?.background?.isColor
-        ? `#${core.scene.background.getHexString()}`
+      const ownBackground = sceneBackgroundUnderEnvironment();
+      const sceneBackgroundColor = ownBackground?.isColor
+        ? `#${ownBackground.getHexString()}`
         : core.sceneBackgroundColor;
 
       // Comments on scene points; a saved view becomes a camera painted into
@@ -1618,15 +1621,21 @@ export function attachAnnotations(Viewer) {
             theme: this.currentTheme === "light" ? "light" : "dark",
             language: core.currentLanguage || this.currentLanguage || "en",
 
-            backgroundColor: core.scene?.background?.isColor
-              ? `#${core.scene.background.getHexString()}`
+            backgroundColor: sceneBackgroundUnderEnvironment()?.isColor
+              ? `#${sceneBackgroundUnderEnvironment().getHexString()}`
               : undefined,
             environmentMap: {
               intensity: core.environmentMapIntensity || 0.5,
               preset: core.environmentMapPreset || "neutral",
-              enabled: core.environmentMapEnabled !== false
+              enabled: core.environmentMapEnabled !== false,
+              // Shown behind the model, and how blurred.
+              background: core.environmentBackground === true,
+              blur: Number(core.environmentBackgroundBlur) || 0,
             },
             ground: getGroundPreset(),
+            // A room's brightness and wall colour (rooms.js): while a room
+            // is shown, or set to other than its own.
+            room: changedRoomOptions() || (isRoomPreset(getGroundPreset()) ? getRoomOptions() : undefined),
             rendering: getRenderingSettings(),
             splatLighting: { ...core.splatLighting },
             presentationMode: core.PRESENTATION_MODE || false,
@@ -2081,6 +2090,8 @@ export function attachAnnotations(Viewer) {
         }
       }
 
+      const roomOptions = normalizeRoomOptions(viewerConfig.room);
+      if (roomOptions) this.setRoomOptions?.(roomOptions);
       const ground = normalizeGroundPreset(viewerConfig.ground);
       if (ground) {
         core.groundPresetManifest = ground;
@@ -2113,6 +2124,12 @@ export function attachAnnotations(Viewer) {
         }
         if (typeof this.setEnvironmentMapEnabled === "function" && typeof environmentMap.enabled === "boolean") {
           this.setEnvironmentMapEnabled(environmentMap.enabled).catch((error) => console.error(error));
+        }
+        if (Number.isFinite(Number(environmentMap.blur)) && environmentMap.blur !== null) {
+          this.setEnvironmentBackgroundBlur?.(Number(environmentMap.blur));
+        }
+        if (typeof environmentMap.background === "boolean") {
+          this.setEnvironmentBackground?.(environmentMap.background)?.catch?.((error) => console.error(error));
         }
       }
 

@@ -669,6 +669,89 @@ test('tool panels: a ring counts down the tour step, panels move, minimize to an
   await expect.poll(() => page.evaluate(() => window.Viewer.sunStudy.enabled)).toBe(false);
 });
 
+// The rooms (viewer/rooms.js): an interior round the model, picked in the
+// Ground window; the viewer's own lights keep their values outside drawing.
+test('ground rooms: an interior round the model, the viewer\'s lights left as they were', async ({ page }) => {
+  // Eight rooms built and drawn in turn: slow with software WebGL.
+  test.setTimeout(120_000);
+  await openViewer(page);
+  await waitForModel(page);
+  const lights = () => page.evaluate(() => [window.Viewer.dirLight.intensity, window.Viewer.ambientLight.intensity, window.viewer.scene.environmentIntensity]);
+  const before = await lights();
+  await page.evaluate(() => window.Viewer.toggleGroundPanel());
+  const panel = page.locator('#groundPanel');
+  const rooms = panel.locator('.ground-panel-grid').nth(1).locator('.ground-panel-tile');
+  await expect(rooms).toHaveCount(8);
+  for (const room of ['studio', 'livingroom', 'evening', 'gallery', 'vitrine', 'shelf', 'desk', 'terrace']) {
+    await panel.locator(`.ground-panel-tile[data-ground="${room}"]`).click();
+    await expect(panel.locator(`.ground-panel-tile[data-ground="${room}"]`)).toHaveAttribute('aria-checked', 'true');
+    const shown = await page.evaluate((name) => {
+      const ground = window.viewer.scene.getObjectByName('ground');
+      const group = ground?.getObjectByName(`room-${name}`);
+      let meshes = 0;
+      let lit = 0;
+      group?.traverse((object) => {
+        if (object.isMesh) meshes += 1;
+        if (object.isLight) lit += 1;
+      });
+      return { preset: window.Viewer.getGroundPreset(), meshes, lit };
+    }, room);
+    expect(shown.preset).toBe(room);
+    expect(shown.meshes).toBeGreaterThan(10);
+    expect(shown.lit).toBeGreaterThan(0);
+    // A frame drawn in the room changes none of the viewer's values.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await lights()).toEqual(before);
+  }
+  // The room's settings: shown with a room, written to the manifest; the
+  // wall colour on the walls at once.
+  const settings = panel.locator('.ground-panel-room');
+  await expect(settings).toBeVisible();
+  await settings.locator('.ground-panel-swatch[data-wall="#7a2f2a"]').click();
+  await settings.locator('[data-room="brightness"]').fill('0.5');
+  const options = await page.evaluate(() => {
+    let wall = null;
+    window.viewer.scene.getObjectByName('room-terrace').traverse((object) => {
+      if (object.material?.userData?.roomWall) wall = `#${object.material.color.getHexString()}`;
+    });
+    return { room: window.Viewer.build3IFManifest().AIM3DViewer.viewer.room, wall };
+  });
+  expect(options).toEqual({ room: { brightness: 0.5, wallColor: '#7a2f2a' }, wall: '#7a2f2a' });
+  await settings.locator('[data-room="reset"]').click();
+  expect(await page.evaluate(() => window.Viewer.getRoomOptions())).toEqual({ brightness: 1, wallColor: null });
+
+  await panel.locator('.ground-panel-tile[data-ground="contact"]').click();
+  await expect(settings).toBeHidden();
+  expect(await page.evaluate(() => Boolean(window.viewer.scene.getObjectByName('ground')?.getObjectByName('room-terrace')))).toBe(false);
+  expect(await lights()).toEqual(before);
+});
+
+// The environment map behind the model: the preset's picture, blurred as
+// asked, in the manifest; the background colour back once switched off.
+test('environment map as the background: shown, blurred, written to the manifest, then the colour back', async ({ page }) => {
+  await openViewer(page);
+  await waitForModel(page);
+  await page.evaluate(() => { window.viewer.scene.background = new window.THREE.Color('#336699'); });
+  await page.evaluate(async () => {
+    await window.Viewer.setEnvironmentMapPreset('neutral');
+    window.Viewer.setEnvironmentBackgroundBlur(0.3);
+    await window.Viewer.setEnvironmentBackground(true);
+  });
+  const shown = await page.evaluate(() => {
+    const scene = window.viewer.scene;
+    const viewer = window.Viewer.build3IFManifest().AIM3DViewer.viewer;
+    return {
+      texture: Boolean(scene.background?.isTexture),
+      blur: scene.backgroundBlurriness,
+      environmentMap: { background: viewer.environmentMap.background, blur: viewer.environmentMap.blur },
+      backgroundColor: viewer.backgroundColor,
+    };
+  });
+  expect(shown).toEqual({ texture: true, blur: 0.3, environmentMap: { background: true, blur: 0.3 }, backgroundColor: '#336699' });
+  await page.evaluate(() => window.Viewer.setEnvironmentBackground(false));
+  expect(await page.evaluate(() => `#${window.viewer.scene.background.getHexString()}`)).toBe('#336699');
+});
+
 test('panel dock: one panel at a time, the others an icon each, still open; a click on the scene closes none', async ({ page }) => {
   await openViewer(page);
   await waitForModel(page);

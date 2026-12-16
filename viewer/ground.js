@@ -5,6 +5,7 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { HorizontalBlurShader } from "three/examples/jsm/shaders/HorizontalBlurShader.js";
 import { VerticalBlurShader } from "three/examples/jsm/shaders/VerticalBlurShader.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { ROOM_PRESETS, buildRoom, isRoomPreset, roomBackground } from "./rooms.js";
 
 // What the model stands on (core.basicGrid). One of:
 //   contact    soft contact shadow only, no visible floor (default)
@@ -15,6 +16,8 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 //              bar in the model's unit (measurements, editor/model-units.js)
 //   spotlight  dark room, pool of warm light on the floor
 //   dots       dot grid on "paper", fading out
+// and the rooms (rooms.js), an interior round the model at its real size:
+//   studio, livingroom, evening, gallery
 // Chosen by, first wins: ?ground= (URL), the manifest (scenes[id].ground,
 // scene.ground, globals.ground, AIM3DViewer viewer.ground), the toolbar
 // (Look -> Ground, ui/ground-panel.js), viewer.ground (viewer-settings.json).
@@ -24,7 +27,8 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 // and the axes helper. With the WebGPU
 // renderer the GLSL parts have no version: the contact shadow is a blurred
 // blob, the mirror is that blob too and the grid is three's GridHelper.
-export const GROUND_PRESETS = ["contact", "mirror", "grid", "turntable", "spotlight", "dots"];
+export const SURFACE_PRESETS = ["contact", "mirror", "grid", "turntable", "spotlight", "dots"];
+export const GROUND_PRESETS = [...SURFACE_PRESETS, ...ROOM_PRESETS];
 export const DEFAULT_GROUND_PRESET = "contact";
 
 const SPOTLIGHT_BACKGROUND = "radial-gradient(circle at 50% 62%, #2a2722 0%, #121214 55%, #0b0b0d 100%)";
@@ -34,6 +38,7 @@ const state = {
   box: null,
   contact: null,
   reflector: null,
+  room: null,
   savedBackground: null,
   spotlightBackground: null,
   signature: "",
@@ -565,12 +570,30 @@ function buildSpotlight(group, size, center) {
   floor.renderOrder = UNDERLAY_ORDER.floor;
   group.add(floor);
 
+  setGroundBackground(SPOTLIGHT_BACKGROUND);
+}
+
+// The canvas behind a dark room or a room, put back by disposeGround().
+function setGroundBackground(background) {
   const canvas = core.mainCanvas;
-  if (canvas) {
-    state.savedBackground = canvas.style.getPropertyValue("background");
-    canvas.style.setProperty("background", SPOTLIGHT_BACKGROUND);
-    state.spotlightBackground = canvas.style.getPropertyValue("background");
+  if (!canvas || !background) return;
+  state.savedBackground = canvas.style.getPropertyValue("background");
+  canvas.style.setProperty("background", background);
+  state.spotlightBackground = canvas.style.getPropertyValue("background");
+}
+
+function buildRoomGround(group, preset, size, center) {
+  let room = null;
+  try {
+    room = buildRoom(preset, size, center);
+  } catch (error) {
+    console.warn("Ground: room failed", error);
   }
+  if (!room) return;
+  state.room = room;
+  group.add(room.group);
+  room.apply();
+  setGroundBackground(roomBackground(preset));
 }
 
 function buildDots(group, size, center) {
@@ -605,6 +628,10 @@ function disposeGround() {
     state.reflector.dispose?.();
     state.reflector = null;
   }
+  if (state.room) {
+    state.room.dispose();
+    state.room = null;
+  }
   // The dark room's background goes back, unless something set another since.
   const canvas = core.mainCanvas;
   if (canvas && state.savedBackground !== null && canvas.style.getPropertyValue("background") === state.spotlightBackground) {
@@ -622,7 +649,7 @@ function disposeGround() {
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
         if (!material) return;
-        ["map", "alphaMap"].forEach((key) => material[key]?.dispose?.());
+        ["map", "alphaMap", "emissiveMap"].forEach((key) => material[key]?.dispose?.());
         material.dispose?.();
       });
     });
@@ -655,13 +682,15 @@ export function buildGround(boundingBox, preset = resolveGroundPreset()) {
   core.axesHelper.visible = false;
   group.add(core.axesHelper);
 
-  // The turntable's disc takes the shadows itself.
-  if (preset !== "turntable") addShadowCatcher(group, extent, preset === "spotlight" ? 0.45 : 0.25);
+  // The turntable's disc and the rooms' tables take the shadows themselves.
+  const room = isRoomPreset(preset);
+  if (preset !== "turntable" && !room) addShadowCatcher(group, extent, preset === "spotlight" ? 0.45 : 0.25);
   if (preset === "mirror") buildMirror(group, size, center);
   if (preset === "grid") buildGrid(group, size, center);
   if (preset === "turntable") buildTurntable(group, size, center);
   if (preset === "spotlight") buildSpotlight(group, size, center);
   if (preset === "dots") buildDots(group, size, center);
+  if (room) buildRoomGround(group, preset, size, center);
 
   state.contact = createContactShadow(size, center, preset === "spotlight" ? 0.9 : 0.85, floor);
   group.add(state.contact.group);

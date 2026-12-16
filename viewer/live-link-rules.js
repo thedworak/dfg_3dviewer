@@ -14,10 +14,10 @@ export const LIVE_SESSION_BLOCKS = ["clipping", "variants", "compare", "lights",
 // 2D image, a sound file, a point cloud, a volume.
 export const LIVE_SESSION_PARTS = ["comments", "cameras", "photo", "image", "audio", "pointCloud", "volume"];
 
-// What a session carries of the `viewer` block, as its "look": the ground,
-// the background, the environment and the rendering. The rest of that block
+// What a session carries of the `viewer` block, as its "look": the ground
+// (and a room's settings), the background, the environment and the rendering. The rest of that block
 // is each viewer's own (its language, its theme, its toolbars).
-export const LIVE_SESSION_LOOK = ["ground", "backgroundColor", "environmentMap", "rendering", "splatLighting"];
+export const LIVE_SESSION_LOOK = ["ground", "room", "backgroundColor", "environmentMap", "rendering", "splatLighting"];
 
 // A block larger than this (as JSON) stays out of a state: the relay takes
 // 64 kB for all of it.

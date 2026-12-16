@@ -313,6 +313,16 @@ function validateViewer(viewer, path, errors) {
       if (viewer.environmentMap.intensity !== undefined) validateNumber(viewer.environmentMap.intensity, `${path}.environmentMap.intensity`, errors);
       if (viewer.environmentMap.preset !== undefined) validateString(viewer.environmentMap.preset, `${path}.environmentMap.preset`, errors);
       if (viewer.environmentMap.enabled !== undefined) validateBoolean(viewer.environmentMap.enabled, `${path}.environmentMap.enabled`, errors);
+      if (viewer.environmentMap.background !== undefined) validateBoolean(viewer.environmentMap.background, `${path}.environmentMap.background`, errors);
+      if (viewer.environmentMap.blur !== undefined) validateNumber(viewer.environmentMap.blur, `${path}.environmentMap.blur`, errors);
+    }
+  }
+  if (viewer.room !== undefined) {
+    if (!isPlainObject(viewer.room)) {
+      pushError(errors, `${path}.room`, "must be an object");
+    } else {
+      if (viewer.room.brightness !== undefined) validateNumber(viewer.room.brightness, `${path}.room.brightness`, errors);
+      if (viewer.room.wallColor !== undefined && viewer.room.wallColor !== null) validateString(viewer.room.wallColor, `${path}.room.wallColor`, errors);
     }
   }
   if (viewer.splatLighting !== undefined) {
