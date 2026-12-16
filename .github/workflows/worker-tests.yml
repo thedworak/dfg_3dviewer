@@ -18,7 +18,10 @@ concurrency:
 
 jobs:
   unittest:
-    runs-on: ubuntu-26.04
+    # The machine: the repository variable CI_RUNS_ON, runner labels as JSON
+    # (the same as the other workflows; e.g. ["self-hosted","gh"], the server's runner: no GitHub Actions
+    # minutes), or a GitHub runner when it is not set.
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-26.04"') }}
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
