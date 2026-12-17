@@ -53,6 +53,9 @@ could talk to either backend interchangeably:
                                 {remember: true} remembers the device
   POST /api/auth/2fa/forget-devices       every remembered device asks again
   POST /api/admin/users/<u>/2fa-reset    another admin's lost authenticator
+  GET  /api/manifests -> {manifests: ["<name>", ...]} the viewer's bundled
+                                manifests kept with their thumbnails, each at
+                                GET /api/manifests/<name>.json (manifests.py)
   GET  /api/examples/thumbnails -> {thumbnails: {"<dir>/<basename>": {views,
                                 version}}} the viewer's renders of its example
                                 models; POST (multipart dir, basename, a PNG
@@ -2183,6 +2186,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, self._admin_reports_payload())
             return
 
+        if path == "/api/manifests":
+            self._send_json(200, {"manifests": manifests.list_names(MANIFESTS_DIR)})
+            return
         match = re.fullmatch(r"/api/manifests/([^/]+)\.json", path)
         if match:
             self._serve_manifest(match.group(1))

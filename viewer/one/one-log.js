@@ -159,13 +159,20 @@ export function createOneLog(name, url = null) {
     if (el?.classList.contains("is-open")) list.scrollTop = list.scrollHeight;
   }
 
-  function event(text, kind = "info") {
+  // `consoleText`: the line for the console, in English whatever the
+  // viewer's language (the bar shows `text`, translated).
+  function event(text, kind = "info", consoleText = text) {
     const line = { at: now(), text, kind };
     lines.push(line);
-    console.info(`[one] +${(line.at / 1000).toFixed(1)} s ${text}`);
+    console.info(`[one] +${(line.at / 1000).toFixed(1)} s ${consoleText}`);
     // A bar made now draws every line so far, this one included.
     if (el) render(line);
     else ensureElement();
+  }
+
+  // A translated line (i18n key), in English in the console: its fallback.
+  function say(key, vars, fallback, kind) {
+    event(t(key, vars, fallback), kind, fallback.replace(/\{(\w+)\}/g, (match, name) => String(vars[name] ?? match)));
   }
 
   // Bytes per millisecond while requests were under way (their union): from
@@ -278,12 +285,9 @@ export function createOneLog(name, url = null) {
     read({ offset, length, started, ended, whole = false, stream = false }) {
       reads.push({ start: started - start, end: ended - start, bytes: length });
       race.oneBytes += length;
-      const what = whole
-        ? t("oneLog.readWhole", { bytes: kb(length) }, "Whole file read: {bytes} (the server does not answer Range requests)")
-        : stream
-          ? t("oneLog.readStream", { to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Stream to byte {to}: {bytes} more in {time}")
-          : t("oneLog.readRange", { from: offset, to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Range {from}-{to}: {bytes} in {time}");
-      event(what, "read");
+      if (whole) say("oneLog.readWhole", { bytes: kb(length) }, "Whole file read: {bytes} (the server does not answer Range requests)", "read");
+      else if (stream) say("oneLog.readStream", { to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Stream to byte {to}: {bytes} more in {time}", "read");
+      else say("oneLog.readRange", { from: offset, to: offset + length - 1, bytes: kb(length), time: secs(ended - started) }, "Range {from}-{to}: {bytes} in {time}", "read");
     },
     // What the same content would be as ordinary files (bytes).
     // `meshBytes`: of those, the GLBs parsed before the model is shown.
@@ -296,7 +300,7 @@ export function createOneLog(name, url = null) {
     parsed(bytes, ms) {
       if (!(bytes > 0 && ms > 0)) return;
       if (!race.parse || bytes >= race.parse.bytes) race.parse = { bytes, ms };
-      event(t("oneLog.parsed", { bytes: kb(bytes), time: secs(ms) }, "Parsed {bytes} into the scene in {time}"), "level");
+      say("oneLog.parsed", { bytes: kb(bytes), time: secs(ms) }, "Parsed {bytes} into the scene in {time}", "level");
     },
     setOneBytes(coarse, fine) {
       race.coarseBytes = coarse;
@@ -307,12 +311,12 @@ export function createOneLog(name, url = null) {
     shown() {
       race.shownAt = now();
       race.shownBytes = race.oneBytes;
-      event(t("oneLog.shown", { time: secs(race.shownAt) }, "The model is on screen and usable after {time}"), "mark");
+      say("oneLog.shown", { time: secs(race.shownAt) }, "The model is on screen and usable after {time}", "mark");
     },
     levelsDone() {
       if (race.levelsAt != null) return;
       race.levelsAt = now();
-      event(t("oneLog.levelsDone", { time: secs(race.levelsAt) }, "Every part at the level the view calls for after {time}"), "mark");
+      say("oneLog.levelsDone", { time: secs(race.levelsAt) }, "Every part at the level the view calls for after {time}", "mark");
     },
     dispose,
   };

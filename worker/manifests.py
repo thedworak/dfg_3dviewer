@@ -44,6 +44,15 @@ def read_manifest(root: Path, name: str):
         return None
 
 
+def list_names(root: Path) -> list:
+    """The names with a stored manifest - the viewer asks once which of its
+    manifests the worker has, instead of asking for each (a 404 apiece)."""
+    if not root.is_dir():
+        return []
+    return [folder.name for folder in sorted(root.iterdir())
+            if folder.is_dir() and valid_name(folder.name) and manifest_path(root, folder.name).is_file()]
+
+
 def valid_base_url(base_url: str, name: str) -> bool:
     """Where the client reaches GET /api/manifests/<name>/... - the
     thumbnails' URLs in the manifest are absolute, as the viewer resolves

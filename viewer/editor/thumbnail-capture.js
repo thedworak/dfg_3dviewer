@@ -179,6 +179,20 @@ async function uploadThumbnail(blob, view = "side45") {
   return data;
 }
 
+// The names of the viewer's own manifests the worker keeps a copy of (GET
+// /api/manifests), asked once per page: only those are then asked for, so
+// opening the list of examples asks no copy that is not there (a 404 in the
+// console for each). Empty without a worker behind /api/.
+let storedManifestNames = null;
+
+export function fetchStoredManifestNames() {
+  storedManifestNames ??= fetch(apiUrl("/api/manifests"), { cache: "no-cache" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => new Set(Array.isArray(data?.manifests) ? data.manifests : []))
+    .catch(() => new Set());
+  return storedManifestNames;
+}
+
 // The views of one of the viewer's own AIM3D manifests (manifests/<name>.json,
 // bundled with it): rendered here, sent to the worker with the manifest
 // (worker/manifests.py), which keeps both - the viewer loads its copy
@@ -196,6 +210,8 @@ async function uploadManifestThumbnails(name, manifest, captures) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.manifest) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+  // Stored now: asked again with the next manifest.
+  storedManifestNames = null;
   return data.manifest;
 }
 

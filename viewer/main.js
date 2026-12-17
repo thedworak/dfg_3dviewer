@@ -129,7 +129,7 @@ import { isDicomFile, modelBasename, modelExtension } from "./model-extension.js
 import { attachModelUnits } from "./editor/model-units.js";
 import { canStandInForWebGL, createWebGLRenderer, fellBackAfterDeviceLoss, logRenderer, markWebGLRescue, shouldTryWebGPU, tryCreateWebGPURenderer } from "./renderer-backend.js";
 import { createLogger, printBanner } from "./log.js";
-import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
+import { ALL_VIEWS as THUMBNAIL_VIEWS, bundledManifestName, captureAndUploadThumbnail, fetchStoredManifestNames, completeUploadThumbnails, generateAllThumbnails, refreshThumbnailAccess } from "./editor/thumbnail-capture.js";
 import { attachWindowControls } from "./ui/window-controls.js";
 
 import { loadModel, outlineClipping, getModuleAssetBasePath, syncSceneEnvironment, syncEnvironmentBackground, isEnvironmentBackgroundShown, environmentBackgroundBlurriness } from "./loaders.js";
@@ -3968,11 +3968,13 @@ export const Viewer = {
     }
 
     // The viewer's own manifests with thumbnails rendered since: the
-    // worker's copy (editor/thumbnail-capture.js) holds them.
+    // worker's copy (editor/thumbnail-capture.js) holds them. Asked only
+    // for the names the worker lists.
     const name = BUILD !== "drupal" && hasRemote() ? bundledManifestName(manifestUrlOrJson) : null;
     const stored = name
-      ? fetch(apiUrl(`/api/manifests/${name}.json`), { cache: "no-cache" })
-        .then((response) => (response.ok ? response.json() : null))
+      ? fetchStoredManifestNames()
+        .then((names) => (names.has(name) ? fetch(apiUrl(`/api/manifests/${name}.json`), { cache: "no-cache" }) : null))
+        .then((response) => (response?.ok ? response.json() : null))
         .catch(() => null) // No worker: the bundled manifest.
       : null;
 

@@ -109,11 +109,6 @@
   ],
   "aim3d": [
     {
-      "url": "https://explora4d.eu/viewer/manifests/box.json",
-      "i18n": "aim3if.optionBox",
-      "fallback": "Box configuration"
-    },
-    {
       "url": "./manifests/box-aim3d-local.json",
       "i18n": "aim3if.optionBoxLocal",
       "fallback": "Box (localhost)",

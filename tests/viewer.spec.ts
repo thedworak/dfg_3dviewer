@@ -7799,7 +7799,7 @@ test('example manifests: one folded group per model, its manifests named by what
   await expect(wolpa.locator('.models-panel-item-name').first()).toHaveText('Default view');
   await expect(wolpa.locator('.models-panel-item-name', { hasText: 'Golden hour, ACES' })).toBeVisible();
   // Without a group: the full name, not folded.
-  await expect(panel.locator('.models-panel-item-name', { hasText: 'Box configuration' })).toBeVisible();
+  await expect(panel.locator('.models-panel-item-name', { hasText: /^\s*Box\s*$/ })).toBeVisible();
 
   // The open group stays open; names follow the language.
   await page.evaluate(() => window.Viewer.selectLanguage('pl'));
@@ -9132,7 +9132,7 @@ test('page header: the model list names the model or scene on screen instead of 
     window.Viewer.renderExamplesList();
   });
   // One outside the folded groups.
-  const row = page.locator('#examplesPanel .models-panel-item', { hasText: 'Box configuration' }).first();
+  const row = page.locator('#examplesPanel .models-panel-item', { has: page.locator('.models-panel-item-name', { hasText: /^\s*Box\s*$/ }) }).first();
   const name = (await row.locator('.models-panel-item-name').textContent()).trim();
   await row.click();
   await expect(placeholder).toHaveText(`Scene: ${name}`);

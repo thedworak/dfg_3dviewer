@@ -107,6 +107,10 @@ class ManifestThumbnailsTest(unittest.TestCase):
         self.assertEqual(thumbnails[1:], MANIFEST["AIM3DViewer"]["thumbnails"])
         self.assertNotEqual(body["manifest"]["modified"], MANIFEST["modified"])
 
+        status, listing = self.get("/api/manifests")
+        self.assertEqual(status, 200)
+        self.assertIn("tempietto-night", json.loads(listing)["manifests"])
+
         status, stored = self.get("/api/manifests/tempietto-night.json")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(stored), body["manifest"])
@@ -125,6 +129,7 @@ class ManifestThumbnailsTest(unittest.TestCase):
         self.assertEqual(self.post("box", "admin", ["front"])[0], 400)
         self.assertEqual(self.post("box", "admin", ["side45"], manifest=[1, 2])[0], 400)
         self.assertEqual(self.get("/api/manifests/missing.json")[0], 404)
+        self.assertNotIn("missing", json.loads(self.get("/api/manifests")[1])["manifests"])
         self.assertEqual(self.get("/api/manifests/box/../../.auth/x.png")[0], 404)
 
 
