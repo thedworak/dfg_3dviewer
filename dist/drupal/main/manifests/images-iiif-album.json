@@ -1,0 +1,156 @@
+{
+  "@context": "http://iiif.io/api/presentation/3/context.json",
+  "id": "https://example.org/iiif/album/manifest.json",
+  "type": "Manifest",
+  "label": {
+    "en": [
+      "Survey album (IIIF Presentation 3, localhost)"
+    ],
+    "pl": [
+      "Album z badań (IIIF Presentation 3, localhost)"
+    ]
+  },
+  "summary": {
+    "en": [
+      "Four synthetic images: a survey map from its IIIF image service (deep zoom), the same map as a pyramidal TIFF, an inscription and a rock face."
+    ]
+  },
+  "rights": "http://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "https://example.org/iiif/album/canvas/1",
+      "type": "Canvas",
+      "label": {
+        "en": [
+          "Survey map (image service)"
+        ]
+      },
+      "width": 4096,
+      "height": 3072,
+      "items": [
+        {
+          "id": "https://example.org/iiif/album/canvas/1/page",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "https://example.org/iiif/album/canvas/1/annotation",
+              "type": "Annotation",
+              "motivation": "painting",
+              "body": {
+                "id": "./examples/images/iiif/survey-map/full/max/0/default.jpg",
+                "type": "Image",
+                "format": "image/jpeg",
+                "width": 4096,
+                "height": 3072,
+                "service": [
+                  {
+                    "id": "./examples/images/iiif/survey-map",
+                    "type": "ImageService3",
+                    "profile": "level0"
+                  }
+                ]
+              },
+              "target": "https://example.org/iiif/album/canvas/1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "https://example.org/iiif/album/canvas/2",
+      "type": "Canvas",
+      "label": {
+        "en": [
+          "Survey map (pyramidal TIFF)"
+        ]
+      },
+      "width": 4096,
+      "height": 3072,
+      "items": [
+        {
+          "id": "https://example.org/iiif/album/canvas/2/page",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "https://example.org/iiif/album/canvas/2/annotation",
+              "type": "Annotation",
+              "motivation": "painting",
+              "body": {
+                "id": "./examples/images/survey-map.tif",
+                "type": "Image",
+                "format": "image/tiff",
+                "width": 4096,
+                "height": 3072
+              },
+              "target": "https://example.org/iiif/album/canvas/2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "https://example.org/iiif/album/canvas/3",
+      "type": "Canvas",
+      "label": {
+        "en": [
+          "Worn inscription"
+        ]
+      },
+      "width": 1200,
+      "height": 750,
+      "items": [
+        {
+          "id": "https://example.org/iiif/album/canvas/3/page",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "https://example.org/iiif/album/canvas/3/annotation",
+              "type": "Annotation",
+              "motivation": "painting",
+              "body": {
+                "id": "./examples/images/inscription.png",
+                "type": "Image",
+                "format": "image/png",
+                "width": 1200,
+                "height": 750
+              },
+              "target": "https://example.org/iiif/album/canvas/3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "https://example.org/iiif/album/canvas/4",
+      "type": "Canvas",
+      "label": {
+        "en": [
+          "Rock art"
+        ]
+      },
+      "width": 1200,
+      "height": 750,
+      "items": [
+        {
+          "id": "https://example.org/iiif/album/canvas/4/page",
+          "type": "AnnotationPage",
+          "items": [
+            {
+              "id": "https://example.org/iiif/album/canvas/4/annotation",
+              "type": "Annotation",
+              "motivation": "painting",
+              "body": {
+                "id": "./examples/images/rock-art.jpg",
+                "type": "Image",
+                "format": "image/jpeg",
+                "width": 1200,
+                "height": 750
+              },
+              "target": "https://example.org/iiif/album/canvas/4"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

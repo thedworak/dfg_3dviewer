@@ -5514,6 +5514,19 @@ html[data-viewer-theme="light"] {
   font-family: var(--font-ui);
 }
 
+.ground-panel-section {
+  margin: 10px 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.ground-panel-section:first-child {
+  margin-top: 0;
+}
+
 .ground-panel-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -5567,10 +5580,129 @@ html[data-viewer-theme="light"] {
   overflow-wrap: anywhere;
 }
 
+.ground-panel-room[hidden] {
+  display: none;
+}
+
+.ground-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 2px;
+}
+
+.ground-panel-row > span {
+  flex: 0 0 auto;
+  min-width: 70px;
+  font-size: 12px;
+}
+
+.ground-panel-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ground-panel-row output {
+  flex: 0 0 38px;
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ground-panel-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ground-panel-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.ground-panel-swatch.is-active {
+  outline: 2px solid var(--viewer-brand-accent, #f5a524);
+  outline-offset: 1px;
+}
+
+.ground-panel-swatches input[type="color"] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+.ground-panel-reset {
+  margin: 4px 2px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  background: var(--viewer-panel-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 @media (max-width: 360px) {
   .ground-panel-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.ground-panel-room {
+  text-align: left;
+}
+
+.ground-panel-room > .ground-panel-section:first-child {
+  margin-top: 12px;
+}
+
+.ground-panel-row[hidden] {
+  display: none;
+}
+
+/* The room's own surface: a letter on a plain swatch. */
+.ground-panel-swatch--own {
+  background: var(--viewer-panel-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ground-panel-segments {
+  display: inline-flex;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.ground-panel-segment {
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ground-panel-segment + .ground-panel-segment {
+  border-left: 1px solid var(--viewer-panel-border);
+}
+
+.ground-panel-segment.is-active {
+  background: var(--viewer-brand-accent, #f5a524);
+  color: #1b1b1b;
 }
 
 /* The event log window (ui/event-log.js): every notice and console error,
@@ -8341,7 +8473,8 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
    surroundings' are: a thin track filled up to the value (--fill,
    ui/range-fill.js), a round thumb in the accent colour - the browser's
    own follows the page's colour scheme and loses its thumb on the panel. */
-.viewer-pointcloud-panel_row input[type="range"] {
+.viewer-pointcloud-panel_row input[type="range"],
+.ground-panel-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -8352,7 +8485,8 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
   cursor: pointer;
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-runnable-track {
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-runnable-track,
+.ground-panel-row input[type="range"]::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: linear-gradient(to right,
@@ -8360,19 +8494,22 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
     color-mix(in srgb, currentColor 22%, transparent) var(--fill, 0%));
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-track {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-track,
+.ground-panel-row input[type="range"]::-moz-range-track {
   height: 4px;
   border-radius: 2px;
   background: color-mix(in srgb, currentColor 22%, transparent);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-progress {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-progress,
+.ground-panel-row input[type="range"]::-moz-range-progress {
   height: 4px;
   border-radius: 2px;
   background: var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-thumb {
+.viewer-pointcloud-panel_row input[type="range"]::-webkit-slider-thumb,
+.ground-panel-row input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
@@ -8383,7 +8520,8 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
   box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]::-moz-range-thumb {
+.viewer-pointcloud-panel_row input[type="range"]::-moz-range-thumb,
+.ground-panel-row input[type="range"]::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 2px solid var(--viewer-panel-bg, #1a1714);
@@ -8392,13 +8530,15 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
   box-shadow: 0 0 0 1px var(--viewer-brand-accent, #f5a524);
 }
 
-.viewer-pointcloud-panel_row input[type="range"]:focus-visible {
+.viewer-pointcloud-panel_row input[type="range"]:focus-visible,
+.ground-panel-row input[type="range"]:focus-visible {
   outline: 2px solid var(--viewer-brand-accent, #f5a524);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-.viewer-pointcloud-panel_row input[type="range"]:disabled {
+.viewer-pointcloud-panel_row input[type="range"]:disabled,
+.ground-panel-row input[type="range"]:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -8486,6 +8626,42 @@ body[data-viewer-theme="dark"] #loginButton[data-signed-in="true"] {
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
+}
+
+.viewer-volume-panel_frame {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viewer-volume-panel_frame input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.viewer-volume-panel_frame output {
+  min-width: 4.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-volume-panel_play {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.viewer-volume-panel_play[aria-pressed="true"] {
+  background: var(--viewer-gui-slider-fill, #d9c3a0);
+  border-color: transparent;
+  color: #111;
 }
 
 .viewer-volume-panel_summary {
@@ -9356,6 +9532,26 @@ canvas.viewer-image-panel_histogram {
 canvas.viewer-image-panel_histogram:focus-visible {
   outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
   outline-offset: 1px;
+}
+
+/* The light of a relit image (PTM, RTI): a disc it is dragged on. */
+.mainContainer canvas.viewer-image-panel_light-pad,
+canvas.viewer-image-panel_light-pad {
+  position: relative;
+  z-index: auto;
+  display: block;
+  width: 132px;
+  height: 132px;
+  margin: 4px auto 6px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+canvas.viewer-image-panel_light-pad:focus-visible {
+  outline: 2px solid var(--viewer-brand-secondary, #d9c3a0);
+  outline-offset: 2px;
 }
 
 /* Under it: its scale, its channels, the black and white points. */

@@ -1,0 +1,2 @@
+import{readRawVolume as e}from"./raw-volume-reader-DIIuYslv.js";import"./volume-voxels-BTms9hMZ.js";import"./volume-orientation-CVCx-JXe.js";self.onmessage=async s=>{const{source:o,layout:r}=s.data||{};try{const s=await e(o,r,{onProgress:e=>self.postMessage({type:"progress",progress:e})});self.postMessage({type:"done",result:s},[s.bytes.buffer])}catch(e){self.postMessage({type:"error",message:e?.message||String(e)})}},self.postMessage({type:"ready"});
+//# sourceMappingURL=raw-volume-worker-BTZKOOcl.js.map

@@ -1,6 +1,6 @@
-export { a3 as Viewer, a4 as expectWebGL } from './assets/main-ezAzXAhn.js';
-import './assets/model-extension-DiDzwKTl.js';
-import './assets/feature-icons-BeHEt9Gy.js';
+export { a5 as Viewer, a6 as expectWebGL } from './assets/main-Fu0t-WeL.js';
+import './assets/model-extension-CzToYsyW.js';
+import './assets/feature-icons-CoGosgEy.js';
 import './assets/intro-scene-pjir86Ue.js';
 import './assets/three-DFOZOE3B.js';
 import './assets/room-acoustics-Bwk-VQOn.js';

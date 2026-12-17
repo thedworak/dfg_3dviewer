@@ -25,6 +25,19 @@
   font-family: var(--font-ui);
 }
 
+.ground-panel-section {
+  margin: 10px 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.ground-panel-section:first-child {
+  margin-top: 0;
+}
+
 .ground-panel-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -78,8 +91,127 @@
   overflow-wrap: anywhere;
 }
 
+.ground-panel-room[hidden] {
+  display: none;
+}
+
+.ground-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 2px;
+}
+
+.ground-panel-row > span {
+  flex: 0 0 auto;
+  min-width: 70px;
+  font-size: 12px;
+}
+
+.ground-panel-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ground-panel-row output {
+  flex: 0 0 38px;
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ground-panel-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ground-panel-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.ground-panel-swatch.is-active {
+  outline: 2px solid var(--viewer-brand-accent, #f5a524);
+  outline-offset: 1px;
+}
+
+.ground-panel-swatches input[type="color"] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+.ground-panel-reset {
+  margin: 4px 2px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  background: var(--viewer-panel-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 @media (max-width: 360px) {
   .ground-panel-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.ground-panel-room {
+  text-align: left;
+}
+
+.ground-panel-room > .ground-panel-section:first-child {
+  margin-top: 12px;
+}
+
+.ground-panel-row[hidden] {
+  display: none;
+}
+
+/* The room's own surface: a letter on a plain swatch. */
+.ground-panel-swatch--own {
+  background: var(--viewer-panel-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ground-panel-segments {
+  display: inline-flex;
+  border: 1px solid var(--viewer-panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.ground-panel-segment {
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ground-panel-segment + .ground-panel-segment {
+  border-left: 1px solid var(--viewer-panel-border);
+}
+
+.ground-panel-segment.is-active {
+  background: var(--viewer-brand-accent, #f5a524);
+  color: #1b1b1b;
 }

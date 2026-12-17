@@ -25,7 +25,7 @@
     "@gltf-transform/functions": "^4.5.1",
     "@jsxtools/rollup-plugin-copy": "^0.3.2",
     "@playwright/test": "^1.66.0",
-    "@rollup/plugin-commonjs": "^29.1.1",
+    "@rollup/plugin-commonjs": "^29.1.2",
     "@rollup/plugin-json": "^6.2.0",
     "@rollup/plugin-node-resolve": "^16.1.0",
     "@rollup/plugin-replace": "^6.1.0",
@@ -42,7 +42,7 @@
     "path-browserify": "^1.0.1",
     "postcss": "^8.5.35",
     "process": "^0.11.10",
-    "rollup": "^4.70.2",
+    "rollup": "^4.71.1",
     "rollup-plugin-dts": "^6.5.1",
     "rollup-plugin-ignore": "^1.0.10",
     "rollup-plugin-lightningcss": "^1.0.0",
@@ -77,7 +77,7 @@
     "dist/**"
   ],
   "dependencies": {
-    "3d-tiles-renderer": "^0.5.4",
+    "3d-tiles-renderer": "^0.5.5",
     "@iiif/3d-manifesto-dev": "^0.7.0",
     "@loaders.gl/las": "^4.5.5",
     "@rollup/plugin-alias": "^6.1.0",

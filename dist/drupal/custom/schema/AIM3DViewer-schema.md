@@ -109,7 +109,16 @@ Stores runtime viewer options.
   "environmentMap": {
     "intensity": 0.5,
     "preset": "neutral",
-    "enabled": true
+    "enabled": true,
+    "background": false,
+    "blur": 0
+  },
+  "room": {
+    "brightness": 1,
+    "wallColor": null,
+    "surface": null,
+    "time": "noon",
+    "shadows": true
   },
   "rendering": {
     "toneMapping": "neutral",
@@ -205,6 +214,8 @@ These optional `viewer` fields carry values that used to live only in `viewer-se
 - `mainUrl`: site base URL (`mailUrl` is the older name and is still written for compatibility)
 - `baseModulePath`: base path of the viewer module assets
 - `background`: CSS `background` value for the canvas (e.g. a `radial-gradient(...)`); `backgroundColor` remains the scene colour
+- `environmentMap.background`: the environment map shown behind the model (the preset's picture), blurred by `environmentMap.blur` (0-1); `backgroundColor` stays the colour shown when it is off
+- `room`: with a room as the `ground` (`studio`, `livingroom`, `evening`, `gallery`, `vitrine`, `shelf`, `desk`, `terrace`), its `brightness` (0.25-2, 1 = as designed), `wallColor` (`"#rrggbb"`, `null` = the room's own), `surface`, what the object stands on (`oak`, `walnut`, `marble`, `linen`, `concrete`, `black`; `null` = the room's own), `time`, the terrace's time of day (`morning`, `noon`, `dusk`), and `shadows`, the object's shadow on the room from the room's lights (default `true`)
 - `credits`: credits footer definition (`visible`, `logo`, `items`), same shape as in `viewer-settings.json`
 - `auth`: `{ "enabled": boolean, "allowRegistration": boolean }` - login UI in the upload panel. **This only controls the UI**: whether accounts are required is enforced by the conversion worker (`WORKER_AUTH_MODE`, see `worker/README.md`), because a manifest is client-side data. Unset = follow the worker's `/api/auth/config`; `enabled: false` never shows the login UI; `allowRegistration: false` hides the Register button
 - `manifestoForm` / `metadataContainer`: panel geometry as `{ "position": { x, y }, "size": { width, height } }` (`size` values may be `null`)
@@ -824,10 +835,12 @@ only the settings that are not the defaults:
 }
 ```
 
-- `image` ([docs/images.md](../../docs/images.md)): `brightness` (-0.5..0.5),
+- `image` ([docs/images.md](../../docs/images.md)): `index` (the image shown
+  of a set, from 0; the set is the manifest's Canvases), `brightness` (-0.5..0.5),
   `contrast`, `gamma`, `saturation`, `invert`, `channel` (`rgb`, `red`,
   `green`, `blue`, `luminance`), `autoLevels`, `equalize`, `sharpen` (0..2),
-  `relief` (0..1) and `reliefAngle` (degrees), `edges`, `dstretch`,
+  `relief` (0..1) and `reliefAngle` (degrees), `lightAzimuth` and
+  `lightElevation` (the light of a relit PTM or RTI, degrees), `edges`, `dstretch`,
   `falseColor` (`none`, `inferno`, `viridis`, `turbo`), `black` and
   `white` (the black and white points, 0..1), `compare`, `compareMode`
   (`loupe`, the default: the original in a loupe under the cursor,
@@ -859,6 +872,7 @@ stack read in the browser) is drawn - the settings of the Volume window:
 ```
 
 - `seriesIndex`: the stack shown, of a file with several (from 0)
+- `frame`: the time point shown, of an OME-Zarr time series (from 0)
 - `mode`: `mip` (maximum intensity), `dvr` (translucent), `iso` (surface)
 - `isoChannel` (from 0) and `iso` (0..1): the surface's channel and threshold
 - `density`, `brightness` (both above 0), `sampling` (steps per voxel)

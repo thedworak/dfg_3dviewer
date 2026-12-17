@@ -1,0 +1,99 @@
+{
+  "attributes": {
+    "ome": {
+      "version": "0.5",
+      "multiscales": [
+        {
+          "name": "Dividing cell",
+          "axes": [
+            {
+              "name": "t",
+              "type": "time",
+              "unit": "second"
+            },
+            {
+              "name": "c",
+              "type": "channel"
+            },
+            {
+              "name": "z",
+              "type": "space",
+              "unit": "micrometer"
+            },
+            {
+              "name": "y",
+              "type": "space",
+              "unit": "micrometer"
+            },
+            {
+              "name": "x",
+              "type": "space",
+              "unit": "micrometer"
+            }
+          ],
+          "datasets": [
+            {
+              "path": "0",
+              "coordinateTransformations": [
+                {
+                  "type": "scale",
+                  "scale": [
+                    300.0,
+                    1.0,
+                    1.0,
+                    0.5,
+                    0.5
+                  ]
+                }
+              ]
+            },
+            {
+              "path": "1",
+              "coordinateTransformations": [
+                {
+                  "type": "scale",
+                  "scale": [
+                    300.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "omero": {
+        "name": "Dividing cell",
+        "channels": [
+          {
+            "label": "Nucleus",
+            "color": "00FF00",
+            "active": true,
+            "window": {
+              "start": 293.0,
+              "end": 2798.001000000164,
+              "min": 0,
+              "max": 65535
+            }
+          },
+          {
+            "label": "Membrane",
+            "color": "FF00FF",
+            "active": true,
+            "window": {
+              "start": 193.0,
+              "end": 2600.0,
+              "min": 0,
+              "max": 65535
+            }
+          }
+        ]
+      }
+    }
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

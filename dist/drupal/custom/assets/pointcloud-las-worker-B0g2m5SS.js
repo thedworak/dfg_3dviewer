@@ -1,0 +1,2 @@
+import{decodeLasUrl as s}from"./pointcloud-las-decode-Do1-tnhm.js";import"./_node-resolve_empty-DDCmjgak.js";import"./_commonjsHelpers-CcewmdYa.js";self.onmessage=async e=>{const{url:o,maxPoints:a,compressed:t,copc:m,lazPerfWasm:r}=e.data||{},p=(s,e=[])=>self.postMessage(s,e);try{await s(o,{maxPoints:a,compressed:t,copc:m,lazPerfWasm:r,emit:p})}catch(s){p({type:"error",message:s?.message||String(s)})}},self.postMessage({type:"ready"});
+//# sourceMappingURL=pointcloud-las-worker-CItCycQH.js.map

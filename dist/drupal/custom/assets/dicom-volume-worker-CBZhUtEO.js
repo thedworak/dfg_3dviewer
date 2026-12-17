@@ -1,0 +1,2 @@
+import{readDicomVolume as e}from"./dicom-reader-CeLpjdvd.js";import"./model-extension-GpRvC_Nx.js";import"./volume-voxels-BTms9hMZ.js";import"./volume-orientation-CVCx-JXe.js";self.onmessage=async s=>{const{source:o,layout:t}=s.data||{};try{const s=await e(o,t,{onProgress:e=>self.postMessage({type:"progress",progress:e})});self.postMessage({type:"done",result:s},[s.bytes.buffer])}catch(e){self.postMessage({type:"error",message:e?.message||String(e)})}},self.postMessage({type:"ready"});
+//# sourceMappingURL=dicom-volume-worker-BUymY6Q8.js.map

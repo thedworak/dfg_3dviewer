@@ -80,6 +80,12 @@
       "fallback": "Model Position"
     },
     {
+      "url": "./manifests/images-iiif-album.json",
+      "i18n": "iiif.optionImageAlbum",
+      "fallback": "Images as a set: deep zoom, TIFF (Presentation 3, localhost)",
+      "excludeFromMobile": true
+    },
+    {
       "url": "./manifests/box-iiif-p4.json",
       "i18n": "iiif.optionP4Local",
       "fallback": "Camera, lights and comments (localhost)",
@@ -102,11 +108,6 @@
     }
   ],
   "aim3d": [
-    {
-      "url": "https://explora4d.eu/viewer/manifests/box.json",
-      "i18n": "aim3if.optionBox",
-      "fallback": "Box configuration"
-    },
     {
       "url": "./manifests/box-aim3d-local.json",
       "i18n": "aim3if.optionBoxLocal",
@@ -1551,6 +1552,20 @@
         "en": "Worn inscription in relief",
         "pl": "Zatarta inskrypcja w reliefie",
         "de": "Verwitterte Inschrift im Relief"
+      }
+    },
+    {
+      "url": "./manifests/images-aim3d-seal-relit.json",
+      "name": {
+        "en": "Worn seal - relit under raking light, PTM (localhost)",
+        "pl": "Zatarta pieczęć - oświetlona światłem z boku, PTM (localhost)",
+        "de": "Abgenutztes Siegel - im Streiflicht neu beleuchtet, PTM (localhost)"
+      },
+      "group": "images",
+      "variant": {
+        "en": "Worn seal under raking light",
+        "pl": "Zatarta pieczęć w świetle z boku",
+        "de": "Abgenutztes Siegel im Streiflicht"
       }
     },
     {
